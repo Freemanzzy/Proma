@@ -51,6 +51,22 @@ export type QuotedAttachmentRef =
   | { kind: 'image'; messageId: string; imageKey: string }
 
 /**
+ * 同一轮附件中文件名重复时，在扩展名前加 file_key 后 8 位，避免保存时互相覆盖。
+ */
+export function uniqueAttachmentFileName(
+  fileName: string,
+  fileKey: string,
+  existingNames: string[],
+): string {
+  if (!existingNames.includes(fileName)) return fileName
+  const suffix = fileKey.slice(-8)
+  const dot = fileName.lastIndexOf('.')
+  return dot > 0
+    ? `${fileName.slice(0, dot)}-${suffix}${fileName.slice(dot)}`
+    : `${fileName}-${suffix}`
+}
+
+/**
  * 判断被引用消息是否带有需要下载的附件。
  *
  * 群里不 @Bot 直接发的文件不会进入 Bridge（群消息需 @Bot 才触发），用户随后

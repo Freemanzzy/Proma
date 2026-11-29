@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 import type { Client as LarkClient } from '@larksuiteoapi/node-sdk'
-import { fetchQuotedMessage, resolveQuotedAttachment, type QuotedMessage } from './prompt-builder'
+import {
+  fetchQuotedMessage,
+  resolveQuotedAttachment,
+  uniqueAttachmentFileName,
+  type QuotedMessage,
+} from './prompt-builder'
 
 function mockClient(item: Record<string, unknown> | undefined): LarkClient {
   return {
@@ -28,6 +33,16 @@ describe('fetchQuotedMessage', () => {
       body: { content: JSON.stringify({ image_key: 'img_v3_x' }) },
     }), 'om_parent')
     expect(quoted?.imageKey).toBe('img_v3_x')
+  })
+})
+
+describe('uniqueAttachmentFileName', () => {
+  test('不重名时保持原名', () => {
+    expect(uniqueAttachmentFileName('a.csv', 'file_v3_abcdefgh12', ['b.csv'])).toBe('a.csv')
+  })
+  test('重名时在扩展名前加 key 后缀', () => {
+    expect(uniqueAttachmentFileName('a.csv', 'file_v3_abcdefgh12', ['a.csv'])).toBe('a-cdefgh12.csv')
+    expect(uniqueAttachmentFileName('README', 'file_v3_abcdefgh12', ['README'])).toBe('README-cdefgh12')
   })
 })
 

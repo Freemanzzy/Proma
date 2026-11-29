@@ -95,6 +95,7 @@ import {
   buildAgentUserMessage,
   fetchQuotedMessage,
   resolveQuotedAttachment,
+  uniqueAttachmentFileName,
   type BridgeContext,
   type QuotedMessage,
 } from './feishu/prompt-builder'
@@ -1058,6 +1059,8 @@ class FeishuBridge {
     const mergedImages = batch.flatMap((m) => m.imageAttachments)
     const mergedFiles = batch.flatMap((m) => m.fileAttachments)
     const parentMessageId = [...batch].reverse().find((m) => m.parentMessageId)?.parentMessageId
+    // 每条消息引用的附件都要下载，避免合并后只剩最后一条引用
+    const quotedParentIds = [...new Set(batch.map((m) => m.parentMessageId).filter((id): id is string => !!id))]
 
     // batch 内的 msgCtx 取最新一条（messageId 用于 thread reply，senderName 等也用最新值）
     const msgCtx: FeishuMessageContext = { ...last.msgCtx }
@@ -1072,7 +1075,7 @@ class FeishuBridge {
     const release = await this.runCoordinator.acquire(scope, first.msgCtx.chatId)
     this.messageQueue.block(scope)
     try {
-      await this.handleUserMessage(msgCtx, mergedText, mergedImages, mergedFiles, parentMessageId)
+      await this.handleUserMessage(msgCtx, mergedText, mergedImages, mergedFiles, parentMessageId, quotedParentIds)
     } finally {
       release()
       this.messageQueue.unblock(scope)
@@ -1695,6 +1698,7 @@ class FeishuBridge {
     imageAttachments: FeishuImageAttachment[] = [],
     fileAttachments: FeishuFileAttachment[] = [],
     parentMessageId?: string,
+    quotedParentIds: string[] = [],
   ): Promise<void> {
     const { chatId } = msgCtx
     let binding = this.getScopedBinding(chatId)
@@ -1734,35 +1738,49 @@ class FeishuBridge {
 
     // 被引用的是同一会话里的文件/图片消息时，下载它作为附件。
     // 典型场景：群里先发文件（未 @Bot，Bridge 收不到），再回复该文件并 @Bot。
+    // 合并 batch 时每条消息的引用都要下载（quotedParentIds），引用块只展示最新一条。
     imageAttachments = [...imageAttachments]
     fileAttachments = [...fileAttachments]
-    const quotedAttachment = resolveQuotedAttachment(quoted, chatId)
-    if (quotedAttachment?.kind === 'file'
-      && !fileAttachments.some((f) => f.fileKey === quotedAttachment.fileKey)) {
-      try {
-        const data = await this.downloadFeishuFile(quotedAttachment.messageId, quotedAttachment.fileKey)
-        if (data.length > 50 * 1024 * 1024) {
-          console.warn('[飞书 Bridge] 引用文件超过 50MB，未下载')
-        } else {
-          fileAttachments.push({ fileKey: quotedAttachment.fileKey, fileName: quotedAttachment.fileName, data })
+    const quotedFailures: string[] = []
+    const quotedList: QuotedMessage[] = quoted ? [quoted] : []
+    if (this.client) {
+      for (const id of quotedParentIds) {
+        if (id === parentMessageId) continue
+        const extra = await fetchQuotedMessage(this.client, id)
+        if (extra) quotedList.push(extra)
+      }
+    }
+    for (const q of quotedList) {
+      const ref = resolveQuotedAttachment(q, chatId)
+      if (ref?.kind === 'file') {
+        if (fileAttachments.some((f) => f.fileKey === ref.fileKey)) continue
+        try {
+          const data = await this.downloadFeishuFile(ref.messageId, ref.fileKey)
+          if (data.length > 50 * 1024 * 1024) {
+            quotedFailures.push(`引用的文件「${ref.fileName}」超过 50MB，未读取`)
+            continue
+          }
+          const fileName = uniqueAttachmentFileName(ref.fileName, ref.fileKey, fileAttachments.map((f) => f.fileName))
+          fileAttachments.push({ fileKey: ref.fileKey, fileName, data })
           console.log(`[飞书 Bridge] 已下载引用文件: bytes=${data.length}`)
+        } catch (error) {
+          console.error('[飞书 Bridge] 下载引用文件失败:', redactSensitiveLogValue(error))
+          quotedFailures.push(`引用的文件「${ref.fileName}」下载失败`)
         }
-      } catch (error) {
-        console.error('[飞书 Bridge] 下载引用文件失败:', redactSensitiveLogValue(error))
+      } else if (ref?.kind === 'image') {
+        if (imageAttachments.some((i) => i.imageKey === ref.imageKey)) continue
+        try {
+          const data = await this.downloadFeishuImage(ref.messageId, ref.imageKey)
+          imageAttachments.push({ imageKey: ref.imageKey, data, mediaType: inferImageMediaTypeShared(data) })
+          console.log(`[飞书 Bridge] 已下载引用图片: bytes=${data.length}`)
+        } catch (error) {
+          console.error('[飞书 Bridge] 下载引用图片失败:', redactSensitiveLogValue(error))
+          quotedFailures.push('引用的图片下载失败')
+        }
       }
-    } else if (quotedAttachment?.kind === 'image'
-      && !imageAttachments.some((i) => i.imageKey === quotedAttachment.imageKey)) {
-      try {
-        const data = await this.downloadFeishuImage(quotedAttachment.messageId, quotedAttachment.imageKey)
-        imageAttachments.push({
-          imageKey: quotedAttachment.imageKey,
-          data,
-          mediaType: inferImageMediaTypeShared(data),
-        })
-        console.log(`[飞书 Bridge] 已下载引用图片: bytes=${data.length}`)
-      } catch (error) {
-        console.error('[飞书 Bridge] 下载引用图片失败:', redactSensitiveLogValue(error))
-      }
+    }
+    if (quotedFailures.length > 0) {
+      await this.sendTextMessage(chatId, `${quotedFailures.join('；')}。本次将在缺少该附件的情况下继续处理，可重新发送文件后 @我。`)
     }
 
     // 保存飞书图片和文件到会话所属项目的工作目录，构建文件引用
