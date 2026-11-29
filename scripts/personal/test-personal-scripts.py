@@ -315,6 +315,174 @@ def check_usage_cost_report(root: Path):
     print('USAGE COST REPORT PASS: exact counts, window/result filters, task/root/child attribution, provider aliases, dedupe, costs, and output privacy')
 
 
+
+def check_install_launch_agents(root: Path):
+    """Every launchd write in these drills goes through a /tmp fake executable."""
+    import plistlib, shlex
+    incoming=root/'agent-incoming.app'; resources=incoming/'Contents'/'Resources'; resources.mkdir(parents=True)
+    (resources/'personal-build.json').write_text(json.dumps({'personal':True,'version':'0.19.58','commit':'agent-fixture'}))
+
+    def fixture(name):
+        case=root/name; case.mkdir()
+        data=case/'data'; data.mkdir()
+        for filename, doc in {
+            'channels.json':{'version':7,'channels':[]},
+            'agent-sessions.json':{'version':3,'sessions':[{'id':'ordinary-agent','isDraft':False}]},
+            'automations.json':{'version':2,'automations':[]}, 'settings.json':{},
+        }.items(): (data/filename).write_text(json.dumps(doc))
+        db=sqlite3.connect(data/'planning.db'); db.execute('PRAGMA user_version=7'); db.close()
+        apps=case/'apps'; old=apps/'Proma.app'/'Contents'/'Resources'; old.mkdir(parents=True); (old/'old.txt').write_text('old')
+        agents=case/'Launch Agents'; agents.mkdir(); states=case/'states'; states.mkdir()
+        backups=case/'backups'; calls=case/'calls.log'; fake=case/'launchctl'
+        fake.write_text('#!/bin/bash\nset -eu\nBASE='+shlex.quote(str(case))+r"""
+command="$1"; shift
+label="${1##*/}"
+case "$command" in
+  print)
+    printf '%s\n' "$label" >> "$BASE/queries.log"
+    [[ -f "$BASE/states/$label" ]] || exit 1
+    state="$(cat "$BASE/states/$label")"
+    [[ "$state" != unloaded ]] || exit 1
+    [[ "$state" != running ]] || { printf 'state = running\npid = 12345\n'; exit 0; }
+    [[ "$state" != pid-only ]] || { printf 'state = waiting\npid = 12345\n'; exit 0; }
+    echo 'state = waiting';;
+  bootout)
+    backed=no; [[ ! -d "$BASE/backups" ]] || backed=yes
+    printf 'bootout %s backup=%s\n' "$label" "$backed" >> "$BASE/calls.log"
+    [[ ! -f "$BASE/fail-bootout-$label" ]] || exit 9
+    echo unloaded > "$BASE/states/$label"
+    if [[ -f "$BASE/signal" ]]; then kill -TERM "$PPID"; fi
+    if [[ -f "$BASE/interrupt" ]]; then kill -INT "$PPID"; fi
+    if [[ -f "$BASE/break-data" ]]; then mv "$BASE/data" "$BASE/data-preserved"; fi
+    ;;
+  bootstrap)
+    label="$(basename "$2" .plist)"
+    backed=no; [[ ! -d "$BASE/backups" ]] || backed=yes
+    healthy=no
+    for snap in "$BASE"/backups/*/health-snapshot-after.json; do [[ ! -f "$snap" ]] || healthy=yes; done
+    printf 'bootstrap %s backup=%s healthy=%s\n' "$label" "$backed" "$healthy" >> "$BASE/calls.log"
+    [[ ! -f "$BASE/fail-bootstrap" ]] || exit 8
+    echo idle > "$BASE/states/$label";;
+  *) exit 10;;
+esac
+""")
+        fake.chmod(0o755)
+        args=['bash',str(SCRIPTS/'install-update.sh'),str(incoming),'--apps-dir',str(apps),
+              '--data-dir',str(data),'--backup-root',str(backups),'--test-mode','--timeout','1',
+              '--health-seconds','0','--launch-agents-dir',str(agents),'--launchctl',str(fake)]
+        def agent(label, fields, state='idle'):
+            (agents/f'{label}.plist').write_bytes(plistlib.dumps({'Label':label,**fields}))
+            (states/label).write_text(state)
+        def run(extra=(), expected=0): return assert_run(args+list(extra),expected=expected)
+        def log(): return calls.read_text().splitlines() if calls.exists() else []
+        return case,data,apps,agents,backups,states,args,agent,run,log
+
+    case,data,apps,agents,backups,states,args,agent,run,log=fixture('agent-a')
+    agent('unrelated',{'Program':'/usr/bin/true'})
+    run(); assert not log()
+    print('INSTALL AGENTS a PASS: no matching jobs installs without bootout/bootstrap')
+
+    case,data,apps,agents,backups,states,args,agent,run,log=fixture('agent-b')
+    agent('writer',{'StandardOutPath':str(data/'logs'/'writer.log')})
+    result=run(expected=5)
+    assert 'writer' in result.stdout+result.stderr and 'StandardOutPath' in result.stdout+result.stderr
+    assert '--pause-launch-agents' in result.stdout+result.stderr
+    assert not backups.exists() and (apps/'Proma.app/Contents/Resources/old.txt').read_text()=='old' and not log()
+    print('INSTALL AGENTS b PASS: loaded writer refused with exit 5 before app replacement or backup creation')
+
+    case,data,apps,agents,backups,states,args,agent,run,log=fixture('agent-c')
+    # Check every supported field, paths containing spaces, and canonical symlink matching.
+    alias=case/'data alias'; alias.symlink_to(data, target_is_directory=True)
+    agent('writer',{'Program':str(data/'worker'),'ProgramArguments':['sh',str(alias/'task')],
+          'WorkingDirectory':str(data),'StandardOutPath':str(data/'stdout'),
+          'StandardErrorPath':str(data/'stderr'),'EnvironmentVariables':{'DATA':str(data/'env')}})
+    result=run(['--pause-launch-agents'])
+    assert log()==['bootout writer backup=no','bootstrap writer backup=yes healthy=yes'], log()
+    for field in ('Program','ProgramArguments','WorkingDirectory','StandardOutPath','StandardErrorPath','EnvironmentVariables'):
+        assert field in result.stdout, result.stdout
+    assert (states/'writer').read_text().strip()=='idle'
+    assert result.stdout.count('launch-agent resumed writer')==1
+    assert result.stdout.index('launch-agent resumed writer') < result.stdout.index('旧备份归档')
+    print('INSTALL AGENTS c PASS: all fields/realpath matched; bootout before backup, bootstrap after health check, restored exactly once')
+
+    case,data,apps,agents,backups,states,args,agent,run,log=fixture('agent-d')
+    agent('writer',{'WorkingDirectory':str(data)})
+    run(['--pause-launch-agents','--simulate-unbacked-session-removal'],expected=4)
+    assert log()==['bootout writer backup=no','bootstrap writer backup=yes healthy=yes'], log()
+    assert (apps/'Proma.app/Contents/Resources/old.txt').is_file() and (states/'writer').read_text().strip()=='idle'
+    print('INSTALL AGENTS d PASS: unbacked session removal exits 4, rolls back app, and restores writer exactly once')
+
+    case,data,apps,agents,backups,states,args,agent,run,log=fixture('agent-e')
+    agent('a-idle',{'WorkingDirectory':str(data)})
+    agent('z-running',{'WorkingDirectory':str(data)},'running')
+    run(['--pause-launch-agents','--agent-wait','1'],expected=5)
+    assert not backups.exists() and not log()
+    (states/'z-running').write_text('pid-only')
+    run(['--pause-launch-agents','--agent-wait','0'],expected=5)
+    assert not backups.exists() and not log()
+    print('INSTALL AGENTS e PASS: running state or pid times out before any job is paused')
+
+    case,data,apps,agents,backups,states,args,agent,run,log=fixture('agent-f')
+    agent('dev',{'WorkingDirectory':str(data)+'-dev'})
+    agent('switch',{'ProgramArguments':[str(data)+'-switch-backups/task']})
+    agent('substring',{'ProgramArguments':['prefix'+str(data)+'/task']})
+    agent('unloaded',{'EnvironmentVariables':{'DATA':str(data)}},'unloaded')
+    (agents/'broken.plist').write_text('not a plist')
+    result=run()
+    assert not log() and '未加载' in result.stdout and 'WARN' in result.stderr
+    assert 'launch-agent detected dev ' not in result.stdout and 'launch-agent detected switch ' not in result.stdout
+    print('INSTALL AGENTS f PASS: sibling prefixes/substrings ignored; unloaded writer only reported; malformed plist warns and skips')
+
+    case,data,apps,agents,backups,states,args,agent,run,log=fixture('agent-g')
+    agent('writer',{'WorkingDirectory':str(data)})
+    # Removing only the explicit directory must bypass both scanning and the fake launchctl.
+    index=args.index('--launch-agents-dir'); del args[index:index+2]
+    result=run(); assert not log() and not (case/'queries.log').exists()
+    assert '跳过 LaunchAgent 检测' in result.stdout
+    print('INSTALL AGENTS g PASS: test-mode without explicit launch-agents-dir skips detection')
+
+    case,data,apps,agents,backups,states,args,agent,run,log=fixture('agent-dry')
+    agent('writer',{'WorkingDirectory':str(data)},'running')
+    result=run(['--dry-run','--pause-launch-agents','--agent-wait','0'])
+    assert 'writer' in result.stdout and not backups.exists() and not log()
+    print('INSTALL AGENTS DRY-RUN PASS: loaded running writer listed without pause, wait, or exit 5')
+
+    case,data,apps,agents,backups,states,args,agent,run,log=fixture('agent-guards')
+    for option, value in (('--launch-agents-dir',str(Path.home()/'Library/LaunchAgents')),
+                          ('--launchctl','/bin/launchctl')):
+        guarded=args.copy(); guarded[guarded.index(option)+1]=value
+        result=assert_run(guarded,expected=2)
+        assert '/tmp' in result.stderr and not backups.exists() and not log()
+    run(['--agent-wait','-1'],expected=2)
+    missing=args.copy(); index=missing.index('--launchctl'); del missing[index:index+2]
+    assert_run(missing,expected=2)
+    linked=case/'real-launchctl'; linked.symlink_to('/bin/launchctl')
+    guarded=args.copy(); guarded[guarded.index('--launchctl')+1]=str(linked)
+    assert_run(guarded,expected=2)
+    print('INSTALL AGENTS TMP-GUARD PASS: test-mode rejects real agents directory, real launchctl, and invalid agent wait')
+
+    for name, fault, expected in (('signal','signal',143),('interrupt','interrupt',130),('error','break-data',1),('resume-warning','fail-bootstrap',4)):
+        case,data,apps,agents,backups,states,args,agent,run,log=fixture('agent-'+name)
+        agent('writer',{'WorkingDirectory':str(data)})
+        (case/fault).touch()
+        extra=['--pause-launch-agents']
+        if name=='resume-warning': extra.append('--simulate-health-failure')
+        result=run(extra,expected=expected)
+        assert len([row for row in log() if row.startswith('bootstrap ')])==1, log()
+        if name=='resume-warning': assert 'WARN' in result.stderr and 'bootstrap' in result.stderr
+        else: assert (states/'writer').read_text().strip()=='idle'
+    print('INSTALL AGENTS EXIT-TRAPS PASS: TERM, INT and ERR restore writer; bootstrap failure warns without changing original exit 4')
+
+    case,data,apps,agents,backups,states,args,agent,run,log=fixture('agent-partial')
+    agent('a-writer',{'WorkingDirectory':str(data)})
+    agent('z-writer',{'WorkingDirectory':str(data)})
+    (case/'fail-bootout-z-writer').touch()
+    run(['--pause-launch-agents'],expected=5)
+    assert not backups.exists()
+    assert log()==['bootout a-writer backup=no','bootout z-writer backup=no','bootstrap a-writer backup=no healthy=no'], log()
+    print('INSTALL AGENTS PARTIAL-PAUSE PASS: later bootout failure restores earlier writer before exit 5')
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix='proma-personal-script-tests-', dir='/tmp') as td:
         root=Path(td)
@@ -324,6 +492,7 @@ def main():
         check_fixture_generator(root)
         check_request_diagnostics_summary(root)
         check_usage_cost_report(root)
+        check_install_launch_agents(root)
         src=root/'source'; src.mkdir(); (src/'sub').mkdir()
         (src/'alpha.txt').write_text('alpha\n'); (src/'sub'/'db.sqlite').write_bytes(b'SQLite fixture bytes')
         (src/'alpha.txt').chmod(0o640); (src/'shortcut').symlink_to('alpha.txt')
