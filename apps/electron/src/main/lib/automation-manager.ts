@@ -27,6 +27,8 @@ interface AutomationsIndex {
 }
 
 const INDEX_VERSION = 4
+// ebfd3a58 将索引从 v2 升至 v3，引入 Pi-only 迁移；此前缺省 runtime 为 Claude。
+const PI_ONLY_INDEX_VERSION = 3
 
 /**
  * 兼容历史字段：
@@ -38,6 +40,7 @@ const INDEX_VERSION = 4
  * 返回是否发生改动，由调用方决定是否写回磁盘。
  */
 function migrateLegacyFields(data: AutomationsIndex): boolean {
+  const wasPrePiOnlyIndex = data.version < PI_ONLY_INDEX_VERSION
   let changed = false
   for (const a of data.automations) {
     if ((a.sessionMode as string | undefined) === 'new') {
@@ -70,9 +73,9 @@ function migrateLegacyFields(data: AutomationsIndex): boolean {
       dayOfMonth: a.dayOfMonth,
       scheduledAt: a.scheduledAt,
     })) changed = true
-    // 因此清空 lastSessionId，下一次运行必定创建新的 Pi 会话。
+    // 显式 runtime 优先；缺字段时仅清空 Pi-only 迁移之前的旧会话。
     const raw = a as Automation & { agentRuntime?: unknown }
-    const wasLegacyRuntime = raw.agentRuntime !== 'pi'
+    const wasLegacyRuntime = 'agentRuntime' in raw ? raw.agentRuntime !== 'pi' : wasPrePiOnlyIndex
     if ('agentRuntime' in raw) {
       delete raw.agentRuntime
       changed = true

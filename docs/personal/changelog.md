@@ -2608,3 +2608,12 @@
   - IPC `shell:get-default-app-for-file` 拒绝工作区会话目录内文件 3 次，需确认是否误拒。
   - 飞书“会话模型选择不可用，已回退”11-24 集中 28 次，需核对绑定模型。
 - 详见交接单 `install-result-2026-11-17.md`。
+
+## 2026-11-29: Electron 43.8.13 + 定时任务复用会话迁移修正
+
+- **Electron 43.8.10 → 43.8.13**（`ab2d71b1`）：43.8.11 修复 canvas 字体解析；43.8.12 回移 ANGLE、Chromium、Dawn、FFmpeg、PDFium、Skia、V8、WebRTC 上游修复（安全相关，Chromium 版本号仍为 150.0.7871.250）；43.8.13 内置 Node 升到 24.22.3（2026-11-11 Node 安全公告修复版），满足 backlog #22b。只改 `apps/electron/package.json`、`electron-builder.yml` 与 `bun.lock` 中 electron 两处条目，无其他依赖漂移。实测 `process.versions`：electron 43.8.13 / node 24.22.3；node-pty 重编与真实 PTY spawn 通过。
+- **定时任务 `lastSessionId` 每次启动被清空**（`e802815f`、`9d038f7c`，install-result-2026-11-17 遗留第 1 项）：上游 `ebfd3a58` 迁移段用 `raw.agentRuntime !== 'pi'` 判断旧 runtime，字段删除后每次启动都判为真，正式版一次启动清掉 12 个任务的会话 ID，`reuse` 任务每次重启新建会话。修正为：有字段按值判断；无字段只在迁移前索引版本 < 3（`PI_ONLY_INDEX_VERSION`）时清空。Codex 第 1 轮 P2（v1/v2 索引中无字段的历史 Claude 任务会被漏清，复用后被 orchestrator 拒绝并自动暂停）核实采纳，第 2 轮无问题。测试：红 2 失败 → 绿；再补 v2 清空 / v3 保留，红 1 失败 → 绿。
+- **验证**：全量 `bun test` 1046 pass / 0 fail（基线 1040，新增 6 项）；typecheck、`test-personal-scripts.py`、8 项构建通过；fixture desktop/iPhone/Android smoke、iPhone layout、Android attachments 全部 PASS。EgoBrowser 原生工具无 harness，未验证。
+- **周检**（Automation `07439dfd`，非仓库改动）：第 10 步新增条件③，逐个读取新补丁版发行说明，含 `Backported fixes`/`security`/`CVE` 即提醒，修正 11-23 周检对 43.8.12 安全回移漏报。
+- **只读核查**（backlog #25，不改代码）：IPC `get-default-app-for-file` “越界”告警实为目标文件已不存在；飞书“会话模型选择不可用”为会话只存 `channelId` 时的误报。
+- **文档**：backlog 当前安装改为 `78258cf7`，记录正式数据已有 3 个 confined 工作区；fallback-runbook 回退注意同步更新。

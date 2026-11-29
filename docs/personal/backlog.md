@@ -4,8 +4,8 @@
 
 ## 待合入分支（已验证、未发布）
 
-- 当前安装：`42b83249`（2026-11-15 04:22，Electron 43.8.10 + 外部受限工作区；正式数据尚无 confined 工作区；Claude Code 安装，见 install-result-2026-11-15）。
-- 已合入、未安装：`fix/project-instruction-resume-20261117`（2026-11-17，项目子目录指令跨请求恢复，见 changelog 2026-11-17）。
+- 当前安装：`78258cf7`（2026-11-17 23:44，项目子目录指令跨请求恢复；Electron 43.8.10；Claude Code 安装，见 install-result-2026-11-17）。截至 2026-11-29 正式数据有 3 个 confined 工作区（Noir 记账、GLOBEAUTÉ 数据助手、Daviena bot），回退到 `42b83249` 之前的版本前须按 fallback-runbook §3 先停用客户 Bot。
+- 已合入、未安装：`chore/electron-43.8.13-20261129`（2026-11-29，Electron 43.8.13 + 定时任务复用会话修正，见 changelog 2026-11-29）。
 - 待用户日常实测：桌面排队消息（运行中再发、Cmd+R 恢复）；会话内搜索与 minimap（窗口化加载后）。用户 2026-10-31：保持现状，不主动安排，有问题再反馈。
 - 观察：手机 PDF 预览页“省流量”胶囊压住缩放控件（用户 10-19 决定先不做）。
 
@@ -110,7 +110,7 @@
     - 临时做法：安装后若想要干净环境，由用户在 Dock 里退出并重新打开 Proma。
 22. **Electron 补丁跟进**（2026-11-14 起，用户批准个人版在当前大版本内自行升级补丁版）：
     - a. ✅ 43.2.0 → 43.8.10（`chore/electron-43.8.10-20261114`，Chromium 150.0.7871.250、Node 24.22.1）。
-    - b. **待上游（截至 2026-11-15 仍未满足）**：安装版内置 Node 24.22.1，仍低于 2026-11-11 Node 安全公告的修复版 24.22.3（本机 nvm 已是 24.22.3）。出现内置 Node ≥ 24.22.3 的 Electron 43.x 稳定版时，按 a 的流程升级并**提交补丁升级安装申请**。周检 `07439dfd` 第 10 步会提醒。本机运行时 SSOT（`workspace-files/runtime-maintenance/SSOT.md`）已由 Claude Code 更新为 43.8.10 / 24.22.1（workspace-files 提交 `6cfb4db`）。
+    - b. ✅ **条件已满足，2026-11-29 升级到 43.8.13（Node 24.22.3），待安装**（`chore/electron-43.8.13-20261129`，changelog 2026-11-29）。以下为原记录：安装版内置 Node 24.22.1，仍低于 2026-11-11 Node 安全公告的修复版 24.22.3（本机 nvm 已是 24.22.3）。出现内置 Node ≥ 24.22.3 的 Electron 43.x 稳定版时，按 a 的流程升级并**提交补丁升级安装申请**。周检 `07439dfd` 第 10 步会提醒。本机运行时 SSOT（`workspace-files/runtime-maintenance/SSOT.md`）已由 Claude Code 更新为 43.8.10 / 24.22.1（workspace-files 提交 `6cfb4db`）。
     - c. **计划性**：Electron 46 稳定版发布后 43.x 停止维护（只维护最新 3 个大版本），需单独立项跨大版本升级（43 → 45/46），周检会提示。
 23. **外部受限工作区后续**（2026-11-15）：
     - a. Slack Bridge 未接入 confined（新建会话无来源标记、fail closed）；如需 Slack 客户 Bot 再补。
@@ -120,6 +120,9 @@
     - `cardkit:card:write` 未开通 → `feishu-bridge.ts` 创建流式卡片失败（main.log `[ERROR] 飞书 Bridge 流式卡片创建失败，降级为文本进度提示`），回复改用文本进度显示，内容不受影响；安装前已出现 16 次。
     - `contact:contact.base:readonly` 未开通 → `getUserName()` 取不到姓名（`[WARN] 获取用户信息失败`），回退显示 open_id 前 8 位；安装前已出现 4 次。
     - 是否开通由用户在飞书开放平台决定，**不改代码绕过**。开通后需要重新发布应用版本，再看 main.log 不再出现这两条。客户 Bot 应用按 BR 设计只开“接收群内 @ 消息”和“发消息”，这两条在客户 Bot 上属于预期。
+25. **（记录，低）install-result-2026-11-17 遗留的两条日志告警**（2026-11-29 只读核查，均非功能故障，暂不改代码）：
+    - a. `shell:get-default-app-for-file 拒绝越界路径`：3 次涉及的文件现均已不存在（一次是原子写入的 `.tmp` 临时目录）。`ipc.ts` 的 `isPathAllowed` 在 `realpathSync` 失败（文件不存在）时也返回 false 并记为“越界”，日志措辞误导。若以后要改，只需区分“不存在”与“越界”两种日志。
+    - b. `飞书 Bridge 会话模型选择不可用，已回退到下一优先级`：会话 meta 只有 `channelId`、`modelId` 为空（例如 `96f6d8b8` 当前净利润查询），`resolveBridgeModelSelection` 要求两者都有才算有效，于是回退到 binding 中同一渠道的模型，实际请求正常（`gpt-6.1-sol`）。当前所有飞书绑定会话的渠道与模型都可用，属误报。若要消除，可只在会话同时有 `channelId` 与 `modelId` 时才告警。
 
 ## 测试与开发数据约定
 
