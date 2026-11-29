@@ -70,9 +70,9 @@ function migrateLegacyFields(data: AutomationsIndex): boolean {
       dayOfMonth: a.dayOfMonth,
       scheduledAt: a.scheduledAt,
     })) changed = true
-    // 因此清空 lastSessionId，下一次运行必定创建新的 Pi 会话。
+    // 仅迁移明确标记为非 Pi 的旧任务；已移除 runtime 字段的任务保留复用会话。
     const raw = a as Automation & { agentRuntime?: unknown }
-    const wasLegacyRuntime = raw.agentRuntime !== 'pi'
+    const wasLegacyRuntime = 'agentRuntime' in raw && raw.agentRuntime !== 'pi'
     if ('agentRuntime' in raw) {
       delete raw.agentRuntime
       changed = true
