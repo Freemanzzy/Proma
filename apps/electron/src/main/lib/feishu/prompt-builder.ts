@@ -59,11 +59,15 @@ export function uniqueAttachmentFileName(
   existingNames: string[],
 ): string {
   if (!existingNames.includes(fileName)) return fileName
-  const suffix = fileKey.slice(-8)
   const dot = fileName.lastIndexOf('.')
-  return dot > 0
-    ? `${fileName.slice(0, dot)}-${suffix}${fileName.slice(dot)}`
-    : `${fileName}-${suffix}`
+  const stem = dot > 0 ? fileName.slice(0, dot) : fileName
+  const ext = dot > 0 ? fileName.slice(dot) : ''
+  const base = `${stem}-${fileKey.slice(-8)}`
+  let candidate = `${base}${ext}`
+  for (let n = 2; existingNames.includes(candidate); n++) {
+    candidate = `${base}-${n}${ext}`
+  }
+  return candidate
 }
 
 /**

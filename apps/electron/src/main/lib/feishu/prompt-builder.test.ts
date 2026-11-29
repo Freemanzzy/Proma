@@ -44,6 +44,10 @@ describe('uniqueAttachmentFileName', () => {
     expect(uniqueAttachmentFileName('a.csv', 'file_v3_abcdefgh12', ['a.csv'])).toBe('a-cdefgh12.csv')
     expect(uniqueAttachmentFileName('README', 'file_v3_abcdefgh12', ['README'])).toBe('README-cdefgh12')
   })
+  test('加后缀后仍冲突时继续递增', () => {
+    expect(uniqueAttachmentFileName('a.csv', 'file_v3_abcdefgh12', ['a.csv', 'a-cdefgh12.csv']))
+      .toBe('a-cdefgh12-2.csv')
+  })
 })
 
 describe('resolveQuotedAttachment', () => {
