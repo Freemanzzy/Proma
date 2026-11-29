@@ -10,12 +10,12 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
-function fixture(runtime: { agentRuntime?: unknown } = {}): string {
+function fixture(runtime: { agentRuntime?: unknown } = {}, version = 4): string {
   const dir = mkdtempSync(join(tmpdir(), 'automation-migration-test-'))
   dirs.push(dir)
   const path = join(dir, 'automations.json')
   writeFileSync(path, JSON.stringify({
-    version: 4,
+    version,
     automations: [{
       id: 'reuse-task', name: 'Synthetic reuse task', prompt: 'Synthetic prompt',
       workspaceId: 'test-workspace', active: true, scheduleType: 'interval',
@@ -53,10 +53,24 @@ function persisted(path: string): Automation & { agentRuntime?: unknown } {
 }
 
 describe('automation runtime migration preserves reusable Pi sessions', () => {
-  test('keeps lastSessionId when the legacy runtime field is absent', () => {
+  test('keeps lastSessionId in a version 4 index when the legacy runtime field is absent', () => {
     const path = fixture()
     expect(load(path).lastSessionId).toBe('pi-session-to-reuse')
     expect(persisted(path).lastSessionId).toBe('pi-session-to-reuse')
+  })
+
+  test('clears lastSessionId in a version 2 index without a runtime field', () => {
+    const path = fixture({}, 2)
+    expect(load(path).lastSessionId).toBeUndefined()
+    expect(persisted(path)).not.toHaveProperty('lastSessionId')
+    expect(JSON.parse(readFileSync(path, 'utf8')).version).toBe(4)
+  })
+
+  test('keeps lastSessionId in a version 3 index without a runtime field', () => {
+    const path = fixture({}, 3)
+    expect(load(path).lastSessionId).toBe('pi-session-to-reuse')
+    expect(persisted(path).lastSessionId).toBe('pi-session-to-reuse')
+    expect(JSON.parse(readFileSync(path, 'utf8')).version).toBe(4)
   })
 
   test('clears lastSessionId for a legacy non-Pi runtime and removes the field', () => {
