@@ -2639,3 +2639,7 @@
 - **审查**：Codex 第 1 轮 P1（空闲检查与 `bootout` 之间作业被定时器重新拉起）——launchd 对定时作业没有“先阻止调度再卸载”的屏障，部分采纳：保留二次检查，在代码注释与 usage 中写明毫秒级残余竞态；P2（`sh -c 'cd <data>; …'` 中 `shlex.split` 把 `;` 连在路径上导致漏检）采纳，改用 `punctuation_chars` 分词。第 2 轮 P2（`shlex.shlex` 默认把单词内 `#` 当注释，丢弃后续路径）采纳，`commenters=''`；该一行修正由父会话复跑全量与新增回归用例核实，未再开第 3 轮审查。
 - **验证**：`bash -n`；`test-personal-scripts.py` 全量 exit 0，新增 13 组 LaunchAgent 场景（无命中、默认拒绝、暂停→备份→恢复顺序、回滚后恢复、运行中超时、前缀与解析失败、演练跳过、dry-run、/tmp 约束、INT/TERM/ERR 恢复、部分暂停失败、shell 运算符、`#`）全部 PASS。只读探测识别出真实的 `com.proma.buyer-cs-pull` 与 `cool.proma.ops-dashboard`。未对真实 launchd 做任何写操作；shellcheck 未安装。
 - **使用**：下次安装时脚本会先 `exit 5` 列出这两个作业；经用户同意后加 `--pause-launch-agents` 重跑。只涉及个人版脚本，不需要打包。
+
+## 2026-11-29: README 个人版说明更新
+
+- `README.md` 与 `README.en.md` 的 `personal-fork` 区块（上次更新 2026-10-15）补入此后的改动：Electron 补丁版例外（当前 43.8.13 / Node 24.22.3）、工作区访问模式（对其他工作区只读、外部受限）、飞书桥接增强、图片上下文预算与请求诊断、会话用量指示器与成本报告、子目录项目规则跨请求恢复、MCP schema 兼容、Skill 全局统一、长会话窗口化加载、定时任务复用会话修正、安装脚本清除 `PROMA_*` 与暂停写数据目录的 LaunchAgent、源码备份脚本；删除已过时的“修复”条目，增加 backlog 链接。只改区块内文字，区块外的官方内容不动。
