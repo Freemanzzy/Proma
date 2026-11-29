@@ -94,6 +94,7 @@ import { extractFinalAssistantText, isPartialSDKMessage } from './bridge-agent-m
 import {
   buildAgentUserMessage,
   fetchQuotedMessage,
+  resolveQuotedAttachment,
   type BridgeContext,
   type QuotedMessage,
 } from './feishu/prompt-builder'
@@ -1722,6 +1723,48 @@ class FeishuBridge {
       this.saveBindings()
     }
 
+    // 拉取被引用消息（用户长按"回复"触发；parent_id 由 handleFeishuMessage 透传）
+    let quoted: QuotedMessage | undefined
+    if (parentMessageId && this.client) {
+      quoted = await fetchQuotedMessage(this.client, parentMessageId)
+      if (quoted) {
+        console.log(`[飞书 Bridge] 引用消息已注入: type=${quoted.contentType}, chars=${quoted.content.length}`)
+      }
+    }
+
+    // 被引用的是同一会话里的文件/图片消息时，下载它作为附件。
+    // 典型场景：群里先发文件（未 @Bot，Bridge 收不到），再回复该文件并 @Bot。
+    imageAttachments = [...imageAttachments]
+    fileAttachments = [...fileAttachments]
+    const quotedAttachment = resolveQuotedAttachment(quoted, chatId)
+    if (quotedAttachment?.kind === 'file'
+      && !fileAttachments.some((f) => f.fileKey === quotedAttachment.fileKey)) {
+      try {
+        const data = await this.downloadFeishuFile(quotedAttachment.messageId, quotedAttachment.fileKey)
+        if (data.length > 50 * 1024 * 1024) {
+          console.warn('[飞书 Bridge] 引用文件超过 50MB，未下载')
+        } else {
+          fileAttachments.push({ fileKey: quotedAttachment.fileKey, fileName: quotedAttachment.fileName, data })
+          console.log(`[飞书 Bridge] 已下载引用文件: bytes=${data.length}`)
+        }
+      } catch (error) {
+        console.error('[飞书 Bridge] 下载引用文件失败:', redactSensitiveLogValue(error))
+      }
+    } else if (quotedAttachment?.kind === 'image'
+      && !imageAttachments.some((i) => i.imageKey === quotedAttachment.imageKey)) {
+      try {
+        const data = await this.downloadFeishuImage(quotedAttachment.messageId, quotedAttachment.imageKey)
+        imageAttachments.push({
+          imageKey: quotedAttachment.imageKey,
+          data,
+          mediaType: inferImageMediaTypeShared(data),
+        })
+        console.log(`[飞书 Bridge] 已下载引用图片: bytes=${data.length}`)
+      } catch (error) {
+        console.error('[飞书 Bridge] 下载引用图片失败:', redactSensitiveLogValue(error))
+      }
+    }
+
     // 保存飞书图片和文件到会话所属项目的工作目录，构建文件引用
     const attachedRefs: string[] = []
     const workspace = getAgentWorkspace(session.workspaceId)
@@ -1799,15 +1842,6 @@ class FeishuBridge {
 
     // 构建消息：附件引用 + 文本
     const userText = text || (hasAnyAttachment ? '请查看上面附加的文件。' : '')
-
-    // 拉取被引用消息（用户长按"回复"触发；parent_id 由 handleFeishuMessage 透传）
-    let quoted: QuotedMessage | undefined
-    if (parentMessageId && this.client) {
-      quoted = await fetchQuotedMessage(this.client, parentMessageId)
-      if (quoted) {
-        console.log(`[飞书 Bridge] 引用消息已注入: type=${quoted.contentType}, chars=${quoted.content.length}`)
-      }
-    }
 
     // 群聊上下文 + 历史摘要（保留原 Phase 1 逻辑，作为 group_extra 块）
     let groupExtraBlock: string | undefined

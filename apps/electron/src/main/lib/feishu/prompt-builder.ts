@@ -35,6 +35,47 @@ export interface QuotedMessage {
   content: string
   /** 如果被引用消息本身是 interactive 卡片，这里是原 card JSON 字符串 */
   cardJson?: string
+  /** 被引用消息所在的 chat_id（用于确认附件来自当前会话的群/私聊） */
+  chatId?: string
+  /** 被引用消息为 file 时的 file_key */
+  fileKey?: string
+  /** 被引用消息为 file 时的原始文件名 */
+  fileName?: string
+  /** 被引用消息为 image 时的 image_key */
+  imageKey?: string
+}
+
+/** 被引用消息中可下载的附件（文件或图片）。 */
+export type QuotedAttachmentRef =
+  | { kind: 'file'; messageId: string; fileKey: string; fileName: string }
+  | { kind: 'image'; messageId: string; imageKey: string }
+
+/**
+ * 判断被引用消息是否带有需要下载的附件。
+ *
+ * 群里不 @Bot 直接发的文件不会进入 Bridge（群消息需 @Bot 才触发），用户随后
+ * 长按该文件消息“回复”并 @Bot 时，只有 parent_id 指向它。这里把它解析成可下载的
+ * 附件引用，由 Bridge 按 message_id + key 下载后放进 <attached_files>。
+ *
+ * 只接受与当前 chat 相同 chat_id 的被引用消息；chat_id 缺失或不一致时不下载。
+ */
+export function resolveQuotedAttachment(
+  quoted: QuotedMessage | undefined,
+  currentChatId: string,
+): QuotedAttachmentRef | undefined {
+  if (!quoted || !quoted.chatId || quoted.chatId !== currentChatId) return undefined
+  if (quoted.contentType === 'file' && quoted.fileKey) {
+    return {
+      kind: 'file',
+      messageId: quoted.messageId,
+      fileKey: quoted.fileKey,
+      fileName: quoted.fileName || `feishu-${quoted.fileKey}`,
+    }
+  }
+  if (quoted.contentType === 'image' && quoted.imageKey) {
+    return { kind: 'image', messageId: quoted.messageId, imageKey: quoted.imageKey }
+  }
+  return undefined
 }
 
 export interface BridgeContext {
@@ -177,6 +218,9 @@ export async function fetchQuotedMessage(
 
     let content = ''
     let cardJson: string | undefined
+    let fileKey: string | undefined
+    let fileName: string | undefined
+    let imageKey: string | undefined
 
     if (contentType === 'text') {
       content = safeJsonField(bodyContent, 'text') ?? bodyContent
@@ -188,9 +232,12 @@ export async function fetchQuotedMessage(
       content = '（被引用的是交互式卡片，详见 <interactive_card>）'
       cardJson = bodyContent
     } else if (contentType === 'image') {
-      content = `（被引用的是图片消息，image_key=${safeJsonField(bodyContent, 'image_key') ?? '?'}）`
+      imageKey = safeJsonField(bodyContent, 'image_key')
+      content = `（被引用的是图片消息，image_key=${imageKey ?? '?'}）`
     } else if (contentType === 'file') {
-      content = `（被引用的是文件消息，file_name=${safeJsonField(bodyContent, 'file_name') ?? '?'}）`
+      fileKey = safeJsonField(bodyContent, 'file_key')
+      fileName = safeJsonField(bodyContent, 'file_name')
+      content = `（被引用的是文件消息，file_name=${fileName ?? '?'}）`
     } else {
       // 兜底：原始 JSON 截断
       content = bodyContent.length > 500 ? bodyContent.slice(0, 500) + '…' : bodyContent
@@ -203,6 +250,10 @@ export async function fetchQuotedMessage(
       contentType,
       content,
       cardJson,
+      chatId: item.chat_id,
+      fileKey,
+      fileName,
+      imageKey,
     }
   } catch (err) {
     console.warn('[飞书 PromptBuilder] 拉取被引消息失败', {
