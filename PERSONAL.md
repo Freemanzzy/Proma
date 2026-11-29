@@ -4,7 +4,7 @@
 
 ### 基线
 - 上游：`proma-ai/Proma`；个人 Fork：`Freemanzzy/Proma`。
-- 基线正式 tag：`v0.19.58`（`f20943edd047ecdc929df67de9412d6e58cd4312`）；应用 version 始终等于所跟随的官方 tag。Electron 原则上跟随官方 tag，**例外（用户 2026-11-14 决定）**：官方大概率不再更新，个人版可在**当前 Electron 大版本内**自行升级补丁版以获得 Chromium/V8/Node 安全修复（当前 `43.8.10`，官方 v0.19.58 为 `43.2.0`）；跨大版本升级须单独立项、经用户批准。周检 Automation（`07439dfd`）第 10 步监测补丁版与内置 Node。
+- 基线正式 tag：`v0.19.58`（`f20943edd047ecdc929df67de9412d6e58cd4312`）；应用 version 始终等于所跟随的官方 tag。Electron 原则上跟随官方 tag，**例外（用户 2026-11-14 决定）**：官方大概率不再更新，个人版可在**当前 Electron 大版本内**自行升级补丁版以获得 Chromium/V8/Node 安全修复（当前 `43.8.13`，内置 Node 24.22.3，官方 v0.19.58 为 `43.2.0`）；跨大版本升级须单独立项、经用户批准。周检 Automation（`07439dfd`）第 10 步监测补丁版与内置 Node。
 - 当前主线：`personal`；正式安装版 `76cad12c`（2026-10-01）。已验证未发布的分支见 [`docs/personal/backlog.md`](./docs/personal/backlog.md)。
 - 最新已验证基线：2026-10-01 `personal` 全量 `bun test` 676 pass / 0 fail（打包日志）；待合入分支 `fix/mobile-dedupe-20261001` 为 678 pass / 0 fail。
 
@@ -22,6 +22,7 @@
 - 安装脚本启动环境（2026-11-08）：`scripts/personal/install-update.sh` 经新文件 `scripts/personal/launch-env.sh` 启动应用，清除调用者 shell 的 `PROMA_*` 变量、只沿用 launchd 的值，启动后 `ps eww` 自检。只涉及个人版脚本，不改应用代码。
 - 外部受限工作区（2026-11-15）：工作区 `externalAccess` 新增 `'confined'`，供客户飞书群 Bot 使用：默认拒绝工具、读写仅限项目文件与本会话工作台、Bash 仅白名单入口、不加载 MCP/Skills、精简系统提示、飞书与通用 Bridge 命令锁定在本工作区、会话来源标记。顺带修复“对其他工作区只读”模式 Write 的 `~`/`@`/`file://` 路径绕过。SSOT 见 [`confined-workspace.md`](./docs/personal/confined-workspace.md)。逻辑在 `personal-confined-workspace.ts`、`personal-confined-paths.ts`；上游接入：`agent-orchestrator.ts`、`adapters/pi-agent-adapter.ts`、`workspace-readonly-policy.ts`、`agent-session-manager.ts`（`confinedOrigin`）、`agent-workspace-manager.ts`、`feishu-bridge.ts`、`bridge-command-handler.ts`、`agent-collaboration-tools.ts`、`ipc.ts`、`packages/shared/src/types/agent.ts`、`WorkspaceSelector.tsx`、`LeftSidebar.tsx`。
 - 项目子目录指令跨请求恢复（2026-11-17）：修复同一会话首次访问含 AGENTS.md / legacy CLAUDE.md 的项目子目录后反复提示“下一轮重试”的循环（每个外层请求新建 `ProjectInstructionScopeController`，内存 pending 随之丢失）。已发现的子目录引用写入 Pi 会话 custom entry `proma-project-instruction-scopes-v1`（只含版本、owner 会话 ID、规范项目根与相对目录，不含规则正文或放行标记），按当前分支 `getBranch()` 恢复，每次 agent start 重新解析并注入可信系统提示后才放行；不同会话、项目根、分支互不继承。行为变化：规则解析失败、符号链接离开项目根、状态损坏或保存失败时改为阻断并给出原因（原先解析失败直接放行）。新增 `adapters/pi-project-instruction-state.ts`；上游接入：`adapters/pi-project-instruction-scope.ts`、`adapters/pi-agent-adapter.ts`（传入会话状态、provider 调用前就绪检查，4 行）、`project-instruction-resolver.ts`（导出 `MAX_TOTAL_BYTES`）。旧版本会忽略该 custom entry，回退安全。
+- 定时任务复用会话迁移修正（2026-11-29）：上游 `ebfd3a58` 的 Pi-only 迁移以 `agentRuntime !== 'pi'` 判断旧任务，但该字段在首次迁移时已被删除，导致此后每次启动都清空所有任务的 `lastSessionId`，`reuse` 模式任务每次重启都新建会话。改为：有 `agentRuntime` 字段时按其值判断；无字段时只对迁移前索引版本 < 3（Pi-only 之前）的任务清空。上游接入：`apps/electron/src/main/lib/automation-manager.ts`（常量 + 两行条件）。
 
 ## 同步规则
 
