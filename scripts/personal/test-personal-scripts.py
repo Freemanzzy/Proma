@@ -440,6 +440,7 @@ esac
         ('append-adjacent', lambda data: f'printf x >>{data}/x.log'),
         ('and', lambda data: f'cd {data}&&exec worker'),
         ('pipe-assignment', lambda data: f'printf x|worker --data-dir={data}'),
+        ('hash-tag', lambda data: f'worker --tag=job#1 --data-dir={data}'),
     ):
         case,data,apps,agents,backups,states,args,agent,run,log=fixture('agent-shell-'+name)
         agent('shell-writer',{'ProgramArguments':['/bin/sh','-c',command(data)]})

@@ -160,6 +160,8 @@ def matches(value):
     candidates=[value]
     try:
         lexer=shlex.shlex(value, posix=True, punctuation_chars=True)
+        # 只做路径识别，宁可多检不漏检。
+        lexer.commenters=''
         lexer.whitespace_split=True
         candidates.extend(lexer)
     except ValueError: pass
