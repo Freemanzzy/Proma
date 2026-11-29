@@ -2643,3 +2643,15 @@
 ## 2026-11-29: README 个人版说明更新
 
 - `README.md` 与 `README.en.md` 的 `personal-fork` 区块（上次更新 2026-10-15）补入此后的改动：Electron 补丁版例外（当前 43.8.13 / Node 24.22.3）、工作区访问模式（对其他工作区只读、外部受限）、飞书桥接增强、图片上下文预算与请求诊断、会话用量指示器与成本报告、子目录项目规则跨请求恢复、MCP schema 兼容、Skill 全局统一、长会话窗口化加载、定时任务复用会话修正、安装脚本清除 `PROMA_*` 与暂停写数据目录的 LaunchAgent、源码备份脚本；删除已过时的“修复”条目，增加 backlog 链接。只改区块内文字，区块外的官方内容不动。
+
+## 2026-11-29: 飞书引用文件/图片消息时下载为附件
+
+- **起因**：用户在 Daviena 客户群先发 CSV（未 @Bot），再长按该文件“回复”并 @小R 要求读取，小R 回复“只收到文件名、没有可读取的附件”。原因：群消息须 @Bot 才进入 Bridge，文件消息本身未被下载；随后的 @ 消息只带 `parent_id`，`fetchQuotedMessage` 对 file/image 只注入文件名或 image_key 文本，不下载资源。
+- **实现**（`fcce1de3`、`26951d6f`、`b3709388`，只改 `feishu-bridge.ts`、`feishu/prompt-builder.ts` 及新增 `prompt-builder.test.ts`）：
+  - `fetchQuotedMessage` 额外解析被引用消息的 `chat_id`、`file_key`/`file_name`、`image_key`；新增 `resolveQuotedAttachment`，仅当被引用消息与当前 chat 的 `chat_id` 一致时返回可下载引用。
+  - `handleUserMessage` 把引用拉取提前到附件保存之前，按 `message_id + key` 用 `im.messageResource.get` 下载，放入 `<attached_files>`；与本轮已有附件按 key 去重；文件仍限 50MB。
+  - 防抖合并批次时收集全部 `parent_id`（`quotedParentIds`），每条引用的附件都下载；`<quoted_message>` 仍只展示最新一条。
+  - 同轮附件重名时用 `uniqueAttachmentFileName` 加 file_key 后缀（仍冲突再递增），避免 `saveFileToSession` 覆盖。
+  - 引用附件下载失败或超过 50MB 时向群里发文字提示，并继续处理。
+- **审查**：Codex 第 1 轮 3 条 P2 全部采纳——同名附件覆盖、合并批次只下载最后一条引用、下载失败静默；第 2 轮 1 条 P2（加后缀后仍可能重名）采纳，改为循环递增并补测试，该修正由全量测试核实，未再开第 3 轮。
+- **验证**：新增 10 项单元测试；全量 `bun test` 1056 pass / 0 fail；typecheck 通过。未做开发实例的飞书实机验证（开发实例连同一 Bot 会与安装版抢事件），需安装后在群里实测：回复一条未 @ 的文件消息并 @小R。
