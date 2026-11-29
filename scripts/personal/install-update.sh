@@ -22,21 +22,38 @@ ARCHIVE_SET=0
 KEEP_LOCAL=1
 PREVIOUS_DIR=""
 PREVIOUS_DIR_SET=0
+PAUSE_LAUNCH_AGENTS=0
+AGENT_WAIT=120
+LAUNCH_AGENTS_DIR="$HOME/Library/LaunchAgents"
+LAUNCH_AGENTS_DIR_SET=0
+LAUNCHCTL="launchctl"
+LAUNCHCTL_SET=0
+AGENT_LABELS=()
+AGENT_PLISTS=()
+PAUSED_AGENT_INDICES=()
+AGENT_DOMAIN="gui/$(id -u)"
 usage() {
   cat <<'EOF'
 用法: install-update.sh NEW_APP [--timeout SEC] [--health-seconds SEC]
        [--apps-dir DIR] [--data-dir DIR] [--backup-root DIR] [--logs-dir DIR]
        [--previous-dir DIR] [--archive-dir DIR | --no-archive] [--keep-local N]
+       [--pause-launch-agents] [--agent-wait SEC] [--launch-agents-dir DIR] [--launchctl CMD]
        [--dry-run] [--test-mode] [--simulate-health-failure] [--simulate-copy-failure]
        [--simulate-draft-cleanup | --simulate-unbacked-session-removal]
 安装成功后，除最新 N 份（默认 1）外的旧更新前备份会复制到 --archive-dir（默认外置硬盘
 “proma 备份/switch-backups”），校验通过后才删除本机副本；外置硬盘未挂载或校验失败则保留本机副本。
 默认目标为 /Applications 与 ~/.proma；--test-mode 仅允许配合临时目录使用，跳过真实应用启动。
+默认检测已加载且引用数据目录的用户 LaunchAgent；发现时在备份前拒绝（exit 5）。
+--pause-launch-agents 允许等待作业空闲后暂停，退出时恢复；--agent-wait 默认 120 秒，超时 exit 5。
+--launch-agents-dir 默认 $HOME/Library/LaunchAgents；--launchctl 默认 launchctl。
+--dry-run 只读列出检测结果，不暂停、不因命中而退出 5。演练默认跳过检测；显式指定检测目录时，
+--launch-agents-dir 与 --launchctl 必须都显式指定且位于 /tmp 内（含 realpath 校验）。
 演练参数 --simulate-health-failure / --simulate-copy-failure 必须同时指定 --test-mode。
 上一版应用默认保存在 --backup-root 下的 previous/Proma.app（不再放进 --apps-dir，避免与当前版本
 共享同一 bundle ID 导致 TCC/LaunchServices/Spotlight 误指向旧包）；可用 --previous-dir 覆盖，
 --test-mode 下同样必须在 /tmp 内。替换已存在的上一版时会先移入废纸篓（$HOME/.Trash，可自行清空；
 --test-mode 下改移到 --previous-dir 下的 .trash/，不动真实废纸篓），重名时加时间戳后缀，绝不覆盖。
+暂停存在毫秒级残余竞态，极少数情况下可能中断刚启动的作业实例。
 EOF
 }
 NEW_APP=""
@@ -52,6 +69,10 @@ while (($#)); do
     --archive-dir) ARCHIVE_DIR="$2"; ARCHIVE_SET=1; shift 2;;
     --no-archive) ARCHIVE_DIR=""; ARCHIVE_SET=1; shift;;
     --keep-local) KEEP_LOCAL="$2"; shift 2;;
+    --pause-launch-agents) PAUSE_LAUNCH_AGENTS=1; shift;;
+    --agent-wait) AGENT_WAIT="$2"; shift 2;;
+    --launch-agents-dir) LAUNCH_AGENTS_DIR="$2"; LAUNCH_AGENTS_DIR_SET=1; shift 2;;
+    --launchctl) LAUNCHCTL="$2"; LAUNCHCTL_SET=1; shift 2;;
     --dry-run) DRY_RUN=1; shift;;
     --test-mode) TEST_MODE=1; shift;;
     --simulate-health-failure) SIMULATE_FAILURE=1; shift;;
@@ -66,6 +87,8 @@ done
 [[ -n "$NEW_APP" ]] || { usage >&2; exit 2; }
 [[ "$KEEP_LOCAL" =~ ^[1-9][0-9]*$ ]] || { echo 'ERROR: --keep-local 必须是正整数（至少保留 1 份）。' >&2; exit 2; }
 [[ "$TIMEOUT" =~ ^[0-9]+$ && "$HEALTH_SECONDS" =~ ^[0-9]+$ ]] || { echo 'ERROR: timeout 与 health-seconds 必须是非负整数。' >&2; exit 2; }
+[[ "$AGENT_WAIT" =~ ^[0-9]+$ ]] || { echo 'ERROR: --agent-wait 必须是非负整数。' >&2; exit 2; }
+AGENT_WAIT=$((10#$AGENT_WAIT))
 if (( SIMULATE_FAILURE || SIMULATE_COPY_FAILURE || SIMULATE_DRAFT_CLEANUP || SIMULATE_UNBACKED_REMOVAL )) && (( ! TEST_MODE )); then
   echo 'ERROR: 模拟故障参数只允许与 --test-mode 一起使用。' >&2; exit 2
 fi
@@ -82,8 +105,17 @@ if (( ! PREVIOUS_DIR_SET )); then PREVIOUS_DIR="$BACKUP_ROOT/previous"; fi
 PREVIOUS_DIR="$(python3 -c 'import os,sys;print(os.path.abspath(os.path.expanduser(sys.argv[1])))' "$PREVIOUS_DIR")"
 # 演练模式默认不归档（不触碰外置硬盘）；显式传入的归档目录也必须在 /tmp 内。
 if (( TEST_MODE )) && (( ! ARCHIVE_SET )); then ARCHIVE_DIR=""; fi
+if (( TEST_MODE && LAUNCH_AGENTS_DIR_SET && ! LAUNCHCTL_SET )); then
+  echo 'ERROR: --test-mode 显式扫描时必须指定 /tmp 内的 --launchctl。' >&2; exit 2
+fi
 if (( TEST_MODE )); then
-  python3 - "$NEW_APP" "$APPS_DIR" "$DATA_DIR" "$BACKUP_ROOT" "$PREVIOUS_DIR" ${ARCHIVE_DIR:+"$ARCHIVE_DIR"} <<'PY'
+  agent_test_paths=()
+  if (( LAUNCH_AGENTS_DIR_SET )); then agent_test_paths+=("$LAUNCH_AGENTS_DIR"); fi
+  if (( LAUNCHCTL_SET )); then
+    LAUNCHCTL="$(command -v "$LAUNCHCTL")" || { echo 'ERROR: --launchctl 命令不存在。' >&2; exit 2; }
+    agent_test_paths+=("$LAUNCHCTL")
+  fi
+  python3 - "$NEW_APP" "$APPS_DIR" "$DATA_DIR" "$BACKUP_ROOT" "$PREVIOUS_DIR" ${ARCHIVE_DIR:+"$ARCHIVE_DIR"} ${agent_test_paths[@]+"${agent_test_paths[@]}"} <<'PY'
 import os,sys
 root=os.path.realpath('/tmp')
 for raw in sys.argv[1:]:
@@ -110,6 +142,129 @@ except Exception:
  print('ERROR: personal-build.json 无效',file=sys.stderr); raise SystemExit(2)
 PY
 )"
+# Parsing is read-only: malformed plists warn and are skipped, never sourced as shell code.
+# Capture JSON first so scanner failures cannot be hidden by a process substitution.
+detect_launch_agents() {
+  if (( TEST_MODE && ! LAUNCH_AGENTS_DIR_SET )); then
+    echo 'TEST-MODE: 未指定 --launch-agents-dir，跳过 LaunchAgent 检测。'
+    return 0
+  fi
+  command -v "$LAUNCHCTL" >/dev/null || { echo 'ERROR: --launchctl 命令不存在。' >&2; exit 2; }
+  local detected label fields plist
+  detected="$(python3 - "$LAUNCH_AGENTS_DIR" "$DATA_DIR" <<'PY'
+import json, os, shlex, subprocess, sys
+from pathlib import Path
+roots={os.path.abspath(sys.argv[2]), os.path.realpath(sys.argv[2])}
+def matches(value):
+    if not isinstance(value,str): return False
+    candidates=[value]
+    try:
+        lexer=shlex.shlex(value, posix=True, punctuation_chars=True)
+        # 只做路径识别，宁可多检不漏检。
+        lexer.commenters=''
+        lexer.whitespace_split=True
+        candidates.extend(lexer)
+    except ValueError: pass
+    for candidate in candidates:
+        # Also recognize --data-dir=/absolute/path and shell environment assignments.
+        if not os.path.isabs(candidate) and '=' in candidate: candidate=candidate.split('=',1)[1]
+        if not os.path.isabs(candidate): continue
+        for path in (os.path.abspath(candidate),os.path.realpath(candidate)):
+            if any(path==root or path.startswith(root.rstrip('/')+'/') for root in roots): return True
+    return False
+result=[]
+for plist in sorted(Path(os.path.expanduser(sys.argv[1])).glob('*.plist')):
+    try:
+        raw=subprocess.run(['plutil','-convert','json','-o','-',str(plist)],capture_output=True,text=True,check=True)
+        doc=json.loads(raw.stdout)
+        label=doc.get('Label')
+        if not isinstance(label,str) or not label or any(c in label for c in '\0\r\n/'):
+            raise ValueError('invalid Label')
+        fields=[]
+        for key in ('Program','WorkingDirectory','StandardOutPath','StandardErrorPath'):
+            if matches(doc.get(key)): fields.append(key)
+        args=doc.get('ProgramArguments',[])
+        if isinstance(args,list):
+            fields.extend(f'ProgramArguments[{i}]' for i,value in enumerate(args) if matches(value))
+        env=doc.get('EnvironmentVariables',{})
+        if isinstance(env,dict):
+            fields.extend(f'EnvironmentVariables.{key}' for key,value in env.items() if matches(value))
+        if fields: result.append([label,','.join(fields),os.path.abspath(plist)])
+    except (OSError,ValueError,TypeError,AttributeError,subprocess.SubprocessError):
+        print(f'WARN: 无法解析 LaunchAgent plist，跳过: {plist}',file=sys.stderr)
+print(json.dumps(result))
+PY
+)"
+  while IFS= read -r -d '' label && IFS= read -r -d '' fields && IFS= read -r -d '' plist; do
+    if "$LAUNCHCTL" print "$AGENT_DOMAIN/$label" >/dev/null 2>&1; then
+      printf 'launch-agent detected %s fields=%s plist=%s (已加载)\n' "$label" "$fields" "$plist"
+      AGENT_LABELS+=("$label"); AGENT_PLISTS+=("$plist")
+    else
+      printf 'launch-agent detected %s fields=%s plist=%s (未加载，仅提示)\n' "$label" "$fields" "$plist"
+    fi
+  done < <(python3 - "$detected" <<'PY'
+import json,sys
+for row in json.loads(sys.argv[1]):
+    for value in row: sys.stdout.buffer.write(value.encode()+b'\0')
+PY
+)
+}
+
+resume_launch_agents() {
+  local i label plist
+  for i in ${PAUSED_AGENT_INDICES[@]+"${PAUSED_AGENT_INDICES[@]}"}; do
+    label="${AGENT_LABELS[$i]}"; plist="${AGENT_PLISTS[$i]}"
+    # A pending entry is armed before bootout to cover signals during that command.
+    # If bootout failed or did not run, do not bootstrap an already-loaded job.
+    if "$LAUNCHCTL" print "$AGENT_DOMAIN/$label" >/dev/null 2>&1; then continue; fi
+    if "$LAUNCHCTL" bootstrap "$AGENT_DOMAIN" "$plist"; then
+      printf 'launch-agent resumed %s\n' "$label"
+    else
+      printf 'WARN: LaunchAgent 恢复失败: %s；请手动恢复：' "$label" >&2
+      printf '%q bootstrap %q %q\n' "$LAUNCHCTL" "$AGENT_DOMAIN" "$plist" >&2
+    fi
+  done
+  PAUSED_AGENT_INDICES=()
+  return 0
+}
+
+agent_is_running() {
+  grep -Eq '^[[:space:]]*(state[[:space:]]*=[[:space:]]*running([[:space:]]|$)|pid[[:space:]]*=[[:space:]]*[0-9]+)' <<< "$1"
+}
+
+pause_launch_agents() {
+  local deadline=$((SECONDS + AGENT_WAIT)) label status running i
+  # Preflight ALL jobs before any bootout: a busy later job must not pause earlier jobs.
+  while :; do
+    running=""
+    for label in ${AGENT_LABELS[@]+"${AGENT_LABELS[@]}"}; do
+      status="$("$LAUNCHCTL" print "$AGENT_DOMAIN/$label" 2>/dev/null)" || continue
+      if agent_is_running "$status"; then running="$running $label"; fi
+    done
+    [[ -n "$running" ]] || break
+    if (( SECONDS >= deadline )); then
+      echo "ERROR: LaunchAgent 仍在运行（等待 ${AGENT_WAIT}s）:${running}；未暂停任何作业。" >&2; exit 5
+    fi
+    echo "等待 LaunchAgent 空闲:$running"
+    sleep 1
+  done
+  for ((i=0; i<${#AGENT_LABELS[@]}; i++)); do
+    label="${AGENT_LABELS[$i]}"
+    status="$("$LAUNCHCTL" print "$AGENT_DOMAIN/$label" 2>/dev/null)" || continue
+    # Narrow the print/bootout race; never knowingly interrupt a running instance.
+    if agent_is_running "$status"; then
+      echo "ERROR: LaunchAgent 在暂停前重新开始运行: ${label}；退出并恢复已暂停作业。" >&2; exit 5
+    fi
+    PAUSED_AGENT_INDICES+=("$i")
+    # print→bootout 仍有毫秒级竞态：launchd 无 StartInterval/WatchPaths 的先阻止调度再卸载屏障，无法消除刚启动实例被中断的可能。
+    if ! "$LAUNCHCTL" bootout "$AGENT_DOMAIN/$label"; then
+      echo "ERROR: LaunchAgent 暂停失败: ${label}；退出并恢复已暂停作业。" >&2; exit 5
+    fi
+    printf 'launch-agent paused %s\n' "$label"
+  done
+}
+
+detect_launch_agents
 if [[ "$DRY_RUN" == 1 ]]; then
   printf 'DRY-RUN validated personal app: %s version=%s\n' "$NEW_APP" "$NEW_VERSION"
   printf 'DRY-RUN install target: %s\n' "$APP_PATH"
@@ -117,7 +272,11 @@ if [[ "$DRY_RUN" == 1 ]]; then
   printf 'DRY-RUN data backup: %s/<timestamp>/proma (snapshots stored alongside, not inside)\n' "$BACKUP_ROOT"
   exit 0
 fi
-mkdir -p "$APPS_DIR" "$BACKUP_ROOT" "$PREVIOUS_DIR"
+if (( ${#AGENT_LABELS[@]} > 0 && ! PAUSE_LAUNCH_AGENTS )); then
+  echo 'ERROR: 已加载的 LaunchAgent 引用数据目录；尚未退出应用或备份。请确认暂停后重跑：' >&2
+  printf '  bash %q %q --pause-launch-agents [保留本次其他参数]\n' "$0" "$NEW_APP" >&2
+  exit 5
+fi
 [[ -d "$DATA_DIR" ]] || { echo "ERROR: 数据目录不存在: $DATA_DIR" >&2; exit 2; }
 
 STAMP="$(date +%Y%m%d-%H%M%S)-$$"
@@ -223,7 +382,8 @@ on_exit() {
   if (( ROLLBACK_ARMED == 1 && ROLLBACK_COMPLETE == 0 )); then
     rollback_app || true
   fi
-  cleanup_staging
+  cleanup_staging || true
+  resume_launch_agents
   return "$rc"
 }
 on_error() {
@@ -328,6 +488,10 @@ assert_port_available_or_installed_app() {
     fi
   done
 }
+
+# Traps are installed before the first launchd write. Do not create backup directories before this gate.
+if (( ${#AGENT_LABELS[@]} > 0 )); then pause_launch_agents; fi
+mkdir -p "$APPS_DIR" "$BACKUP_ROOT" "$PREVIOUS_DIR"
 
 # Wait for current Proma to quit without signaling it.
 if [[ "$TEST_MODE" != 1 ]]; then
@@ -522,6 +686,8 @@ fi
 
 ROLLBACK_COMPLETE=1
 ROLLBACK_ARMED=0
+# on_exit is the fallback for errors/signals/rollback; successful installs resume before slow archiving.
+resume_launch_agents
 printf '安装成功: %s\n' "$APP_PATH"
 printf '个人版版本: %s\n' "$NEW_VERSION"
 printf '备份快照: %s\n' "$BACKUP/health-snapshot-before.json"

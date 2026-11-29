@@ -2628,3 +2628,14 @@
 - **版本**：previous 为 `78258cf7`；`42b83249` 移入废纸篓；`20261117-234048-76170` 与第一次运行的 `20261129-124348-87299` 归档外置硬盘，前者复核 SNAPSHOT MATCH。
 - **遗留**（交 Proma）：`install-update.sh` 备份校验会被写 `~/.proma` 的外部 launchd 作业打断——需在脚本中处理（安装前经确认暂停并在结束后恢复，或对明确清单内的追加型日志/状态文件放行），修好前在 maintenance/runbook 写明安装前先暂停这两个作业。
 - 详见交接单 `install-result-2026-11-29.md`。
+
+## 2026-11-29: install-update.sh 安装期间暂停写数据目录的 LaunchAgent
+
+- **起因**（install-result-2026-11-29 遗留第 1 项）：`9f8297c5` 第一次安装时，`com.proma.buyer-cs-pull`（StartInterval 60 s）在 `cp -a` 后追加了 `proma-feishu/logs/buyer-cs-pull.log`，`verify-backup.py` 报 `mismatched=1`，安装安全中止；人工 `launchctl bootout` 该作业与 `cool.proma.ops-dashboard` 后重跑成功。用户决定由脚本处理，不放宽备份校验。
+- **实现**（`5bff8c7c`、`484954d5`、`185f000d`，只改 `scripts/personal/install-update.sh` 与 `test-personal-scripts.py`）：
+  - 在 dry-run 判断后、退出应用与备份前，用 `plutil` 只读解析 LaunchAgents，按路径前缀（含 realpath）匹配 `Program`、`ProgramArguments`（含 `sh -c` 中被 `;`/`&&`/`>>` 等分隔的路径与 `key=value`）、`WorkingDirectory`、`StandardOutPath`、`StandardErrorPath`、`EnvironmentVariables`；`~/.proma-dev`、`~/.proma-switch-backups` 等同前缀兄弟目录不算命中；解析失败的 plist 警告跳过；未加载的只提示。
+  - 有已加载命中作业时默认 `exit 5`，未改任何东西；`--pause-launch-agents` 先检查全部作业空闲（`--agent-wait`，默认 120 s，超时不暂停任何作业），再逐个 `bootout`；健康检查后立即 `bootstrap` 恢复，`on_exit` 兜底覆盖出错、回滚、INT/TERM 与部分暂停失败；恢复失败只打 `WARN` 与手动命令，不改变原退出码。`--dry-run` 只列出检测结果。
+  - `--launch-agents-dir`、`--launchctl` 供演练注入；`--test-mode` 未显式指定检测目录时跳过检测，指定时两者都必须在 /tmp 内。
+- **审查**：Codex 第 1 轮 P1（空闲检查与 `bootout` 之间作业被定时器重新拉起）——launchd 对定时作业没有“先阻止调度再卸载”的屏障，部分采纳：保留二次检查，在代码注释与 usage 中写明毫秒级残余竞态；P2（`sh -c 'cd <data>; …'` 中 `shlex.split` 把 `;` 连在路径上导致漏检）采纳，改用 `punctuation_chars` 分词。第 2 轮 P2（`shlex.shlex` 默认把单词内 `#` 当注释，丢弃后续路径）采纳，`commenters=''`；该一行修正由父会话复跑全量与新增回归用例核实，未再开第 3 轮审查。
+- **验证**：`bash -n`；`test-personal-scripts.py` 全量 exit 0，新增 13 组 LaunchAgent 场景（无命中、默认拒绝、暂停→备份→恢复顺序、回滚后恢复、运行中超时、前缀与解析失败、演练跳过、dry-run、/tmp 约束、INT/TERM/ERR 恢复、部分暂停失败、shell 运算符、`#`）全部 PASS。只读探测识别出真实的 `com.proma.buyer-cs-pull` 与 `cool.proma.ops-dashboard`。未对真实 launchd 做任何写操作；shellcheck 未安装。
+- **使用**：下次安装时脚本会先 `exit 5` 列出这两个作业；经用户同意后加 `--pause-launch-agents` 重跑。只涉及个人版脚本，不需要打包。
