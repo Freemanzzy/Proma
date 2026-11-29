@@ -2617,3 +2617,14 @@
 - **周检**（Automation `07439dfd`，非仓库改动）：第 10 步新增条件③，逐个读取新补丁版发行说明，含 `Backported fixes`/`security`/`CVE` 即提醒，修正 11-23 周检对 43.8.12 安全回移漏报。
 - **只读核查**（backlog #25，不改代码）：IPC `get-default-app-for-file` “越界”告警实为目标文件已不存在；飞书“会话模型选择不可用”为会话只存 `channelId` 时的误报。
 - **文档**：backlog 当前安装改为 `78258cf7`，记录正式数据已有 3 个 confined 工作区；fallback-runbook 回退注意同步更新。
+
+## 2026-11-29: 安装 9f8297c5（Electron 43.8.13 + 定时任务复用会话迁移修正，Claude Code）
+
+- **第一次运行中止**：备份校验 `mismatched=1`（`proma-feishu/logs/buyer-cs-pull.log` 在复制后被追加），脚本按规则退出，未换应用、未动数据。原因是外部 launchd 作业 `com.proma.buyer-cs-pull`（60 s）与 `cool.proma.ops-dashboard`（300 s）写入 `~/.proma`。经用户同意 `launchctl bootout` 两者后重跑，安装后 `bootstrap` 恢复。
+- **安装**：标准 `install-update.sh` EXIT=0；BACKUP VERIFY PASS（344,646 条目）；启动前 SNAPSHOT MATCH，启动后 `SNAPSHOT MATCH (draft cleanup): removed=1 backups=1`（1 个空草稿，已备份）；钥匙串 1 次（Framework 变更未增加弹窗）；`scheduler-start enabledTasks=21` 紧随 `web-remote-start`（+2 ms）；启动时 `[FATAL]`/`[ERROR]` 0；定时任务 43 个 ID 一致；启动环境自检无 WARN；只监听 `127.0.0.1:17888`。
+- **修复验收**：启动前后 `id → lastSessionId` 43/43 一致，0 个被清空（上次启动清空 12 个）。
+- **运行时**：安装版 Framework `CFBundleVersion` 43.8.13；`ELECTRON_RUN_AS_NODE` 实测 electron 43.8.13 / node 24.22.3 / chrome 150.0.7871.250；runtime-maintenance SSOT 标记 Proma 部分 C 阶段完成。
+- **回归**：用户决定本次不做回归，使用中有问题再处理；EgoBrowser 原生工具仍未在安装版验证。
+- **版本**：previous 为 `78258cf7`；`42b83249` 移入废纸篓；`20261117-234048-76170` 与第一次运行的 `20261129-124348-87299` 归档外置硬盘，前者复核 SNAPSHOT MATCH。
+- **遗留**（交 Proma）：`install-update.sh` 备份校验会被写 `~/.proma` 的外部 launchd 作业打断——需在脚本中处理（安装前经确认暂停并在结束后恢复，或对明确清单内的追加型日志/状态文件放行），修好前在 maintenance/runbook 写明安装前先暂停这两个作业。
+- 详见交接单 `install-result-2026-11-29.md`。
