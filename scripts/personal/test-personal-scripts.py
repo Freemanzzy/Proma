@@ -433,6 +433,28 @@ esac
     assert 'launch-agent detected dev ' not in result.stdout and 'launch-agent detected switch ' not in result.stdout
     print('INSTALL AGENTS f PASS: sibling prefixes/substrings ignored; unloaded writer only reported; malformed plist warns and skips')
 
+    # Only the shell command argument refers to data; shell punctuation is not part of the path.
+    for name, command in (
+        ('semicolon', lambda data: f'cd {data}; exec worker'),
+        ('append', lambda data: f'printf x >> {data}/x.log'),
+        ('append-adjacent', lambda data: f'printf x >>{data}/x.log'),
+        ('and', lambda data: f'cd {data}&&exec worker'),
+        ('pipe-assignment', lambda data: f'printf x|worker --data-dir={data}'),
+    ):
+        case,data,apps,agents,backups,states,args,agent,run,log=fixture('agent-shell-'+name)
+        agent('shell-writer',{'ProgramArguments':['/bin/sh','-c',command(data)]})
+        result=run(expected=5)
+        assert 'fields=ProgramArguments[2]' in result.stdout, result.stdout
+        assert not backups.exists() and not log()
+        assert (apps/'Proma.app/Contents/Resources/old.txt').read_text()=='old'
+    print('INSTALL AGENTS SHELL-OPERATORS PASS: semicolon, append redirection, adjacent operators, and key=value command paths detected')
+
+    case,data,apps,agents,backups,states,args,agent,run,log=fixture('agent-shell-dev')
+    agent('shell-dev',{'ProgramArguments':['/bin/sh','-c',f'cd {data}-dev; exec worker']})
+    result=run()
+    assert 'launch-agent detected shell-dev ' not in result.stdout and not log()
+    print('INSTALL AGENTS SHELL-PREFIX PASS: data-dev followed by semicolon does not match')
+
     case,data,apps,agents,backups,states,args,agent,run,log=fixture('agent-g')
     agent('writer',{'WorkingDirectory':str(data)})
     # Removing only the explicit directory must bypass both scanning and the fake launchctl.

@@ -53,6 +53,7 @@ usage() {
 共享同一 bundle ID 导致 TCC/LaunchServices/Spotlight 误指向旧包）；可用 --previous-dir 覆盖，
 --test-mode 下同样必须在 /tmp 内。替换已存在的上一版时会先移入废纸篓（$HOME/.Trash，可自行清空；
 --test-mode 下改移到 --previous-dir 下的 .trash/，不动真实废纸篓），重名时加时间戳后缀，绝不覆盖。
+暂停存在毫秒级残余竞态，极少数情况下可能中断刚启动的作业实例。
 EOF
 }
 NEW_APP=""
@@ -157,7 +158,10 @@ roots={os.path.abspath(sys.argv[2]), os.path.realpath(sys.argv[2])}
 def matches(value):
     if not isinstance(value,str): return False
     candidates=[value]
-    try: candidates.extend(shlex.split(value))
+    try:
+        lexer=shlex.shlex(value, posix=True, punctuation_chars=True)
+        lexer.whitespace_split=True
+        candidates.extend(lexer)
     except ValueError: pass
     for candidate in candidates:
         # Also recognize --data-dir=/absolute/path and shell environment assignments.
@@ -250,6 +254,7 @@ pause_launch_agents() {
       echo "ERROR: LaunchAgent 在暂停前重新开始运行: ${label}；退出并恢复已暂停作业。" >&2; exit 5
     fi
     PAUSED_AGENT_INDICES+=("$i")
+    # print→bootout 仍有毫秒级竞态：launchd 无 StartInterval/WatchPaths 的先阻止调度再卸载屏障，无法消除刚启动实例被中断的可能。
     if ! "$LAUNCHCTL" bootout "$AGENT_DOMAIN/$label"; then
       echo "ERROR: LaunchAgent 暂停失败: ${label}；退出并恢复已暂停作业。" >&2; exit 5
     fi
