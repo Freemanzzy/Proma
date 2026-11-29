@@ -2595,3 +2595,16 @@
 - **未覆盖**：原生 Electron 窗口键鼠操作（macOS 未授予辅助功能权限，开发实例实测经 Web Remote 完成）；Windows 实机。
 - **兼容与回退**：custom entry 不进入模型上下文；旧版本忽略该 entry，回退后恢复原有（会循环的）行为，不损坏会话。
 - **安装后验收**：在原业务会话 `e9ff4758` 正常读取生产项目子目录规则：允许首次阻断，下一个外层请求必须注入规则并放行，不得关闭门禁验证。
+
+## 2026-11-17: 安装 78258cf7（项目子目录指令跨请求恢复，Claude Code）
+
+- **安装**：标准 `install-update.sh` EXIT=0；BACKUP VERIFY PASS（234,804 条目）；启动前后 SNAPSHOT MATCH；`draft-cleanup removed=0 skipped=1`；钥匙串 1 次；`scheduler-start enabledTasks=15` 紧随 `web-remote-start`（+4 ms）；启动时 `[FATAL]`/`[ERROR]` 0；定时任务 37 个 ID 一致；启动环境自检无 WARN；只监听 `127.0.0.1:17888`。
+- **回归**：用户桌面原生窗口常规回归与手机 Web Remote 通过。
+- **修复验收**：原会话 `e9ff4758` 第 107 轮读 `proma-feishu/AGENTS.md` 被门禁一次并写入 `proma-project-instruction-scopes-v1`，第 108 轮（新外层请求）读取成功并继续业务。12 天使用期 33 个会话触发首次激活，各 1 条 entry 无重复；32 个只在一轮内门禁，唯一跨两轮者因 Agent 当轮自改 `AGENTS.md`（设计行为）；校验/符号链接/128 KB 类阻断 0 次。
+- **版本**：previous 为 `42b83249`；`21234fca` 移入废纸篓；`20261115-042204-7374` 归档外置硬盘，复核 SNAPSHOT MATCH。
+- **受限工作区**：正式数据已有 3 个 confined 工作区（11-17 后由用户配置）；回滚到 `42b83249` 之前的版本须先停用对应客户 Bot 或改只读。
+- **遗留**（交 Proma）：
+  - 每次启动清空定时任务 `lastSessionId`：`automation-manager.ts` 中 `wasLegacyRuntime = raw.agentRuntime !== 'pi'` 在字段已删除后恒为真，`reuse` 任务每次重启都新建会话（上游 `ebfd3a58`，本次未改动）。
+  - IPC `shell:get-default-app-for-file` 拒绝工作区会话目录内文件 3 次，需确认是否误拒。
+  - 飞书“会话模型选择不可用，已回退”11-24 集中 28 次，需核对绑定模型。
+- 详见交接单 `install-result-2026-11-17.md`。
