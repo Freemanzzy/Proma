@@ -229,6 +229,8 @@ export class WebRemoteServer {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1')
     const path = url.pathname
 
+    if (path === '/api/dev/terminal-fixture' && await (await import('../personal-mobile-terminal-fixture')).handlePersonalTerminalFixture(req, res, path, { authenticate: () => this.authenticate(req, true), sessionAllowed: (id) => this.sessionAllowed(id), readBody: () => readBody(req), json: (status, body) => json(res, status, body) })) return
+
     if (method === 'GET' && path === '/api/dev/metrics' && getConfigDirName() === '.proma-dev') {
       const identity = await this.authenticate(req, false)
       if (!identity) { json(res, 401, { error: 'unauthorized' }); return }

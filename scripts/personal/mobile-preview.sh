@@ -226,7 +226,7 @@ NODE
 
 run_tests() {
   local suites=("$@") suite agent="$(dirname "$0")/mobile-harness.mjs" url config origin chrome_pids failed=0
-  if ((${#suites[@]} == 0)); then suites=(iphone:panel-probe iphone:smoke iphone:mobile-polish iphone:layout iphone:dead-socket iphone:heavy-session android:smoke android:attachments android:dead-socket); fi
+  if ((${#suites[@]} == 0)); then suites=(iphone:panel-probe iphone:smoke iphone:mobile-polish iphone:layout iphone:dead-socket iphone:heavy-session android:smoke android:attachments android:dead-socket); [[ "$(dev_data_dir_name)" != ".proma-dev-fixture" ]] || suites=(iphone:terminal "${suites[@]}"); fi
   config="$HOME/$(dev_data_dir_name)/web-remote/config.json"
   [[ -r "$config" ]] || fail "找不到开发实例配置：$config"
   origin="$(node -e 'const c=require(process.argv[1]); process.stdout.write(c.allowedOrigin||"")' "$config")"
@@ -294,6 +294,7 @@ if (result.idleSessionSync) {
     process.exit(1)
   }
 }
+if (result.terminal) checks.push(`terminal password=${result.terminal.password} masked=${result.terminal.masked} cleared=${result.terminal.cleared} domClean=${result.terminal.domClean} interrupt=${result.terminal.interrupt} reconnect=${result.terminal.reconnect} denied=${result.terminal.denied.filter(x=>x.denied).length}/${result.terminal.denied.length} sentinelMatches=${result.terminal.sentinelMatches} forbiddenFrames=${result.terminal.forbiddenFrames}`)
 if (result.probe) checks.push(`tabs=${result.probe.filter((item) => item.hitIsTab).length}/${result.probe.length}`)
 if (result.attachments) checks.push(`attachments=${result.attachments.textAssistantReplyContainsFirstLine && result.attachments.imageAssistantIdentifiedRed ? 'pass' : 'fail'}`)
 if (result.singleTapChecks) checks.push(`singleTap=${result.singleTapSuccess}/${result.singleTapChecks}`)
