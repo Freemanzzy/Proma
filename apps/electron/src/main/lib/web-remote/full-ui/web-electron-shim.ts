@@ -177,6 +177,7 @@ function connect(): Promise<WebSocket> {
           if (message.ok) request.resolve(decode(message.value))
           else request.reject(message.error ?? new Error('IPC 请求失败'))
         } else if (message.type === 'event' && message.channel) {
+          if (message.channel === 'web-remote:terminal-resync') window.dispatchEvent(new CustomEvent('proma-web-remote-terminals-resync', { detail: decode(message.value) }))
           notify(message.channel, message.value)
         }
       } catch (error) {

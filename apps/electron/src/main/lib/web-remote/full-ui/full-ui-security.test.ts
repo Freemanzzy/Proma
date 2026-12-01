@@ -615,3 +615,155 @@ describe('Web Remote full-ui security policy', () => {
   })
 
 })
+
+describe('personal terminal bridge authorization', () => {
+  const terminalScopes = (externalAccess = 'read-write') => ({
+    getSessionMeta: (id: string) => id === 'session-a' ? { workspaceId: 'ws-a' } : id === 'session-b' ? { workspaceId: 'ws-b' } : undefined,
+    getTerminalSessionId: (id: string) => id === 'terminal-a' ? 'session-a' : id === 'terminal-b' ? 'session-b' : undefined,
+    listWorkspaces: () => [{ id: 'ws-a', slug: 'a', externalAccess }, { id: 'ws-b', slug: 'b', externalAccess: 'read-write' }],
+  })
+  test('only existing-terminal input/snapshot/list and session-filtered events are classified', () => {
+    for (const channel of ['terminal:input', 'terminal:snapshot', 'terminal:output', 'terminal:exit', 'terminal:agent-open', 'terminal:agent-close', 'web-remote:list-session-terminals', 'web-remote:terminal-resync']) {
+      expect(getWebRemoteChannelPolicy(channel)).toMatchObject({ level: 'session', scope: 'session' })
+    }
+    for (const channel of ['terminal:create', 'terminal:kill', 'terminal:resize', 'terminal:ack-output', 'agent:open-terminal', 'agent:open-folder-in-terminal']) {
+      expect(getWebRemoteChannelPolicy(channel)?.level).toBe('denied')
+    }
+  })
+  test('denies unknown terminal, unauthorized owner, spoofed session, and both restricted modes', async () => {
+    for (const externalAccess of ['read-write', 'confined', 'read-only']) {
+      const bridge = new WebRemoteIpcBridge({ allowedWorkspaceIds: ['ws-a'] }, terminalScopes(externalAccess))
+      const ws = client(bridge)
+      for (const terminalId of ['unknown', 'terminal-b', ...(externalAccess !== 'read-write' ? ['terminal-a'] : [])]) {
+        expect((await invoke(ws, 'terminal:snapshot', [terminalId, { sessionId: 'session-a' }])).error.denied).toBe(true)
+        expect((await invoke(ws, 'terminal:input', [{ terminalId, sessionId: 'session-a', data: 'sentinel', mode: 'password' }])).error.denied).toBe(true)
+      }
+      if (externalAccess !== 'read-write') expect((await invoke(ws, 'web-remote:list-session-terminals', [{ sessionId: 'session-a' }])).error.denied).toBe(true)
+      for (const channel of ['terminal:create', 'terminal:kill', 'terminal:resize', 'terminal:ack-output', 'agent:open-terminal', 'agent:open-folder-in-terminal']) expect((await invoke(ws, channel, [{ sessionId: 'session-a' }])).error.denied).toBe(true)
+      ws.emit('close', 1000, Buffer.from(''))
+    }
+  })
+  test('all terminal events enforce main ownership and restricted access; only output pauses at high water', () => {
+    for (const access of ['read-write', 'confined', 'read-only']) {
+      const bridge = new WebRemoteIpcBridge({ allowedWorkspaceIds: ['ws-a'] }, terminalScopes(access))
+      const ws = client(bridge)
+      ws.bufferedAmount = EVENT_BACKPRESSURE_BYTES * 10
+      for (const channel of ['terminal:output', 'terminal:exit', 'terminal:agent-open', 'terminal:agent-close']) {
+        expect(isReconstructibleStreamDelta(channel, { data: 'x' })).toBe(false)
+        const before = ws.sent.length
+        ;(bridge as any).broadcast(channel, { terminalId: 'terminal-a', sessionId: 'session-a', sequence: 1, data: 'x' })
+        expect(ws.sent.length - before).toBe(access === 'read-write' && channel !== 'terminal:output' ? 1 : 0)
+        const after = ws.sent.length
+        ;(bridge as any).broadcast(channel, { terminalId: 'terminal-b', sessionId: 'session-a', data: 'secret' })
+        ;(bridge as any).broadcast(channel, { terminalId: 'unknown', sessionId: 'session-a', data: 'secret' })
+        expect(ws.sent.length).toBe(after)
+      }
+      ws.emit('close', 1000, Buffer.from(''))
+    }
+  })
+  test('slow terminal clients stop queuing output, then receive one scoped ID-only resync; fast clients continue', async () => {
+    const bridge = new WebRemoteIpcBridge({ allowedWorkspaceIds: ['ws-a'] }, terminalScopes())
+    const slow = client(bridge), fast = client(bridge)
+    const send = slow.send.bind(slow)
+    slow.send = (payload) => { slow.bufferedAmount += Buffer.byteLength(payload); send(payload) }
+    try {
+      for (let sequence = 1; sequence <= 1000; sequence++) {
+        ;(bridge as any).broadcast('terminal:output', { terminalId: 'terminal-a', sequence, data: 'x'.repeat(8192) })
+      }
+      expect(slow.bufferedAmount).toBeLessThan(EVENT_BACKPRESSURE_BYTES + 9000)
+      expect(fast.sent).toHaveLength(1000)
+      expect(slow.sent.length).toBeLessThan(1000)
+      slow.bufferedAmount = EVENT_RESYNC_LOW_WATER_BYTES + 1
+      const pausedCount = slow.sent.length
+      ;(bridge as any).broadcast('terminal:output', { terminalId: 'terminal-a', sequence: 1001, data: 'still-paused' })
+      expect(slow.sent).toHaveLength(pausedCount)
+      slow.bufferedAmount = EVENT_RESYNC_LOW_WATER_BYTES - 1
+      for (let i = 0; i < 30 && !slow.sent.some(frame => JSON.parse(frame).channel === 'web-remote:terminal-resync'); i++) await new Promise(resolve => setTimeout(resolve, 10))
+      const notices = slow.sent.map(frame => JSON.parse(frame)).filter(frame => frame.channel === 'web-remote:terminal-resync')
+      expect(notices).toEqual([{ type: 'event', channel: 'web-remote:terminal-resync', value: { terminalIds: ['terminal-a'] } }])
+      expect(fast.sent.some(frame => JSON.parse(frame).channel === 'web-remote:terminal-resync')).toBe(false)
+      await new Promise(resolve => setTimeout(resolve, 150))
+      expect(slow.sent.filter(frame => JSON.parse(frame).channel === 'web-remote:terminal-resync')).toHaveLength(1)
+      ;(bridge as any).broadcast('terminal:output', { terminalId: 'terminal-a', sequence: 1002, data: 'tail' })
+      expect(JSON.parse(slow.sent.at(-1)!)).toMatchObject({ channel: 'terminal:output', value: { sequence: 1002 } })
+    } finally { slow.emit('close', 1000, Buffer.from('')); fast.emit('close', 1000, Buffer.from('')) }
+  })
+  test('dirty terminal IDs are individually filtered and recover after a temporary restriction is removed', async () => {
+    let accessB = 'read-write'
+    const scopes = { ...terminalScopes(), listWorkspaces: () => [{ id: 'ws-a', slug: 'a', externalAccess: 'read-write' }, { id: 'ws-b', slug: 'b', externalAccess: accessB }] }
+    const bridge = new WebRemoteIpcBridge({ allowedWorkspaceIds: ['ws-a', 'ws-b'] }, scopes)
+    const ws = client(bridge)
+    try {
+      ws.bufferedAmount = EVENT_BACKPRESSURE_BYTES + 1
+      for (const terminalId of ['terminal-a', 'terminal-b', 'unknown']) (bridge as any).broadcast('terminal:output', { terminalId, sequence: 1, data: 'skipped' })
+      accessB = 'confined'
+      ws.bufferedAmount = 0
+      for (let i = 0; i < 30 && ws.sent.length < 1; i++) await new Promise(resolve => setTimeout(resolve, 10))
+      expect(ws.sent.map(frame => JSON.parse(frame).value)).toEqual([{ terminalIds: ['terminal-a'] }])
+      accessB = 'read-write'
+      for (let i = 0; i < 30 && ws.sent.length < 2; i++) await new Promise(resolve => setTimeout(resolve, 10))
+      expect(ws.sent.map(frame => JSON.parse(frame).value)).toEqual([{ terminalIds: ['terminal-a'] }, { terminalIds: ['terminal-b'] }])
+      expect(ws.readyState).toBe(1)
+    } finally { ws.emit('close', 1000, Buffer.from('')) }
+  })
+  test('pending terminal resync rechecks ownership, scope and access, including close cleanup', async () => {
+    for (const restriction of ['confined', 'read-only', 'missing', 'owner-change', 'scope-change', 'close', 'error']) {
+      let access = 'read-write', owner = 'session-a', workspace = 'ws-a'
+      const scopes = { ...terminalScopes(), getTerminalSessionId: (id: string) => id === 'terminal-a' ? owner : undefined,
+        getSessionMeta: () => ({ workspaceId: workspace }),
+        listWorkspaces: () => access === 'missing' ? [] : [{ id: 'ws-a', slug: 'a', externalAccess: access }] }
+      const bridge = new WebRemoteIpcBridge({ allowedWorkspaceIds: ['ws-a'] }, scopes)
+      const ws = client(bridge)
+      ws.bufferedAmount = EVENT_BACKPRESSURE_BYTES + 1
+      ;(bridge as any).broadcast('terminal:output', { terminalId: 'terminal-a', sequence: 1, data: 'private-output' })
+      expect(ws.sent).toHaveLength(0)
+      if (restriction === 'owner-change') owner = ''
+      else if (restriction === 'scope-change') workspace = 'ws-b'
+      else if (restriction === 'close' || restriction === 'error') ws.emit(restriction, 1000, Buffer.from(''))
+      else access = restriction
+      ws.bufferedAmount = 0
+      await new Promise(resolve => setTimeout(resolve, 250))
+      expect(ws.sent).toHaveLength(0)
+      expect((bridge as any).eventAllowed('web-remote:terminal-resync', { terminalIds: ['terminal-a', 'terminal-b'] })).toBe(false)
+      ws.emit('close', 1000, Buffer.from(''))
+    }
+  })
+  test('a workspace restriction change during an in-flight remote call is rechecked', async () => {
+    const terminal = await import('../../personal-remote-terminal')
+    let access = 'read-write'
+    const scopes = terminalScopes()
+    scopes.listWorkspaces = () => [{ id: 'ws-a', slug: 'a', externalAccess: access }, { id: 'ws-b', slug: 'b', externalAccess: 'read-write' }]
+    const execute = spyOn(terminal, 'executeRemoteTerminal').mockImplementation(async (_channel, _args, _owner, allowed) => {
+      access = 'confined'
+      expect(allowed()).toBe(false)
+      return 'must-not-return'
+    })
+    const bridge = new WebRemoteIpcBridge({ allowedWorkspaceIds: ['ws-a'] }, scopes)
+    const ws = client(bridge)
+    try {
+      expect((await invoke(ws, 'terminal:snapshot', ['terminal-a'])).ok).toBe(false)
+      expect(JSON.stringify(ws.sent)).not.toContain('must-not-return')
+    } finally { execute.mockRestore(); ws.emit('close', 1000, Buffer.from('')) }
+  })
+  test('input bypasses desktop fakeEvent/metrics and errors never echo password or service details', async () => {
+    const terminal = await import('../../personal-remote-terminal')
+    const execute = spyOn(terminal, 'executeRemoteTerminal').mockImplementation(async (_channel, args, _owner, allowed) => {
+      expect(allowed()).toBe(true)
+      if ((args[0] as { data: string }).data.includes('FAIL')) throw new Error((args[0] as { data: string }).data)
+      return null
+    })
+    const bridge = new WebRemoteIpcBridge({ allowedWorkspaceIds: ['ws-a'] }, terminalScopes())
+    const ws = client(bridge)
+    let desktopCalled = false
+    bridge.registerInvoke('terminal:input', () => { desktopCalled = true; throw new Error('desktop handler must not run') })
+    try {
+      expect((await invoke(ws, 'terminal:input', [{ terminalId: 'terminal-a', data: 'PASSWORD_SENTINEL', mode: 'password' }])).ok).toBe(true)
+      const failed = await invoke(ws, 'terminal:input', [{ terminalId: 'terminal-a', data: 'PASSWORD_SENTINEL_FAIL', mode: 'password' }])
+      expect(failed.ok).toBe(false)
+      expect(JSON.stringify(ws.sent)).not.toContain('PASSWORD_SENTINEL')
+      expect(JSON.stringify(bridge.getMetricsSnapshot())).not.toContain('PASSWORD_SENTINEL')
+      expect(bridge.getMetricsSnapshot().devices[ws.connectionId]?.byChannel['terminal:input']).toBeUndefined()
+      expect(desktopCalled).toBe(false)
+    } finally { execute.mockRestore(); ws.emit('close', 1000, Buffer.from('')) }
+  })
+})

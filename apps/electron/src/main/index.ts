@@ -97,7 +97,7 @@ import { getConfigDir, getConfigDirName, seedDefaultSkills } from './lib/config-
 import { getProjectFilesPath, getWorkspaceAttachedDirectories, getWorkspaceAttachedFiles, listAgentWorkspaces, upgradeDefaultSkillsInWorkspaces } from './lib/agent-workspace-manager'
 import { hasActiveAgentSessions, stopAllAgents } from './lib/agent-service'
 import { prepareWebRemoteFullUi, startWebRemoteIfEnabled, stopWebRemote } from './lib/web-remote/web-remote-service'
-import { stopAllTerminals } from './lib/terminal-service'
+import { getTerminalSessionId, stopAllTerminals } from './lib/terminal-service'
 import { disposePiMcpConnections } from './lib/adapters/pi-mcp-tools'
 import { getAgentSessionMeta, markRunningDelegationsAsInterrupted } from './lib/agent-session-manager'
 import { permissionService } from './lib/agent-permission-service'
@@ -745,6 +745,7 @@ async function bootstrap(): Promise<void> {
   // Register IPC handlers. Full UI spike 必须在注册前同步捕获。
   const fullUiBridge = prepareWebRemoteFullUi(ipcMain, undefined, {
     getSessionMeta: getAgentSessionMeta,
+    getTerminalSessionId,
     getInteractionSessionId: (requestId) => permissionService.getPendingRequests().find((request) => request.requestId === requestId)?.sessionId
       ?? askUserService.getPendingRequests().find((request) => request.requestId === requestId)?.sessionId
       ?? exitPlanService.getPendingRequests().find((request) => request.requestId === requestId)?.sessionId,

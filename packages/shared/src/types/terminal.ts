@@ -81,7 +81,10 @@ export interface TerminalOutputAck {
  * 终端视图重挂载时的受控恢复材料。output 是有限滚动缓冲，sequence 表示其末尾。
  */
 export interface TerminalSnapshot {
-  state: TerminalState
+  /** 主进程记录的桌面 PTY 尺寸；远程只调整本地渲染，不向 PTY 发送 resize。 */
+  cols?: number
+  rows?: number
+  state: TerminalState & { status?: 'exited'; exitCode?: number }
   output: string
   sequence: number
 }

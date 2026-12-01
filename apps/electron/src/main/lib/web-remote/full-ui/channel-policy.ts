@@ -18,10 +18,13 @@ const EXPORTED_CHANNELS = new Set<string>([
   ...channelValues(UPDATER_IPC_CHANNELS),
 ])
 
-const RUNTIME_LITERAL_CHANNELS = new Set(['file:exists-batch', 'file:office-to-html', 'file:prepare-pdf-preview', 'file:read-binary-base64', 'file:resolve-and-read', 'file:resolve-html-preview-path', 'file:resolve-markdown-media', 'file:resolve-path', 'file:write-text', 'migration:open-data-folder', 'web-remote:admin-get', 'web-remote:admin-save', 'web-remote:admin-pair', 'web-remote:admin-revoke', 'web-remote:admin-push-test', 'web-remote:admin-push-delete', 'web-remote:get-history-media', 'web-remote:get-session-entry-bindings'])
+const RUNTIME_LITERAL_CHANNELS = new Set(['agent:open-terminal', 'file:exists-batch', 'file:office-to-html', 'file:prepare-pdf-preview', 'file:read-binary-base64', 'file:resolve-and-read', 'file:resolve-html-preview-path', 'file:resolve-markdown-media', 'file:resolve-path', 'file:write-text', 'migration:open-data-folder', 'web-remote:admin-get', 'web-remote:admin-save', 'web-remote:admin-pair', 'web-remote:admin-revoke', 'web-remote:admin-push-test', 'web-remote:admin-push-delete', 'web-remote:list-session-terminals', 'web-remote:terminal-resync', 'web-remote:get-history-media', 'web-remote:get-session-entry-bindings'])
 
 /** Explicit reviewed table. Do not replace this with runtime regex inference. */
 export const WEB_REMOTE_CHANNEL_POLICY: Readonly<Record<string, WebRemoteChannelPolicyEntry>> = Object.freeze({
+  "agent:open-terminal": { level: "denied", scope: "none", rationale: "手机不能新建终端。" },
+  "web-remote:terminal-resync": { level: "session", scope: "session", rationale: "仅向发生背压的连接通知允许范围内终端 ID，主进程重新核验归属和访问模式；不含输出。" },
+  "web-remote:list-session-terminals": { level: "session", scope: "session", rationale: "仅列出授权可写工作区会话的已有终端，不含输出。" },
   "web-remote:admin-get": { level: "denied", scope: "none", rationale: "仅桌面远程连接设置使用，手机禁止读取管理信息。" },
   "web-remote:admin-save": { level: "denied", scope: "none", rationale: "仅桌面远程连接设置使用，手机禁止修改手机访问配置。" },
   "web-remote:admin-pair": { level: "denied", scope: "none", rationale: "仅桌面远程连接设置使用，手机禁止生成配对码。" },
@@ -407,15 +410,15 @@ export const WEB_REMOTE_CHANNEL_POLICY: Readonly<Record<string, WebRemoteChannel
   "system-prompt:update": { level: "denied", scope: "none", rationale: "已登记但尚未完成人工复核，按最小权限默认拒绝。" },
   "system-prompt:update-append-setting": { level: "denied", scope: "none", rationale: "已登记但尚未完成人工复核，按最小权限默认拒绝。" },
   "terminal:ack-output": { level: "denied", scope: "none", rationale: "原生窗口、终端、凭据、设置写入或外部副作用，不向手机 renderer 暴露。" },
-  "terminal:agent-close": { level: "denied", scope: "none", rationale: "原生窗口、终端、凭据、设置写入或外部副作用，不向手机 renderer 暴露。" },
-  "terminal:agent-open": { level: "denied", scope: "none", rationale: "原生窗口、终端、凭据、设置写入或外部副作用，不向手机 renderer 暴露。" },
+  "terminal:agent-close": { level: "session", scope: "session", rationale: "主进程登记终端所属会话；拒绝受限与只读工作区。" },
+  "terminal:agent-open": { level: "session", scope: "session", rationale: "主进程登记终端所属会话；拒绝受限与只读工作区。" },
   "terminal:create": { level: "denied", scope: "none", rationale: "原生窗口、终端、凭据、设置写入或外部副作用，不向手机 renderer 暴露。" },
-  "terminal:exit": { level: "denied", scope: "none", rationale: "原生窗口、终端、凭据、设置写入或外部副作用，不向手机 renderer 暴露。" },
-  "terminal:input": { level: "denied", scope: "none", rationale: "原生窗口、终端、凭据、设置写入或外部副作用，不向手机 renderer 暴露。" },
+  "terminal:exit": { level: "session", scope: "session", rationale: "主进程登记终端所属会话；拒绝受限与只读工作区。" },
+  "terminal:input": { level: "session", scope: "session", rationale: "主进程登记终端所属会话；拒绝受限与只读工作区。" },
   "terminal:kill": { level: "denied", scope: "none", rationale: "原生窗口、终端、凭据、设置写入或外部副作用，不向手机 renderer 暴露。" },
-  "terminal:output": { level: "denied", scope: "none", rationale: "原生窗口、终端、凭据、设置写入或外部副作用，不向手机 renderer 暴露。" },
+  "terminal:output": { level: "session", scope: "session", rationale: "主进程登记终端所属会话；拒绝受限与只读工作区。" },
   "terminal:resize": { level: "denied", scope: "none", rationale: "原生窗口、终端、凭据、设置写入或外部副作用，不向手机 renderer 暴露。" },
-  "terminal:snapshot": { level: "denied", scope: "none", rationale: "原生窗口、终端、凭据、设置写入或外部副作用，不向手机 renderer 暴露。" },
+  "terminal:snapshot": { level: "session", scope: "session", rationale: "主进程登记终端所属会话；拒绝受限与只读工作区。" },
   "tray:create-session": { level: "denied", scope: "none", rationale: "原生窗口、终端、凭据、设置写入或外部副作用，不向手机 renderer 暴露。" },
   "tray:open-agent-session": { level: "denied", scope: "none", rationale: "原生窗口、终端、凭据、设置写入或外部副作用，不向手机 renderer 暴露。" },
   "updater:cancel-idle-install": { level: "denied", scope: "none", rationale: "原生窗口、终端、凭据、设置写入或外部副作用，不向手机 renderer 暴露。" },

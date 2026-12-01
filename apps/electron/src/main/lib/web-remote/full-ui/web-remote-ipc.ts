@@ -11,6 +11,7 @@ import { decodeWebRemoteValue, encodeWebRemoteValue } from './serialization'
 import { WebRemoteRegistrationTable } from './registration-table'
 import { getWebRemoteChannelPolicy, getDeclaredWebRemoteChannels, type WebRemoteChannelPolicyEntry } from './channel-policy'
 import { readWebRemoteHistoryMedia, selectWebRemoteHistoryWindow } from './sdk-history-window'
+import { executeRemoteTerminal, REMOTE_TERMINAL_CALLS, REMOTE_TERMINAL_EVENTS, REMOTE_TERMINAL_RESYNC, remoteTerminalSession, remoteTerminalWorkspaceAllowed } from '../../personal-remote-terminal'
 import { getPersonalSessionUsage } from '../../personal-session-usage'
 
 const REQUEST_TIMEOUT_MS = 30_000
@@ -45,6 +46,7 @@ interface IpcClient {
   connectionId: string
   confirmations: Map<string, { token: string; expiresAt: number }>
   needsResync: boolean
+  dirtyTerminalIds: Set<string>
   resyncTimer?: ReturnType<typeof setTimeout>
   metrics: IpcClientMetrics
 }
@@ -124,8 +126,9 @@ export interface WebRemotePathRoot { path: string; exact?: boolean }
 
 export interface WebRemoteScopeResolvers {
   getSessionMeta(sessionId: string): { workspaceId?: string } | undefined
+  getTerminalSessionId?(terminalId: string): string | undefined
   getInteractionSessionId?(requestId: string): string | undefined
-  listWorkspaces(): Array<{ id: string; slug: string }>
+  listWorkspaces(): Array<{ id: string; slug: string; externalAccess?: string }>
   getPathRoots?(args: unknown[]): WebRemotePathRoot[] | Promise<WebRemotePathRoot[]>
 }
 
@@ -399,7 +402,7 @@ export class WebRemoteIpcBridge {
       connectionId, deviceId, startedAt: Date.now(), byChannel: {}, bufferedAmountPeak: 0,
       eventBytesByChannel: {}, streamCompleteCount: 0, backpressureDroppedEvents: 0, resyncCount: 0,
     }
-    const client: IpcClient = { ws, deviceId, connectionId, confirmations: new Map(), needsResync: false, metrics }
+    const client: IpcClient = { ws, deviceId, connectionId, confirmations: new Map(), needsResync: false, dirtyTerminalIds: new Set(), metrics }
     this.clients.add(client)
     remoteMetrics.devices[connectionId] = metrics
     const deviceTag = createHash('sha256').update(deviceId).digest('hex').slice(0, 10)
@@ -435,7 +438,13 @@ export class WebRemoteIpcBridge {
     this.ensureWrapped()
     this.sendForClient(client, JSON.stringify({ type: 'ready' }))
     ws.on('message', (raw) => { void this.handleMessage(client, raw.toString()) })
-    const remove = () => { this.clients.delete(client) }
+    const remove = () => {
+      this.clients.delete(client)
+      clearInterval(metricsTimer)
+      if (client.resyncTimer) clearTimeout(client.resyncTimer)
+      client.resyncTimer = undefined
+      client.dirtyTerminalIds.clear()
+    }
     ws.once('close', remove)
     ws.once('error', remove)
     return connectionId
@@ -474,6 +483,11 @@ export class WebRemoteIpcBridge {
   private sessionAllowed(sessionId: string | undefined): boolean {
     if (!sessionId) return false
     return this.workspaceAllowed(this.resolvers.getSessionMeta(sessionId)?.workspaceId)
+  }
+
+  private terminalAllowed(channel: string, args: unknown[]): boolean {
+    const sessionId = remoteTerminalSession(channel, args, this.resolvers)
+    return this.sessionAllowed(sessionId) && remoteTerminalWorkspaceAllowed(sessionId, this.resolvers)
   }
 
   private scopeAllowed(policy: WebRemoteChannelPolicyEntry, args: unknown[]): boolean {
@@ -530,7 +544,9 @@ export class WebRemoteIpcBridge {
       return this.deny(channel, 'channel is not registered in the full-ui policy')
     }
     if (policy.level === 'denied') return this.deny(channel, policy.rationale)
-    if (channel === 'agent:get-queued-messages-batch') {
+    if (REMOTE_TERMINAL_CALLS.has(channel)) {
+      if (!this.terminalAllowed(channel, args)) return this.deny(channel, '终端不在允许范围内')
+    } else if (channel === 'agent:get-queued-messages-batch') {
       const sessionIds = args[0]
       if (!Array.isArray(sessionIds) || sessionIds.length > 200 || sessionIds.some((id) => typeof id !== 'string' || !id)) {
         return this.deny(channel, 'sessionIds must be an array of at most 200 non-empty strings')
@@ -585,6 +601,11 @@ export class WebRemoteIpcBridge {
   private eventAllowed(channel: string, value: unknown): boolean {
     const policy = this.policy(channel)
     if (!policy || policy.level === 'denied') return false
+    if (channel === REMOTE_TERMINAL_RESYNC) {
+      const ids = (value as { terminalIds?: unknown } | null)?.terminalIds
+      return Array.isArray(ids) && ids.length > 0 && ids.every(terminalId => typeof terminalId === 'string' && this.terminalAllowed('terminal:output', [{ terminalId }]))
+    }
+    if (REMOTE_TERMINAL_EVENTS.has(channel)) return this.terminalAllowed(channel, [value])
     if (channel === 'agent:session-metadata-changed') {
       if (!value || typeof value !== 'object') return false
       const change = value as { epoch?: unknown; sequence?: unknown; action?: unknown; workspaceId?: unknown; previousWorkspaceId?: unknown; session?: unknown }
@@ -613,11 +634,28 @@ export class WebRemoteIpcBridge {
     if (client.resyncTimer || client.ws.readyState !== WebSocket.OPEN) return
     client.resyncTimer = setTimeout(() => {
       client.resyncTimer = undefined
-      if (client.ws.readyState !== WebSocket.OPEN || !client.needsResync) return
+      if (client.ws.readyState !== WebSocket.OPEN || (!client.needsResync && client.dirtyTerminalIds.size === 0)) return
+      // Deleted terminals cannot recover. Temporarily restricted ones stay dirty,
+      // so restoring access without a reconnect cannot silently lose skipped output.
+      for (const terminalId of client.dirtyTerminalIds) {
+        if (!this.resolvers.getTerminalSessionId?.(terminalId)) client.dirtyTerminalIds.delete(terminalId)
+      }
       if (this.bufferedAmount(client) < EVENT_RESYNC_LOW_WATER_BYTES) {
-        this.sendForClient(client, JSON.stringify({ type: 'resync' }))
-        client.metrics.resyncCount++
+        const terminalIds = [...client.dirtyTerminalIds].filter(terminalId => this.terminalAllowed('terminal:output', [{ terminalId }]))
+        if (client.needsResync) {
+          // Existing full resync already restores mounted terminals as well.
+          this.sendForClient(client, JSON.stringify({ type: 'resync' }))
+          client.metrics.resyncCount++
+        } else {
+          // Recheck live ownership, workspace scope and access immediately before sending.
+          if (this.eventAllowed(REMOTE_TERMINAL_RESYNC, { terminalIds })) {
+            this.sendForClient(client, JSON.stringify({ type: 'event', channel: REMOTE_TERMINAL_RESYNC, value: { terminalIds } }))
+            client.metrics.resyncCount++
+          }
+        }
         client.needsResync = false
+        for (const terminalId of terminalIds) client.dirtyTerminalIds.delete(terminalId)
+        if (client.dirtyTerminalIds.size) this.scheduleResync(client)
         return
       }
       this.scheduleResync(client)
@@ -669,6 +707,14 @@ export class WebRemoteIpcBridge {
     for (const client of this.clients) {
       if (client.ws.readyState !== WebSocket.OPEN) continue
       const bufferedAmount = this.bufferedAmount(client)
+      const terminalId = channel === 'terminal:output' ? (value as { terminalId: string }).terminalId : undefined
+      if (terminalId && (bufferedAmount > EVENT_BACKPRESSURE_BYTES || client.dirtyTerminalIds.has(terminalId))) {
+        // Do not retain dropped contents. Keep pausing this terminal until its resync notice.
+        client.dirtyTerminalIds.add(terminalId)
+        client.metrics.backpressureDroppedEvents++
+        this.scheduleResync(client)
+        continue
+      }
       if (droppableDelta && bufferedAmount > EVENT_BACKPRESSURE_BYTES) {
         client.metrics.backpressureDroppedEvents++
         client.needsResync = true
@@ -693,6 +739,22 @@ export class WebRemoteIpcBridge {
     const policy = this.policy(channel)
     const authorization = await this.authorize(client, channel, policy, args, message.confirmToken)
     if (authorization) { this.send(client, { type: 'response', id, ok: false, error: authorization }); return }
+    if (REMOTE_TERMINAL_CALLS.has(channel)) {
+      // Do not route through fakeEvent (desktop renderer identity), generic error handling,
+      // request dedupe or IPC metrics. Recheck after authorize's asynchronous path checks.
+      if (type !== 'invoke' || !this.terminalAllowed(channel, args)) {
+        this.send(client, { type: 'response', id, ok: false, error: this.deny(channel, '终端不在允许范围内') }); return
+      }
+      try {
+        const sessionId = remoteTerminalSession(channel, args, this.resolvers)!
+        const value = await executeRemoteTerminal(channel, args, sessionId, () => this.terminalAllowed(channel, args))
+        if (!this.terminalAllowed(channel, args)) throw new Error('scope changed')
+        this.send(client, { type: 'response', id, ok: true, value: encodeWebRemoteValue(value) })
+      } catch {
+        this.send(client, { type: 'response', id, ok: false, error: { message: '终端操作失败，请刷新后确认状态；输入不会自动重发' } })
+      }
+      return
+    }
     if (channel === 'agent:get-personal-session-usage') {
       const usageMetricStart = Date.now()
       const sessionId = args[0]

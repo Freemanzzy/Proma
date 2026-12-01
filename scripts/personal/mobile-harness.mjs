@@ -9,8 +9,8 @@
  * no private hostname is embedded in this file.
  */
 import { execFileSync, spawn } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { createHash, randomBytes } from 'node:crypto'
+import { existsSync, readdirSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { homedir, tmpdir } from 'node:os'
@@ -1913,6 +1913,172 @@ async function runUsageBadge(harness, options, result) {
   }
 }
 
+async function runTerminal(harness, options, result) {
+  if (process.env.PROMA_DEV_DATA_DIR_NAME !== '.proma-dev-fixture') throw new Error('terminal suite requires isolated fixture')
+  const normal = await harness.createHarnessSessionRaw(`Web Remote Harness Terminal ${Date.now()}`, 'fixture-a')
+  const restricted = await harness.createHarnessSessionRaw(`Web Remote Harness Terminal restricted ${Date.now()}`, 'fixture-b')
+  const fixture = (action, extra = {}) => harness.client.evaluate(`fetch('/api/dev/terminal-fixture',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(${quoteJs({ action, sessionId: normal.id, ...extra })})}).then(async r=>{const body=await r.json();if(!r.ok)throw new Error('terminal fixture rejected status='+r.status+' stage='+body.stage);return body})`)
+  const sentinel = 'PROMA_TERMINAL_SENTINEL_20261201_7x!'
+  const hash = createHash('sha256').update(sentinel).digest('hex').slice(0, 8)
+  const proof = { password: false, masked: false, cleared: false, domClean: false, interrupt: false, reconnect: false, denied: [], inputFrames: 0, forbiddenFrames: 0 }
+  result.terminal = proof
+  let started
+  const terminalFrames = (event) => {
+    try {
+      const request = JSON.parse(event.response?.payloadData ?? '')
+      if (request.channel === 'terminal:input') proof.inputFrames++
+      if (['terminal:create', 'terminal:kill', 'terminal:resize', 'terminal:ack-output'].includes(request.channel)) proof.forbiddenFrames++
+    } catch {}
+  }
+  harness.client.on('Network.webSocketFrameSent', terminalFrames)
+  try {
+    started = await fixture('start', { restrictedSessionId: restricted.id })
+    const { terminalId, restrictedTerminalId } = started
+    proof.desktopDetached = started.desktopDetached === true
+    if (!proof.desktopDetached) throw new Error('desktop terminal must be unmounted for this suite')
+    await harness.openSession(normal.title)
+    await waitUntil(harness.client, `window.__PROMA_WEB_REMOTE_INVOKE('web-remote:list-session-terminals',{sessionId:${quoteJs(normal.id)}}).then(items=>items.some(item=>item.terminalId===${quoteJs(terminalId)}))`, 15_000)
+    // Select the existing native terminal Tab through the same mobile page menu used by users.
+    await waitUntil(harness.client, `[...document.querySelectorAll('[role="tab"]')].some(n=>(n.textContent||'').includes('Mobile Terminal Fixture'))`, 15_000)
+    await harness.client.evaluate(`document.querySelector('[data-web-remote-mobile-topbar-title]')?.click()`)
+    await waitUntil(harness.client, `[...document.querySelectorAll('[data-web-remote-mobile-tab-menu] [role="menuitem"]')].some(n=>(n.textContent||'').includes('Mobile Terminal Fixture'))`, 5_000)
+    const tab = await harness.client.evaluate(`(() => {const n=[...document.querySelectorAll('[data-web-remote-mobile-tab-menu] [role="menuitem"]')].find(n=>(n.textContent||'').includes('Mobile Terminal Fixture')); const r=n.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}})()`)
+    await touchAt(harness.client, tab.x, tab.y)
+    await waitUntil(harness.client, `!!document.querySelector('[data-web-remote-terminal-input]:not([disabled])')`, 10_000)
+    await waitUntil(harness.client, `document.querySelector('[data-web-remote-terminal]')?.textContent.includes('DETACHED_OUTPUT')`, 10_000)
+    await waitUntil(harness.client, `window.__PROMA_WEB_REMOTE_INVOKE('terminal:snapshot',${quoteJs(terminalId)}).then(s=>s.output.endsWith('DetachedPassword:'))`, 10_000)
+    await harness.client.evaluate(`document.querySelector('[data-web-remote-terminal-controls] input[type="checkbox"]').click()`)
+    proof.masked = await harness.client.evaluate(`document.querySelector('[data-web-remote-terminal-input]').type==='password'`)
+    await harness.client.evaluate(`document.querySelector('[data-web-remote-terminal-input]').focus()`)
+    // No plaintext is interpolated into Runtime.evaluate/error/step diagnostics.
+    await harness.client.command('Input.insertText', { text: sentinel })
+    await harness.client.evaluate(`document.querySelector('[data-web-remote-terminal-controls] form').requestSubmit()`)
+    proof.cleared = await harness.client.evaluate(`document.querySelector('[data-web-remote-terminal-input]').value===''`)
+    await waitUntil(harness.client, `window.__PROMA_WEB_REMOTE_INVOKE('terminal:snapshot',${quoteJs(terminalId)}).then(s=>s.output.includes(${quoteJs(`LEN=${sentinel.length} SHA=${hash}`)}))`, 10_000)
+    proof.password = true
+    const dom = await harness.client.evaluate('document.documentElement.outerHTML')
+    proof.domClean = !dom.includes(sentinel)
+    if (!proof.masked || !proof.cleared || !proof.domClean) throw new Error('password input UI security assertion failed')
+    await fixture('sleep', { terminalId })
+    await waitUntil(harness.client, `window.__PROMA_WEB_REMOTE_INVOKE('terminal:snapshot',${quoteJs(terminalId)}).then(s=>s.output.includes(${quoteJs('\r\nSLEEP_READY\r\n')}))`, 10_000)
+    await harness.client.evaluate(`[...document.querySelectorAll('[data-web-remote-terminal-controls] button')].find(n=>n.textContent==='Ctrl+C').click()`)
+    await delay(300)
+    await harness.client.evaluate(`document.querySelector('[data-web-remote-terminal-controls] input[type="checkbox"]').click()`)
+    await harness.client.evaluate(`document.querySelector('[data-web-remote-terminal-input]').focus()`)
+    await harness.client.command('Input.insertText', { text: "printf 'CTRL_%s\\n' INTERRUPTED" })
+    await harness.client.evaluate(`document.querySelector('[data-web-remote-terminal-controls] form').requestSubmit()`)
+    await waitUntil(harness.client, `window.__PROMA_WEB_REMOTE_INVOKE('terminal:snapshot',${quoteJs(terminalId)}).then(s=>s.output.includes(${quoteJs('\r\nCTRL_INTERRUPTED\r\n')}))`, 10_000)
+    proof.interrupt = true
+    await fixture('offline-output', { terminalId })
+    await harness.client.command('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 })
+    await delay(4_000)
+    await harness.client.command('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 })
+    await harness.client.evaluate(`window.dispatchEvent(new Event('online'))`)
+    await waitUntil(harness.client, `document.querySelector('[data-web-remote-terminal]')?.textContent.includes('RECONNECT_COMPLETE')`, 20_000)
+    proof.reconnectCount = await harness.client.evaluate(`(document.querySelector('[data-web-remote-terminal]')?.textContent.match(/RECONNECT_COMPLETE/g)||[]).length`)
+    proof.reconnect = proof.reconnectCount === 1
+    if (!proof.reconnect) throw new Error('terminal snapshot/sequence replay duplicated or lost output')
+    // Fixed desktop resize is reflected by the existing three-second metadata poll.
+    await fixture('resize', { terminalId })
+    await waitUntil(harness.client, `(() => {const n=document.querySelector('[data-web-remote-terminal]');return n?.dataset.terminalCols==='92'&&n?.dataset.terminalRows==='31'})()`, 8_000)
+    proof.dimensions = await harness.client.evaluate(`window.__PROMA_WEB_REMOTE_INVOKE('web-remote:list-session-terminals',{sessionId:${quoteJs(normal.id)}}).then(items=>{const n=items.find(item=>item.terminalId===${quoteJs(terminalId)});return {cols:n.cols,rows:n.rows}})`)
+    if (proof.dimensions.cols !== 92 || proof.dimensions.rows !== 31) throw new Error('terminal metadata dimensions were not synchronized')
+    // Exercise the same targeted recovery event emitted by the shim after a backpressure notice.
+    await fixture('resync-output', { terminalId })
+    await waitUntil(harness.client, `document.querySelector('[data-web-remote-terminal]')?.textContent.includes('RESYNC_COMPLETE')`, 10_000)
+    await harness.client.evaluate(`(async () => {
+      const original=WebSocket.prototype.send;
+      window.__terminalSnapshotReads=0;
+      WebSocket.prototype.send=function(data){
+        const message=JSON.parse(data);
+        if(message.channel==='terminal:snapshot'&&message.args?.[0]===${quoteJs(terminalId)}){
+          window.__terminalTestSocket=this;
+          window.__terminalSnapshotReads++;
+          if(window.__holdTerminalSnapshot){
+            window.__holdTerminalSnapshot=false;
+            const ws=this, handler=this.onmessage, id=message.id;
+            window.__restoreTerminalSocketHandler=()=>{ws.onmessage=handler};
+            this.onmessage=function(event){
+              const response=JSON.parse(event.data);
+              if(response.type==='response'&&response.id===id){
+                window.__terminalStaleSnapshotCaptured=response.value.state.pid!==0;
+                window.__releaseTerminalSnapshot=()=>{ws.onmessage=handler;handler.call(ws,event);window.__terminalStaleSnapshotReleased=true};
+              } else handler.call(ws,event);
+            };
+          }
+        }
+        return original.call(this,data);
+      };
+      window.__restoreTerminalSocketSend=()=>{WebSocket.prototype.send=original};
+      await window.__PROMA_WEB_REMOTE_INVOKE('terminal:snapshot',${quoteJs(terminalId)});
+      window.__terminalSnapshotReads=0;
+      const ws=window.__terminalTestSocket;
+      ws.onmessage.call(ws,new MessageEvent('message',{data:JSON.stringify({type:'event',channel:'web-remote:terminal-resync',value:{terminalIds:[${quoteJs(terminalId)}]}})}));
+    })()`)
+    await waitUntil(harness.client, `window.__terminalSnapshotReads>0`, 5_000)
+    await delay(350)
+    proof.resyncCount = await harness.client.evaluate(`(document.querySelector('[data-web-remote-terminal]')?.textContent.match(/RESYNC_COMPLETE/g)||[]).length`)
+    if (proof.resyncCount !== 1) throw new Error('targeted terminal resync duplicated or lost output')
+    // Hold a running snapshot response, exit the real fixture PTY, then release it.
+    await harness.client.evaluate(`(() => {
+      window.__holdTerminalSnapshot=true;
+      const ws=window.__terminalTestSocket;
+      ws.onmessage.call(ws,new MessageEvent('message',{data:JSON.stringify({type:'event',channel:'web-remote:terminal-resync',value:{terminalIds:[${quoteJs(terminalId)}]}})}));
+    })()`)
+    await waitUntil(harness.client, `window.__terminalStaleSnapshotCaptured===true`, 5_000)
+    await fixture('exit', { terminalId })
+    await waitUntil(harness.client, `document.querySelector('[data-web-remote-terminal-input]')?.disabled===true&&document.querySelector('[data-web-remote-terminal-controls] [role="status"]')?.textContent.includes('终端已退出（')`, 10_000)
+    const exitStatus = await harness.client.evaluate(`document.querySelector('[data-web-remote-terminal-controls] [role="status"]').textContent`)
+    await harness.client.evaluate(`window.__releaseTerminalSnapshot()`)
+    await waitUntil(harness.client, `window.__terminalStaleSnapshotReleased===true`, 5_000)
+    await delay(3_500) // Include a real metadata poll after the delayed snapshot completes.
+    proof.exitSticky = await harness.client.evaluate(`document.querySelector('[data-web-remote-terminal-input]')?.disabled===true&&document.querySelector('[data-web-remote-terminal-controls] [role="status"]')?.textContent===${quoteJs(exitStatus)}`)
+    if (!proof.exitSticky) throw new Error('late running snapshot or metadata poll revived an exited terminal')
+    const denied = async (channel, args) => {
+      const yes = await harness.client.evaluate(`window.__PROMA_WEB_REMOTE_INVOKE(${quoteJs(channel)},...${quoteJs(args)}).then(()=>false,e=>e?.denied===true)`)
+      proof.denied.push({ channel, denied: yes })
+      if (!yes) throw new Error('restricted terminal request was not denied')
+    }
+    for (const access of ['confined', 'read-only']) {
+      if (access === 'read-only') await fixture('read-only', { terminalId })
+      await denied('terminal:snapshot', [restrictedTerminalId])
+      await denied('terminal:input', [{ terminalId: restrictedTerminalId, data: '\r', mode: 'key', sessionId: normal.id }])
+      await denied('web-remote:list-session-terminals', [{ sessionId: restricted.id }])
+      await harness.openSession(restricted.title)
+      await harness.client.evaluate(`document.querySelector('[data-session-switch-id="'+${quoteJs(restricted.id)}+'"]')?.click()`)
+      await waitUntil(harness.client, `!!document.querySelector('button[aria-label="会话菜单：'+${quoteJs(restricted.title)}+'"]')`, 5_000)
+      const invisible = await harness.client.evaluate(`!document.querySelector('[data-web-remote-terminal="'+${quoteJs(restrictedTerminalId)}+'"]')`)
+      if (!invisible) throw new Error('restricted terminal was visible on mobile')
+      proof[access + 'Invisible'] = invisible
+      await harness.openSession(normal.title)
+    }
+    await denied('terminal:snapshot', ['unknown-terminal'])
+    proof.len = sentinel.length; proof.sha = hash
+    if (proof.forbiddenFrames) throw new Error('mobile terminal sent a forbidden PTY lifecycle/ACK frame')
+    proof.logFilesScanned = []
+    const dirs = [join(homedir(), '.proma-dev-fixture', 'logs'), '/tmp', options.outputDir]
+    for (const dir of dirs) {
+      if (!existsSync(dir)) continue
+      for (const name of readdirSync(dir)) {
+        if (dir === '/tmp' && !/^proma-mobile-preview.*\.log$/.test(name)) continue
+        const path = join(dir, name)
+        if (!statSync(path).isFile()) continue
+        if (readFileSync(path).includes(Buffer.from(sentinel))) throw new Error('terminal sentinel found in log/artifact')
+        proof.logFilesScanned.push(path)
+      }
+    }
+    proof.sentinelMatches = 0
+    if (JSON.stringify(result).includes(sentinel)) throw new Error('terminal sentinel found in harness result')
+    result.steps.push({ name: 'terminal-password-interrupt-reconnect-scope', ok: true })
+    result.screenshots.push(await harness.screenshot('terminal-input'))
+  } finally {
+    await harness.client.evaluate(`window.__releaseTerminalSnapshot?.();window.__restoreTerminalSocketHandler?.();window.__restoreTerminalSocketSend?.()`).catch(() => {})
+    await harness.client.command('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }).catch(() => {})
+    await fixture('cleanup', { terminalId: started?.terminalId }).catch(() => { throw new Error('terminal fixture cleanup failed') })
+    harness.client.off('Network.webSocketFrameSent', terminalFrames)
+  }
+}
+
 async function runSmoke(harness, options, result) {
   result.steps.push({ name: 'load', ok: true, url: new URL('/app/', options.url).toString() })
   const title = `web-remote-harness-smoke-${Date.now()}`
@@ -2108,7 +2274,8 @@ async function main() {
     result.pageStartupExceptionCategories = harness.exceptions.map((entry) => summarizeHarnessException(entry))
     result.loadMetrics = { first: paired.firstAppLoad, second: secondAppLoad }
     result.sessionManifestBefore = await harness.readSessionManifest()
-    if (options.suite === 'usage-badge') await runUsageBadge(harness, options, result)
+    if (options.suite === 'terminal') await runTerminal(harness, options, result)
+    else if (options.suite === 'usage-badge') await runUsageBadge(harness, options, result)
     else if (options.suite === 'image-budget') await runImageBudget(harness, options, result)
     else if (options.suite === 'smoke') await runSmoke(harness, options, result)
     else if (options.suite === 'mobile-polish') await runMobilePolishChecks(harness, options, result)

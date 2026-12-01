@@ -109,6 +109,8 @@ import {
 import { getDelegatedChildSessionStatus, getDelegationStatusIconClass } from '@/lib/agent-session-list'
 import { markSessionCompletionViewed } from '@/lib/agent-completion-presence'
 import { rememberStopGenerationTarget } from '@/lib/stop-generation-target'
+import { PersonalRemoteTerminal } from '@/components/personal/PersonalRemoteTerminal'
+import { isRemoteTerminalView } from '@/lib/personal-remote-terminal'
 import { TerminalTabContent } from '@/components/tabs/TerminalTabContent'
 import { SimulatorPanel } from '@/components/agent/SimulatorPanel'
 import { shouldShowBothFileSources } from './file-panel-layout'
@@ -1091,6 +1093,7 @@ export function SidePanel({ sessionId, sessionPath, activeTab, onTabChange, widt
   }, [effectiveActiveTab, split, updateSplit])
 
   const handleOpenTerminal = React.useCallback((cwd?: string, title = '终端') => {
+    if (isRemoteTerminalView()) return
     const terminalId = crypto.randomUUID()
     setTerminalTabsMap((previous) => {
       const next = new Map(previous)
@@ -1139,7 +1142,7 @@ export function SidePanel({ sessionId, sessionPath, activeTab, onTabChange, widt
       id: getTerminalSidePanelTab(terminal.terminalId),
       label: terminal.title,
       icon: <SquareTerminal className="size-3.5" />,
-      closable: true,
+      closable: !isRemoteTerminalView(),
     })),
     ...(sideChatConversationId ? [{ id: 'chat' as const, label: '问答', icon: <MessageCircle className="size-3.5" />, closable: true }] : []),
     ...sideTemporaryAgents.map((branch) => ({
@@ -1180,6 +1183,7 @@ export function SidePanel({ sessionId, sessionPath, activeTab, onTabChange, widt
     if (exitSplitInsteadOfClosingBoundTab(tab)) return
     const terminalId = getTerminalIdFromSidePanelTab(tab)
     if (terminalId) {
+      if (isRemoteTerminalView()) return
       void window.electronAPI.killTerminal(terminalId).catch(console.error)
       setTerminalTabsMap((previous) => {
         const current = previous.get(sessionId) ?? []
@@ -1395,7 +1399,7 @@ export function SidePanel({ sessionId, sessionPath, activeTab, onTabChange, widt
     if (paneTerminal) {
       return (
         <div className="min-h-0 flex-1 overflow-hidden">
-          <TerminalTabContent terminalId={paneTerminal.terminalId} sessionId={sessionId} cwd={paneTerminal.cwd ?? sessionPath ?? undefined} terminateOnUnmount={false} />
+          {isRemoteTerminalView() ? <PersonalRemoteTerminal terminalId={paneTerminal.terminalId} /> : <TerminalTabContent terminalId={paneTerminal.terminalId} sessionId={sessionId} cwd={paneTerminal.cwd ?? sessionPath ?? undefined} terminateOnUnmount={false} />}
         </div>
       )
     }
@@ -1598,7 +1602,7 @@ export function SidePanel({ sessionId, sessionPath, activeTab, onTabChange, widt
             onTabChange={handleWorkspaceTabChange}
             onCloseTab={handleCloseWorkspaceTab}
             onOpenFile={() => handleWorkspaceTabChange('files')}
-            onOpenTerminal={handleOpenTerminal}
+            onOpenTerminal={isRemoteTerminalView() ? undefined : handleOpenTerminal}
             onOpenWorkspaceComponent={(component) => {
               if (!isWorkspaceComponentEnabled(component)) return
               setWorkspaceComponentTabs((previous) => previous.includes(component) ? previous : [...previous, component])
