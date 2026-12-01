@@ -17,7 +17,7 @@ function scenario(action: string): void {
         accepted.push(input.sequence); inFlight = 0;
         if (next) { const event = next; next = undefined; emit(event.sequence); }
       },
-      kill() {}, async stop() {},
+      kill() {}, async stop() {}, async resize() {},
     };
     mock.module('./terminal-runtime-client', () => ({ terminalRuntimeClient: runtime }));
     mock.module('./main-window-store', () => ({ getMainWindow: () => ({ webContents: { send() {} } }) }));
@@ -39,6 +39,10 @@ describe('personal main-process terminal ACK fallback integration', () => {
   })
   test('desktop ACK cancels the fallback; late duplicate ACK is ignored by runtime sequence matching', () => {
     scenario(`emit(1); service.acknowledgeTerminalOutput({ terminalId: 'ack-test', sequence: 1 }); await wait(); assert.deepEqual(attempts, [1]); assert.doesNotThrow(() => service.acknowledgeTerminalOutput({ terminalId: 'ack-test', sequence: 1 })); assert.deepEqual(accepted, [1]);`)
+    expect(true).toBe(true)
+  })
+  test('read-only terminal list reflects the main-process desktop dimensions table', () => {
+    scenario(`assert.deepEqual(service.listSessionTerminals('session-ack').map(({cols, rows}) => ({cols, rows})), [{cols: 80, rows: 24}]); await service.resizeTerminal({terminalId: 'ack-test', cols: 92, rows: 31}); assert.deepEqual(service.listSessionTerminals('session-ack').map(({cols, rows}) => ({cols, rows})), [{cols: 92, rows: 31}]); assert.equal(service.getTerminalSnapshot('ack-test').cols, 92);`)
     expect(true).toBe(true)
   })
   for (const action of ['killTerminal', 'exit', 'stopAllTerminals', 'closeTerminalsForSession']) {

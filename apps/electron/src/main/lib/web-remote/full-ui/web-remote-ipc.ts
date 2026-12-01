@@ -11,7 +11,7 @@ import { decodeWebRemoteValue, encodeWebRemoteValue } from './serialization'
 import { WebRemoteRegistrationTable } from './registration-table'
 import { getWebRemoteChannelPolicy, getDeclaredWebRemoteChannels, type WebRemoteChannelPolicyEntry } from './channel-policy'
 import { readWebRemoteHistoryMedia, selectWebRemoteHistoryWindow } from './sdk-history-window'
-import { executeRemoteTerminal, REMOTE_TERMINAL_CALLS, REMOTE_TERMINAL_EVENTS, remoteTerminalSession, remoteTerminalWorkspaceAllowed } from '../../personal-remote-terminal'
+import { executeRemoteTerminal, REMOTE_TERMINAL_CALLS, REMOTE_TERMINAL_EVENTS, REMOTE_TERMINAL_RESYNC, remoteTerminalSession, remoteTerminalWorkspaceAllowed } from '../../personal-remote-terminal'
 import { getPersonalSessionUsage } from '../../personal-session-usage'
 
 const REQUEST_TIMEOUT_MS = 30_000
@@ -46,6 +46,7 @@ interface IpcClient {
   connectionId: string
   confirmations: Map<string, { token: string; expiresAt: number }>
   needsResync: boolean
+  dirtyTerminalIds: Set<string>
   resyncTimer?: ReturnType<typeof setTimeout>
   metrics: IpcClientMetrics
 }
@@ -401,7 +402,7 @@ export class WebRemoteIpcBridge {
       connectionId, deviceId, startedAt: Date.now(), byChannel: {}, bufferedAmountPeak: 0,
       eventBytesByChannel: {}, streamCompleteCount: 0, backpressureDroppedEvents: 0, resyncCount: 0,
     }
-    const client: IpcClient = { ws, deviceId, connectionId, confirmations: new Map(), needsResync: false, metrics }
+    const client: IpcClient = { ws, deviceId, connectionId, confirmations: new Map(), needsResync: false, dirtyTerminalIds: new Set(), metrics }
     this.clients.add(client)
     remoteMetrics.devices[connectionId] = metrics
     const deviceTag = createHash('sha256').update(deviceId).digest('hex').slice(0, 10)
@@ -437,7 +438,13 @@ export class WebRemoteIpcBridge {
     this.ensureWrapped()
     this.sendForClient(client, JSON.stringify({ type: 'ready' }))
     ws.on('message', (raw) => { void this.handleMessage(client, raw.toString()) })
-    const remove = () => { this.clients.delete(client) }
+    const remove = () => {
+      this.clients.delete(client)
+      clearInterval(metricsTimer)
+      if (client.resyncTimer) clearTimeout(client.resyncTimer)
+      client.resyncTimer = undefined
+      client.dirtyTerminalIds.clear()
+    }
     ws.once('close', remove)
     ws.once('error', remove)
     return connectionId
@@ -594,6 +601,10 @@ export class WebRemoteIpcBridge {
   private eventAllowed(channel: string, value: unknown): boolean {
     const policy = this.policy(channel)
     if (!policy || policy.level === 'denied') return false
+    if (channel === REMOTE_TERMINAL_RESYNC) {
+      const ids = (value as { terminalIds?: unknown } | null)?.terminalIds
+      return Array.isArray(ids) && ids.length > 0 && ids.every(terminalId => typeof terminalId === 'string' && this.terminalAllowed('terminal:output', [{ terminalId }]))
+    }
     if (REMOTE_TERMINAL_EVENTS.has(channel)) return this.terminalAllowed(channel, [value])
     if (channel === 'agent:session-metadata-changed') {
       if (!value || typeof value !== 'object') return false
@@ -623,11 +634,28 @@ export class WebRemoteIpcBridge {
     if (client.resyncTimer || client.ws.readyState !== WebSocket.OPEN) return
     client.resyncTimer = setTimeout(() => {
       client.resyncTimer = undefined
-      if (client.ws.readyState !== WebSocket.OPEN || !client.needsResync) return
+      if (client.ws.readyState !== WebSocket.OPEN || (!client.needsResync && client.dirtyTerminalIds.size === 0)) return
+      // Deleted terminals cannot recover. Temporarily restricted ones stay dirty,
+      // so restoring access without a reconnect cannot silently lose skipped output.
+      for (const terminalId of client.dirtyTerminalIds) {
+        if (!this.resolvers.getTerminalSessionId?.(terminalId)) client.dirtyTerminalIds.delete(terminalId)
+      }
       if (this.bufferedAmount(client) < EVENT_RESYNC_LOW_WATER_BYTES) {
-        this.sendForClient(client, JSON.stringify({ type: 'resync' }))
-        client.metrics.resyncCount++
+        const terminalIds = [...client.dirtyTerminalIds].filter(terminalId => this.terminalAllowed('terminal:output', [{ terminalId }]))
+        if (client.needsResync) {
+          // Existing full resync already restores mounted terminals as well.
+          this.sendForClient(client, JSON.stringify({ type: 'resync' }))
+          client.metrics.resyncCount++
+        } else {
+          // Recheck live ownership, workspace scope and access immediately before sending.
+          if (this.eventAllowed(REMOTE_TERMINAL_RESYNC, { terminalIds })) {
+            this.sendForClient(client, JSON.stringify({ type: 'event', channel: REMOTE_TERMINAL_RESYNC, value: { terminalIds } }))
+            client.metrics.resyncCount++
+          }
+        }
         client.needsResync = false
+        for (const terminalId of terminalIds) client.dirtyTerminalIds.delete(terminalId)
+        if (client.dirtyTerminalIds.size) this.scheduleResync(client)
         return
       }
       this.scheduleResync(client)
@@ -679,6 +707,14 @@ export class WebRemoteIpcBridge {
     for (const client of this.clients) {
       if (client.ws.readyState !== WebSocket.OPEN) continue
       const bufferedAmount = this.bufferedAmount(client)
+      const terminalId = channel === 'terminal:output' ? (value as { terminalId: string }).terminalId : undefined
+      if (terminalId && (bufferedAmount > EVENT_BACKPRESSURE_BYTES || client.dirtyTerminalIds.has(terminalId))) {
+        // Do not retain dropped contents. Keep pausing this terminal until its resync notice.
+        client.dirtyTerminalIds.add(terminalId)
+        client.metrics.backpressureDroppedEvents++
+        this.scheduleResync(client)
+        continue
+      }
       if (droppableDelta && bufferedAmount > EVENT_BACKPRESSURE_BYTES) {
         client.metrics.backpressureDroppedEvents++
         client.needsResync = true

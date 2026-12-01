@@ -7,7 +7,7 @@ import { getConfigDirName } from './config-paths'
 import { getAgentSessionMeta } from './agent-session-manager'
 import { getAgentWorkspace, getProjectFilesPath, updateAgentWorkspace } from './agent-workspace-manager'
 import { getMainWindow } from './main-window-store'
-import { openAgentTerminal, createTerminal, getTerminalSessionId, killTerminal, writeTerminal } from './terminal-service'
+import { openAgentTerminal, createTerminal, getTerminalSessionId, killTerminal, writeTerminal, resizeTerminal } from './terminal-service'
 
 const ROUTE = '/api/dev/terminal-fixture'
 const fixtures = new Map<string, { sessionId: string; restrictedSessionId: string; terminalId: string; restrictedTerminalId: string; originalAccess: 'read-write' | 'read-only' | 'confined' }>()
@@ -86,6 +86,12 @@ export async function handlePersonalTerminalFixture(req: IncomingMessage, res: S
         await writeTerminal({ terminalId: fixture.terminalId, data: "bash -c 'echo SLEEP_READY; sleep 30; echo SLEEP_FINISHED'\r" })
       } else if (body.action === 'offline-output') {
         await writeTerminal({ terminalId: fixture.terminalId, data: "sleep 2; printf 'RECONNECT_%s\\n' COMPLETE\r" })
+      } else if (body.action === 'resize') {
+        await resizeTerminal({ terminalId: fixture.terminalId, cols: 92, rows: 31 })
+      } else if (body.action === 'resync-output') {
+        await writeTerminal({ terminalId: fixture.terminalId, data: "printf 'RESYNC_%s\\n' COMPLETE\r" })
+      } else if (body.action === 'exit') {
+        await writeTerminal({ terminalId: fixture.terminalId, data: 'exit\r' })
       } else if (body.action === 'read-only') {
         await updateAgentWorkspace('fixture-b', { externalAccess: 'read-only' })
       } else if (body.action === 'cleanup') {

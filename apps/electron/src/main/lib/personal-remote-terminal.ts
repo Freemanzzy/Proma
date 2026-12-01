@@ -1,4 +1,5 @@
 /** Personal Web Remote terminal boundary. Desktop IPC handlers remain unchanged. */
+export const REMOTE_TERMINAL_RESYNC = 'web-remote:terminal-resync'
 export const REMOTE_TERMINAL_LIST = 'web-remote:list-session-terminals'
 export const REMOTE_TERMINAL_CALLS = new Set(['terminal:input', 'terminal:snapshot', REMOTE_TERMINAL_LIST])
 export const REMOTE_TERMINAL_EVENTS = new Set(['terminal:output', 'terminal:exit', 'terminal:agent-open', 'terminal:agent-close'])

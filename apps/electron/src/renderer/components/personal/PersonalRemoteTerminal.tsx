@@ -2,7 +2,8 @@ import * as React from 'react'
 import { Terminal } from '@xterm/xterm'
 import type { TerminalOutputEvent, TerminalSnapshot } from '@proma/shared'
 import '@xterm/xterm/css/xterm.css'
-import { remoteTerminalInvoke } from '@/lib/personal-remote-terminal'
+import { PersonalTerminalViewState, PersonalTerminalReplayCursor, personalTerminalSize } from '@/lib/personal-terminal-view-state'
+import { remoteTerminalInvoke, type PersonalRemoteTerminalMetadata } from '@/lib/personal-remote-terminal'
 
 const KEYS = [['Enter', '\r'], ['Ctrl+C', '\x03'], ['↑', '\x1b[A'], ['↓', '\x1b[B'], ['Tab', '\t'], ['Esc', '\x1b']] as const
 
@@ -15,9 +16,13 @@ export function PersonalRemoteTerminal({ terminalId }: { terminalId: string }): 
   const [available, setAvailable] = React.useState(false)
   const [sending, setSending] = React.useState(false)
   const lifecycle = React.useRef(0)
+  const exitRef = React.useRef({ terminalId, state: new PersonalTerminalViewState() })
+  if (exitRef.current.terminalId !== terminalId) exitRef.current = { terminalId, state: new PersonalTerminalViewState() }
+  const [size, setSize] = React.useState({ cols: 80, rows: 24 })
 
   React.useEffect(() => {
     const generation = ++lifecycle.current
+    const state = exitRef.current.state
     setAvailable(false)
     setSending(false)
     setPassword(false)
@@ -28,57 +33,98 @@ export function PersonalRemoteTerminal({ terminalId }: { terminalId: string }): 
     term.open(host.current)
     let disposed = false
     let restoring = true
-    let sequence = 0
-    let restoreGeneration = 0
+    let restoreInFlight = false
+    let restoreAgain = false
+    let metadataVersion = 0
+    let pendingChars = 0
     let pending: TerminalOutputEvent[] = []
+    const cursor = new PersonalTerminalReplayCursor()
+    const resize = (cols?: number, rows?: number): void => {
+      const next = personalTerminalSize(cols, rows)
+      if (!next) return
+      if (term.cols !== next.cols || term.rows !== next.rows) term.resize(next.cols, next.rows)
+      setSize(previous => previous.cols === next.cols && previous.rows === next.rows ? previous : next)
+    }
     const render = (event: TerminalOutputEvent): void => {
-      if (event.sequence <= sequence) return
-      sequence = event.sequence
-      term.write(event.data) // No ACK, onData, resize, create or kill from this view.
+      if (cursor.accept(event.sequence)) term.write(event.data) // No mobile ACK or PTY resize.
     }
     const restore = async (): Promise<void> => {
-      const revision = ++restoreGeneration
+      if (restoreInFlight) { restoreAgain = true; return }
+      restoreInFlight = true
+      const sizeVersion = metadataVersion
       restoring = true
       pending = []
+      pendingChars = 0
       try {
         const snapshot = await remoteTerminalInvoke<TerminalSnapshot>('terminal:snapshot', terminalId)
-        if (disposed || revision !== restoreGeneration) return
-        // Drain older writes before resetting, then replay events newer than the snapshot.
-        term.write('', () => {
-          if (disposed || revision !== restoreGeneration) return
+        if (disposed) return
+        // Keep one snapshot in flight, including the asynchronous xterm write barrier.
+        await new Promise<void>((resolve) => term.write('', () => {
+          if (disposed) { resolve(); return }
           term.reset()
-          term.resize(snapshot.cols ?? 80, snapshot.rows ?? 24)
-          sequence = snapshot.sequence
-          term.write(snapshot.output, () => {
-            if (disposed || revision !== restoreGeneration) return
-            restoring = false
-            pending.sort((a, b) => a.sequence - b.sequence).forEach(render)
-            pending = []
-            setAvailable(snapshot.state.pid !== 0)
-            setStatus(snapshot.state.pid === 0 ? '终端已退出' : '桌面尺寸 · 仅输入，不调整终端')
-          })
-        })
-      } catch {
-        if (disposed || revision !== restoreGeneration) return
-        term.reset()
+          if (sizeVersion === metadataVersion) resize(snapshot.cols ?? 80, snapshot.rows ?? 24)
+          cursor.snapshot(snapshot.sequence)
+          term.write(snapshot.output, resolve)
+        }))
+        if (disposed) return
+        restoring = false
+        pending.sort((a, b) => a.sequence - b.sequence).forEach(render)
         pending = []
+        pendingChars = 0
+        state.snapshot(snapshot.state.pid)
+        setAvailable(state.canInput)
+        setStatus(state.label('桌面尺寸 · 仅输入，不调整终端'))
+      } catch {
+        if (disposed) return
+        if (!state.exited) term.reset()
+        pending = []
+        pendingChars = 0
         restoring = true
+        state.unavailable()
         setAvailable(false)
         if (input.current) input.current.value = ''
-        setStatus('终端不可用或未授权，请在桌面确认')
+        setStatus(state.label('终端不可用或未授权，请在桌面确认'))
+      } finally {
+        restoreInFlight = false
+        if (!disposed && restoreAgain) { restoreAgain = false; void restore() }
       }
     }
     const offOutput = window.electronAPI.onTerminalOutput((event) => {
       if (event.terminalId !== terminalId) return
-      if (restoring) pending.push(event)
-      else render(event)
+      if (restoring) {
+        // A renderer slower than its socket must not accumulate unbounded pending data.
+        if (pendingChars + event.data.length > 1_000_000 || pending.length >= 4096) {
+          pending = []
+          pendingChars = 0
+          restoreAgain = true
+        }
+        if (event.data.length <= 1_000_000) { pending.push(event); pendingChars += event.data.length }
+      } else render(event)
     })
     const offExit = window.electronAPI.onTerminalExit((event) => {
       if (event.terminalId !== terminalId) return
+      state.exit(event.exitCode)
       setAvailable(false)
       if (input.current) input.current.value = ''
-      setStatus(`终端已退出（${event.exitCode}）`)
+      setStatus(state.label(''))
     })
+    const metadata = (event: Event): void => {
+      const entry = (event as CustomEvent<PersonalRemoteTerminalMetadata[]>).detail?.find(item => item.terminalId === terminalId)
+      if (!entry) return
+      metadataVersion++
+      resize(entry.cols, entry.rows)
+      state.metadata(entry.status)
+      if (state.exited) {
+        setAvailable(false)
+        if (input.current) input.current.value = ''
+        setStatus(state.label(''))
+      }
+    }
+    const resync = (event: Event): void => {
+      if ((event as CustomEvent<{ terminalIds?: string[] }>).detail?.terminalIds?.includes(terminalId)) void restore()
+    }
+    window.addEventListener('proma-web-remote-terminal-metadata', metadata)
+    window.addEventListener('proma-web-remote-terminals-resync', resync)
     void restore()
     const reconnect = (): void => { void restore() }
     window.addEventListener('proma-web-remote-reconnected', reconnect)
@@ -86,26 +132,28 @@ export function PersonalRemoteTerminal({ terminalId }: { terminalId: string }): 
       disposed = true
       if (lifecycle.current === generation) lifecycle.current++
       window.removeEventListener('proma-web-remote-reconnected', reconnect)
+      window.removeEventListener('proma-web-remote-terminal-metadata', metadata)
+      window.removeEventListener('proma-web-remote-terminals-resync', resync)
       offOutput(); offExit(); term.dispose()
       if (input.current) input.current.value = ''
     }
   }, [terminalId])
 
   const send = async (mode: 'text' | 'password' | 'key', key?: string): Promise<void> => {
-    if (!available || sending) return
+    if (!available || sending || !exitRef.current.state.canInput) return
     const generation = lifecycle.current
     const data = mode === 'key' ? key! : `${input.current?.value ?? ''}\r`
     if (input.current) input.current.value = '' // Clear synchronously, before any await; never retry.
     setSending(true)
     try {
       await remoteTerminalInvoke('terminal:input', { terminalId, data, mode })
-      if (generation === lifecycle.current) setStatus('已发送')
+      if (generation === lifecycle.current) setStatus(exitRef.current.state.label('已发送'))
     } catch {
-      if (generation === lifecycle.current) setStatus('输入可能未送达；请确认终端状态后再输入，不会自动重发')
+      if (generation === lifecycle.current) setStatus(exitRef.current.state.label('输入可能未送达；请确认终端状态后再输入，不会自动重发'))
     } finally { if (generation === lifecycle.current) setSending(false) }
   }
 
-  return <div data-web-remote-terminal={terminalId} className="flex h-full min-h-0 flex-col bg-[#111113] text-zinc-100">
+  return <div data-web-remote-terminal={terminalId} data-terminal-cols={size.cols} data-terminal-rows={size.rows} className="flex h-full min-h-0 flex-col bg-[#111113] text-zinc-100">
     <div className="min-h-0 flex-1 overflow-auto p-2"><div ref={host} /></div>
     <div className="shrink-0 space-y-2 border-t border-zinc-700 p-2" data-web-remote-terminal-controls>
       <div role="status" className="text-xs text-zinc-400">{status}</div>

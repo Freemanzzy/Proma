@@ -18,11 +18,12 @@ const EXPORTED_CHANNELS = new Set<string>([
   ...channelValues(UPDATER_IPC_CHANNELS),
 ])
 
-const RUNTIME_LITERAL_CHANNELS = new Set(['agent:open-terminal', 'file:exists-batch', 'file:office-to-html', 'file:prepare-pdf-preview', 'file:read-binary-base64', 'file:resolve-and-read', 'file:resolve-html-preview-path', 'file:resolve-markdown-media', 'file:resolve-path', 'file:write-text', 'migration:open-data-folder', 'web-remote:admin-get', 'web-remote:admin-save', 'web-remote:admin-pair', 'web-remote:admin-revoke', 'web-remote:admin-push-test', 'web-remote:admin-push-delete', 'web-remote:list-session-terminals', 'web-remote:get-history-media', 'web-remote:get-session-entry-bindings'])
+const RUNTIME_LITERAL_CHANNELS = new Set(['agent:open-terminal', 'file:exists-batch', 'file:office-to-html', 'file:prepare-pdf-preview', 'file:read-binary-base64', 'file:resolve-and-read', 'file:resolve-html-preview-path', 'file:resolve-markdown-media', 'file:resolve-path', 'file:write-text', 'migration:open-data-folder', 'web-remote:admin-get', 'web-remote:admin-save', 'web-remote:admin-pair', 'web-remote:admin-revoke', 'web-remote:admin-push-test', 'web-remote:admin-push-delete', 'web-remote:list-session-terminals', 'web-remote:terminal-resync', 'web-remote:get-history-media', 'web-remote:get-session-entry-bindings'])
 
 /** Explicit reviewed table. Do not replace this with runtime regex inference. */
 export const WEB_REMOTE_CHANNEL_POLICY: Readonly<Record<string, WebRemoteChannelPolicyEntry>> = Object.freeze({
   "agent:open-terminal": { level: "denied", scope: "none", rationale: "手机不能新建终端。" },
+  "web-remote:terminal-resync": { level: "session", scope: "session", rationale: "仅向发生背压的连接通知允许范围内终端 ID，主进程重新核验归属和访问模式；不含输出。" },
   "web-remote:list-session-terminals": { level: "session", scope: "session", rationale: "仅列出授权可写工作区会话的已有终端，不含输出。" },
   "web-remote:admin-get": { level: "denied", scope: "none", rationale: "仅桌面远程连接设置使用，手机禁止读取管理信息。" },
   "web-remote:admin-save": { level: "denied", scope: "none", rationale: "仅桌面远程连接设置使用，手机禁止修改手机访问配置。" },

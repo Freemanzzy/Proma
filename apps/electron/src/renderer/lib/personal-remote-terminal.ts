@@ -1,6 +1,8 @@
 import * as React from 'react'
 import type { AgentTerminalOpenEvent } from '@proma/shared'
 
+export type PersonalRemoteTerminalMetadata = AgentTerminalOpenEvent & { cols?: number; rows?: number; status?: 'running' | 'exited' }
+
 export const isRemoteTerminalView = (): boolean => (window as Window & { __PROMA_WEB_REMOTE__?: boolean }).__PROMA_WEB_REMOTE__ === true
 
 export function remoteTerminalInvoke<T>(channel: string, ...args: unknown[]): Promise<T> {
@@ -19,8 +21,11 @@ export function usePersonalRemoteTerminalTabs(sessionId: string | null, update: 
       if (pending) return
       pending = true
       try {
-        const tabs = await remoteTerminalInvoke<AgentTerminalOpenEvent[]>('web-remote:list-session-terminals', { sessionId })
-        if (!disposed) update(sessionId, tabs)
+        const tabs = await remoteTerminalInvoke<PersonalRemoteTerminalMetadata[]>('web-remote:list-session-terminals', { sessionId })
+        if (!disposed) {
+          update(sessionId, tabs)
+          window.dispatchEvent(new CustomEvent('proma-web-remote-terminal-metadata', { detail: tabs }))
+        }
       } catch { if (!disposed) update(sessionId, []) }
       finally { pending = false }
     }

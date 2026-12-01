@@ -224,13 +224,14 @@ export function getTerminalSessionId(terminalId: string): string | undefined {
 }
 
 /** Includes desktop-created terminals and readable exited Agent terminals; no output. */
-export function listSessionTerminals(sessionId: string): Array<AgentTerminalRecord & { agentOwned: boolean }> {
-  return [...terminalSessionOwners.entries()].flatMap<AgentTerminalRecord & { agentOwned: boolean }>(([terminalId, owner]) => {
+export function listSessionTerminals(sessionId: string): Array<AgentTerminalRecord & { agentOwned: boolean; cols?: number; rows?: number }> {
+  return [...terminalSessionOwners.entries()].flatMap<AgentTerminalRecord & { agentOwned: boolean; cols?: number; rows?: number }>(([terminalId, owner]) => {
     if (owner !== sessionId) return []
     const agent = agentTerminals.get(terminalId)
-    if (agent) return [{ ...agent, agentOwned: true }]
+    const dimensions = terminalDimensions.get(terminalId)
+    if (agent) return [{ ...agent, ...dimensions, agentOwned: true }]
     const state = terminals.get(terminalId)
-    return state ? [{ sessionId, terminalId, title: state.title, cwd: state.cwd, profile: state.profile, status: 'running' as const, agentOwned: false }] : []
+    return state ? [{ sessionId, terminalId, title: state.title, cwd: state.cwd, profile: state.profile, status: 'running' as const, ...dimensions, agentOwned: false }] : []
   })
 }
 
