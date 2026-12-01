@@ -19,6 +19,7 @@ import {
   getPreviewSidePanelTab,
 } from '@/atoms/agent-atoms'
 import type { AgentSidePanelTab } from '@/atoms/agent-atoms'
+import { usePersonalRemoteTerminalTabs } from '@/lib/personal-remote-terminal'
 import { SidePanel } from '@/components/agent/SidePanel'
 import { getPreviewFileId, previewFileMapAtom } from '@/atoms/preview-atoms'
 
@@ -41,6 +42,17 @@ export function RightSidePanel({ width }: { width?: number }): React.ReactElemen
       return map
     })
   }, [currentSessionId, setDiffPanelTabMap])
+
+  const reconcileRemoteTerminals = React.useCallback((sessionId: string, tabs: import('@proma/shared').AgentTerminalOpenEvent[]) => {
+    setTerminalTabsMap((previous) => {
+      const current = previous.get(sessionId) ?? []
+      if (JSON.stringify(current) === JSON.stringify(tabs.map(({ terminalId, title, cwd }) => ({ terminalId, title, cwd })))) return previous
+      const next = new Map(previous)
+      next.set(sessionId, tabs.map(({ terminalId, title, cwd }) => ({ terminalId, title, cwd })))
+      return next
+    })
+  }, [setTerminalTabsMap])
+  usePersonalRemoteTerminalTabs(currentSessionId, reconcileRemoteTerminals)
 
   // Agent 可见终端（TerminalExecute/TerminalOpen）打开或关闭时同步到右侧工作区。
   React.useEffect(() => {

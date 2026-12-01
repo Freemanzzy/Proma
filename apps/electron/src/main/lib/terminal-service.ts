@@ -219,7 +219,7 @@ export function getTerminalSessionId(terminalId: string): string | undefined {
 
 /** Includes desktop-created terminals and readable exited Agent terminals; no output. */
 export function listSessionTerminals(sessionId: string): Array<AgentTerminalRecord & { agentOwned: boolean }> {
-  return [...terminalSessionOwners.entries()].flatMap(([terminalId, owner]) => {
+  return [...terminalSessionOwners.entries()].flatMap<AgentTerminalRecord & { agentOwned: boolean }>(([terminalId, owner]) => {
     if (owner !== sessionId) return []
     const agent = agentTerminals.get(terminalId)
     if (agent) return [{ ...agent, agentOwned: true }]
