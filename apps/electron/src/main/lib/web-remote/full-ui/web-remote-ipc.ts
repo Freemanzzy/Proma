@@ -11,6 +11,7 @@ import { decodeWebRemoteValue, encodeWebRemoteValue } from './serialization'
 import { WebRemoteRegistrationTable } from './registration-table'
 import { getWebRemoteChannelPolicy, getDeclaredWebRemoteChannels, type WebRemoteChannelPolicyEntry } from './channel-policy'
 import { readWebRemoteHistoryMedia, selectWebRemoteHistoryWindow } from './sdk-history-window'
+import { executeRemoteTerminal, REMOTE_TERMINAL_CALLS, REMOTE_TERMINAL_EVENTS, remoteTerminalSession, remoteTerminalWorkspaceAllowed } from '../../personal-remote-terminal'
 import { getPersonalSessionUsage } from '../../personal-session-usage'
 
 const REQUEST_TIMEOUT_MS = 30_000
@@ -124,8 +125,9 @@ export interface WebRemotePathRoot { path: string; exact?: boolean }
 
 export interface WebRemoteScopeResolvers {
   getSessionMeta(sessionId: string): { workspaceId?: string } | undefined
+  getTerminalSessionId?(terminalId: string): string | undefined
   getInteractionSessionId?(requestId: string): string | undefined
-  listWorkspaces(): Array<{ id: string; slug: string }>
+  listWorkspaces(): Array<{ id: string; slug: string; externalAccess?: string }>
   getPathRoots?(args: unknown[]): WebRemotePathRoot[] | Promise<WebRemotePathRoot[]>
 }
 
@@ -476,6 +478,11 @@ export class WebRemoteIpcBridge {
     return this.workspaceAllowed(this.resolvers.getSessionMeta(sessionId)?.workspaceId)
   }
 
+  private terminalAllowed(channel: string, args: unknown[]): boolean {
+    const sessionId = remoteTerminalSession(channel, args, this.resolvers)
+    return this.sessionAllowed(sessionId) && remoteTerminalWorkspaceAllowed(sessionId, this.resolvers)
+  }
+
   private scopeAllowed(policy: WebRemoteChannelPolicyEntry, args: unknown[]): boolean {
     if (policy.scope === 'none') return true
     if (policy.scope === 'session') return this.sessionAllowed(resolveSessionId(args, this.resolvers))
@@ -530,7 +537,9 @@ export class WebRemoteIpcBridge {
       return this.deny(channel, 'channel is not registered in the full-ui policy')
     }
     if (policy.level === 'denied') return this.deny(channel, policy.rationale)
-    if (channel === 'agent:get-queued-messages-batch') {
+    if (REMOTE_TERMINAL_CALLS.has(channel)) {
+      if (!this.terminalAllowed(channel, args)) return this.deny(channel, '终端不在允许范围内')
+    } else if (channel === 'agent:get-queued-messages-batch') {
       const sessionIds = args[0]
       if (!Array.isArray(sessionIds) || sessionIds.length > 200 || sessionIds.some((id) => typeof id !== 'string' || !id)) {
         return this.deny(channel, 'sessionIds must be an array of at most 200 non-empty strings')
@@ -585,6 +594,7 @@ export class WebRemoteIpcBridge {
   private eventAllowed(channel: string, value: unknown): boolean {
     const policy = this.policy(channel)
     if (!policy || policy.level === 'denied') return false
+    if (REMOTE_TERMINAL_EVENTS.has(channel)) return this.terminalAllowed(channel, [value])
     if (channel === 'agent:session-metadata-changed') {
       if (!value || typeof value !== 'object') return false
       const change = value as { epoch?: unknown; sequence?: unknown; action?: unknown; workspaceId?: unknown; previousWorkspaceId?: unknown; session?: unknown }
@@ -693,6 +703,22 @@ export class WebRemoteIpcBridge {
     const policy = this.policy(channel)
     const authorization = await this.authorize(client, channel, policy, args, message.confirmToken)
     if (authorization) { this.send(client, { type: 'response', id, ok: false, error: authorization }); return }
+    if (REMOTE_TERMINAL_CALLS.has(channel)) {
+      // Do not route through fakeEvent (desktop renderer identity), generic error handling,
+      // request dedupe or IPC metrics. Recheck after authorize's asynchronous path checks.
+      if (type !== 'invoke' || !this.terminalAllowed(channel, args)) {
+        this.send(client, { type: 'response', id, ok: false, error: this.deny(channel, '终端不在允许范围内') }); return
+      }
+      try {
+        const sessionId = remoteTerminalSession(channel, args, this.resolvers)!
+        const value = await executeRemoteTerminal(channel, args, sessionId, () => this.terminalAllowed(channel, args))
+        if (!this.terminalAllowed(channel, args)) throw new Error('scope changed')
+        this.send(client, { type: 'response', id, ok: true, value: encodeWebRemoteValue(value) })
+      } catch {
+        this.send(client, { type: 'response', id, ok: false, error: { message: '终端操作失败，请刷新后确认状态；输入不会自动重发' } })
+      }
+      return
+    }
     if (channel === 'agent:get-personal-session-usage') {
       const usageMetricStart = Date.now()
       const sessionId = args[0]

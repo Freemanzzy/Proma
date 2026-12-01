@@ -29,6 +29,7 @@ const terminals = new Map<string, TerminalState>()
 const pendingTerminals = new Map<string, Promise<TerminalState>>()
 const cancelledPendingTerminalIds = new Set<string>()
 const terminalSessionOwners = new Map<string, string>()
+const terminalDimensions = new Map<string, { cols: number; rows: number }>()
 const terminalOutputBuffers = new Map<string, TerminalOutputBuffer>()
 const agentTerminals = new Map<string, AgentTerminalRecord>()
 const MAX_REPLAY_CHARS = 1_000_000
@@ -61,6 +62,7 @@ function initialize(): void {
       agentTerminal.exitCode = event.exitCode
     } else {
       terminalOutputBuffers.delete(event.terminalId)
+      terminalDimensions.delete(event.terminalId)
     }
     getMainWindow()?.webContents.send(TERMINAL_IPC_CHANNELS.EXIT, event)
   })
@@ -82,6 +84,7 @@ export async function createTerminal(
   terminalSessionOwners.set(input.terminalId, input.sessionId)
   // Initialize the replay buffer before the runtime can emit the first shell output.
   terminalOutputBuffers.set(input.terminalId, { output: '', sequence: 0, startOffset: 0, endOffset: 0 })
+  terminalDimensions.set(input.terminalId, { cols: normalizeDimension(input.cols), rows: normalizeDimension(input.rows) })
   const creation = terminalRuntimeClient.create({
     ...input,
     cwd,
@@ -103,6 +106,7 @@ export async function createTerminal(
       cancelledPendingTerminalIds.delete(input.terminalId)
       terminalSessionOwners.delete(input.terminalId)
       terminalOutputBuffers.delete(input.terminalId)
+      terminalDimensions.delete(input.terminalId)
     },
   )
   return creation
@@ -125,6 +129,7 @@ export async function resizeTerminal(input: TerminalResizeInput): Promise<void> 
     cols: normalizeDimension(input.cols),
     rows: normalizeDimension(input.rows),
   })
+  terminalDimensions.set(input.terminalId, { cols: normalizeDimension(input.cols), rows: normalizeDimension(input.rows) })
 }
 
 export function killTerminal(terminalId: string): void {
@@ -133,6 +138,7 @@ export function killTerminal(terminalId: string): void {
   terminals.delete(terminalId)
   terminalSessionOwners.delete(terminalId)
   terminalOutputBuffers.delete(terminalId)
+  terminalDimensions.delete(terminalId)
   agentTerminals.delete(terminalId)
   terminalRuntimeClient.kill(terminalId)
 }
@@ -206,6 +212,22 @@ export async function executeAgentTerminal(input: {
   return record
 }
 
+/** Main-process ownership registry, never inferred from renderer parameters. */
+export function getTerminalSessionId(terminalId: string): string | undefined {
+  return terminalSessionOwners.get(terminalId)
+}
+
+/** Includes desktop-created terminals and readable exited Agent terminals; no output. */
+export function listSessionTerminals(sessionId: string): Array<AgentTerminalRecord & { agentOwned: boolean }> {
+  return [...terminalSessionOwners.entries()].flatMap(([terminalId, owner]) => {
+    if (owner !== sessionId) return []
+    const agent = agentTerminals.get(terminalId)
+    if (agent) return [{ ...agent, agentOwned: true }]
+    const state = terminals.get(terminalId)
+    return state ? [{ sessionId, terminalId, title: state.title, cwd: state.cwd, profile: state.profile, status: 'running' as const, agentOwned: false }] : []
+  })
+}
+
 export function listAgentTerminals(sessionId: string): AgentTerminalRecord[] {
   return [...agentTerminals.values()].filter((record) => record.sessionId === sessionId)
 }
@@ -230,9 +252,9 @@ export async function interruptAgentTerminal(sessionId: string, terminalId: stri
 
 export function closeAgentTerminal(sessionId: string, terminalId: string): void {
   getOwnedAgentTerminal(sessionId, terminalId)
-  killTerminal(terminalId)
   const event: AgentTerminalCloseEvent = { sessionId, terminalId }
   getMainWindow()?.webContents.send(TERMINAL_IPC_CHANNELS.AGENT_CLOSE, event)
+  killTerminal(terminalId)
 }
 
 /** 终止并回收指定 Agent 会话的全部交互和 Agent 执行终端。 */
@@ -244,10 +266,12 @@ export function closeTerminalsForSession(sessionId: string): void {
 
 export function getTerminalSnapshot(terminalId: string): TerminalSnapshot {
   validateTerminalId(terminalId)
-  const state = terminals.get(terminalId)
+  const exited = agentTerminals.get(terminalId)
+  const state = terminals.get(terminalId) ?? (exited?.status === 'exited'
+    ? { terminalId, title: exited.title, cwd: exited.cwd, profile: exited.profile, pid: 0 } : undefined)
   if (!state) throw new Error('终端不存在')
   const buffer = terminalOutputBuffers.get(terminalId) ?? { output: '', sequence: 0, startOffset: 0, endOffset: 0 }
-  return { state, ...buffer }
+  return { state, ...buffer, ...terminalDimensions.get(terminalId) }
 }
 
 export function acknowledgeTerminalOutput(input: TerminalOutputAck): void {
@@ -263,6 +287,7 @@ export async function stopAllTerminals(): Promise<void> {
   cancelledPendingTerminalIds.clear()
   terminalSessionOwners.clear()
   terminalOutputBuffers.clear()
+  terminalDimensions.clear()
   agentTerminals.clear()
   await terminalRuntimeClient.stop()
 }

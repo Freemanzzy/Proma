@@ -4,7 +4,7 @@ import { DOCK_BADGE_IPC_CHANNELS, QUICK_TASK_IPC_CHANNELS, WINDOWS_AGENT_ISLAND_
 /** Validation-spike deny list. Keep channel names centralized for review. */
 export const WEB_REMOTE_FULL_UI_DENIED_CHANNELS = new Set<string>([
   CHANNEL_IPC_CHANNELS.DECRYPT_KEY,
-  ...Object.values(TERMINAL_IPC_CHANNELS),
+  TERMINAL_IPC_CHANNELS.CREATE, TERMINAL_IPC_CHANNELS.KILL, TERMINAL_IPC_CHANNELS.RESIZE, TERMINAL_IPC_CHANNELS.ACK_OUTPUT,
   ...Object.values(AGENT_ISLAND_IPC_CHANNELS),
   ...Object.values(DOCK_BADGE_IPC_CHANNELS),
   ...Object.values(QUICK_TASK_IPC_CHANNELS),
@@ -13,6 +13,7 @@ export const WEB_REMOTE_FULL_UI_DENIED_CHANNELS = new Set<string>([
   'web-remote:admin-get', 'web-remote:admin-save', 'web-remote:admin-pair', 'web-remote:admin-revoke', 'web-remote:admin-push-test', 'web-remote:admin-push-delete',
   'agent:show-in-folder',
   'agent:open-terminal',
+  'agent:open-folder-in-terminal',
   'agent:open-workspace-folder',
   'app:quit',
   'app:restart',
