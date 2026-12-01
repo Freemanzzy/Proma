@@ -643,7 +643,7 @@ describe('personal terminal bridge authorization', () => {
       ws.emit('close', 1000, Buffer.from(''))
     }
   })
-  test('all terminal events use main ownership, restricted modes are denied, and output is never dropped at high water', () => {
+  test('all terminal events enforce main ownership and restricted access; only output pauses at high water', () => {
     for (const access of ['read-write', 'confined', 'read-only']) {
       const bridge = new WebRemoteIpcBridge({ allowedWorkspaceIds: ['ws-a'] }, terminalScopes(access))
       const ws = client(bridge)
