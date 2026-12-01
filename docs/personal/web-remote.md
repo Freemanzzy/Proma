@@ -65,7 +65,7 @@ tailscale serve --https=8443 off
 3. 添加到主屏幕：iPhone Safari“分享 → 添加到主屏幕”；Android Chrome“菜单 → 添加到主屏幕”。从图标打开为全屏应用。
 4. 开启通知：从主屏幕图标打开后，点顶栏“开启通知”并允许（iPhone 只支持主屏幕模式）。
 
-手机端可用：会话与实时输出、Skill（`/`）、`@` 引用、模型与权限模式切换、新建会话、附件（相册/拍照/文件/粘贴，单文件 25 MB）、提问与计划审批、中止、Todo、定时任务、MCP/Skills、文件面板与预览。顶栏“刷新”会重新加载 `/app/` 并重建 WebSocket；右侧工作区使用顶栏标题下拉切换已打开页面，项目记忆与详情表单按“列表 → 详情 → 返回”显示；侧栏单击切换会话，左右面板带手机端过渡与触控反馈。手机端不可用：设置页、终端、原生对话框、在 Finder 打开、解密密钥、快速任务浮窗等桌面专属能力。
+手机端可用：会话与实时输出、Skill（`/`）、`@` 引用、模型与权限模式切换、新建会话、附件（相册/拍照/文件/粘贴，单文件 25 MB）、提问与计划审批、中止、Todo、定时任务、MCP/Skills、文件面板与预览。顶栏“刷新”会重新加载 `/app/` 并重建 WebSocket；右侧工作区使用顶栏标题下拉切换已打开页面，项目记忆与详情表单按“列表 → 详情 → 返回”显示；侧栏单击切换会话，左右面板带手机端过渡与触控反馈。手机端不可用：设置页、新建/关闭终端、原生对话框、在 Finder 打开、解密密钥、快速任务浮窗等桌面专属能力。
 
 Web Remote full-ui 的 `agent:stream:complete` 只向手机镜像完成状态和元数据，不携带已持久化的 `messages` 列表；renderer 仍通过既有 `agentMessageRefreshAtom` 刷新并调用 `agent:get-sdk-messages` 获取持久化历史。桌面 Electron 收到的完成事件不变。
 
@@ -83,6 +83,18 @@ Android 等触屏设备切换会话时，程序触发的输入框 autofocus 不�
 
 
 媒体标记仅由 Web Remote 的历史裁剪层生成，包含会话 ID、SDK 消息 UUID（缺少 UUID 时使用消息索引）及整条消息 SHA-256、块路径与内容校验摘要。按需读取通过 `web-remote:get-history-media` 只读 IPC，并按会话所属工作区授权；定位不唯一、摘要变化、越权或目标不存在均拒绝。桌面 renderer 的 SDK 历史返回不经该移动端裁剪，不包含 Web Remote 标记。
+
+### 终端（2026-12-01 起）
+
+手机端可以**查看并输入已授权会话里已经打开的终端**（Agent 用可见终端打开的、桌面手动打开的都可以），用于在手机上回应 `sudo` 密码、`y/n` 确认或输入短命令。不能新建、关闭、kill 终端，也不能改终端尺寸。
+
+- 入口：会话右侧工作区的终端 Tab（手机端为只读 xterm）。输入区有“文本/密码”切换和发送按钮，以及 Enter、Ctrl+C、↑、↓、Tab、Esc 快捷键。**先确认终端已显示密码提示再输入**；密码模式只遮罩手机上的输入框，不改变 shell 的回显设置。
+- 密码模式：输入框 `type=password`，关闭自动填充/纠错；发送时附带回车，发送前就清空；不写入页面状态、本地存储、日志、计量或错误信息。失败不会自动重发。main.log 只记一行审计：`sessionId` 前 8 位、`terminalId` 前 8 位、字节数、模式（text/password/key），不含内容。
+- 授权：终端所属会话只取自主进程登记表，不信任请求里的 sessionId；会话必须在远程允许范围内，所属工作区为“外部受限”或“对其他工作区只读”时，列表、快照、输入、事件一律拒绝。授权变化时实时生效。
+- 输出：桌面终端 Tab 未打开时，主进程在 250 ms 内代为确认输出（`personal-terminal-output-ack.ts`），手机仍能看到后续输出与密码提示；桌面挂载时保留原有背压。手机网络慢时，超过高水位的终端输出暂停排队，恢复后发 `web-remote:terminal-resync`（只含 terminalId），手机用快照 + 序号补齐，不重复、不缺口；回放缓冲为每终端最近 1,000,000 字符。已退出的终端保留最终输出直到桌面关闭 Tab 或会话回收，手机端退出后不可再输入。
+- 尺寸以桌面为准，手机每 3 秒随终端列表同步，只改本地显示。
+- 通道：`terminal:input`、`terminal:snapshot`、`web-remote:list-session-terminals` 与 `terminal:output/exit/agent-open/agent-close`、`web-remote:terminal-resync` 为 session 级；`terminal:create/kill/resize/ack-output`、`agent:open-terminal`、`agent:open-folder-in-terminal` 仍拒绝。
+- 回归：`mobile-preview.sh test iphone:terminal android:terminal`（fixture 默认测试已包含 `iphone:terminal`），用合成 `read -s` 脚本与哨兵密码，验证遮罩、清空、DOM 与日志无明文、Ctrl+C、桌面 Tab 卸载时仍可输入、断网补齐、慢连接重同步、退出锁定、尺寸同步、受限/只读工作区拒绝。
 
 ## 5. 通知（Web Push）
 

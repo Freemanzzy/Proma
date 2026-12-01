@@ -2655,3 +2655,16 @@
   - 引用附件下载失败或超过 50MB 时向群里发文字提示，并继续处理。
 - **审查**：Codex 第 1 轮 3 条 P2 全部采纳——同名附件覆盖、合并批次只下载最后一条引用、下载失败静默；第 2 轮 1 条 P2（加后缀后仍可能重名）采纳，改为循环递增并补测试，该修正由全量测试核实，未再开第 3 轮。
 - **验证**：新增 10 项单元测试；全量 `bun test` 1056 pass / 0 fail；typecheck 通过。未做开发实例的飞书实机验证（开发实例连同一 Bot 会与安装版抢事件），需安装后在群里实测：回复一条未 @ 的文件消息并 @小R。
+
+## 2026-12-01: 手机端查看并输入已有终端
+
+- **需求**：开发 RockMount 时 Agent 用可见终端执行 `sudo deploy/install-release.sh`、`sudo deploy/verify-deployed.sh`，需要在侧栏终端输入 sudo 密码；用户要求手机上也能完成。用户决定：Agent 终端与桌面手动终端都允许；除密码模式外也允许普通文本输入。
+- **实现**（`c25ceab9`、`d97f8a55`、`edf07d4e`、`b5bc6f31`、`c5946cd6`、`e5a2408e`、`f13e6908`）：
+  - 授权：`terminal:input`、`terminal:snapshot`、新增 `web-remote:list-session-terminals` 与终端事件改为 session 级；终端所属会话只取主进程 `terminalSessionOwners`，未知 terminalId、伪造 sessionId、未授权会话、confined/read-only 工作区一律拒绝，执行前后重检。远程调用走独立个人版路径，不借用桌面 renderer 身份，不放宽 `assertMainTerminalRenderer`。create/kill/resize/ack-output 及两个 Agent 新建终端入口仍拒绝。
+  - 密码：手机端非受控 `type=password` 输入框，发送附带回车并立即清空；绕过通用计量、请求去重与异常序列化；审计只记会话/终端 ID 前 8 位、字节数、模式。
+  - 输出：桌面终端 Tab 未挂载时主进程 250 ms 兜底 ACK（Codex 第 1 轮 P1：原先只靠桌面 ACK，桌面切走后手机收不到后续输出与密码提示）；慢连接超过高水位暂停终端输出并在低水位发 ID-only `web-remote:terminal-resync`，手机快照补齐；退出状态锁定、桌面尺寸只读同步（第 2 轮 3 条 P2）；非 Agent 终端退出后保留有界回放直至回收（第 3 轮 P2）。
+  - 开发验证端点 `personal-mobile-terminal-fixture.ts` 仅在未打包、`PROMA_DEV=1` 且数据目录为 `.proma-dev-fixture` 时可用，只接受固定合成 recipe。
+- **审查**：Codex 3 轮（安全边界破例用第 3 轮增量审查）：第 1 轮 1 P1、第 2 轮 3 P2、第 3 轮 1 P2，全部核实采纳。第 3 轮修正（`f13e6908`）由父会话复跑全量测试核实，未再开第 4 轮。
+- **验证**：全量 `bun test` 1084 pass / 0 fail（基线 1046）；typecheck、构建通过。新增 `iphone:terminal`、`android:terminal`：哨兵密码 LEN/SHA 正确、遮罩、发送后清空、DOM 与日志/计量/harness 输出哨兵 0 匹配、Ctrl+C、桌面终端 Tab 卸载时仍收到提示并可输入、断网补齐、慢连接重同步、退出锁定、尺寸 92×31 同步、受限/只读拒绝 7/7、手机未发送任何 create/kill/resize/ACK 帧。iPhone/Android smoke、iPhone layout、Android attachments 通过。
+- **未覆盖**：iOS Safari 真机、安装版、真实 sudo；真实限速网络长时间压力。安装后由用户在 RockMount 部署时用手机输入一次 sudo 密码验收。
+- **备注**：开发期间旧的 `/tmp/proma-mobile-preview.pids` 遗留记录（对应进程已结束）未删除，后续用独立 PID 文件测试；下次默认 `mobile-preview.sh start` 若被其阻挡，按脚本提示核对后再处理。
