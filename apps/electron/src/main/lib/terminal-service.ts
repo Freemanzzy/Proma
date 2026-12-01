@@ -23,8 +23,10 @@ import {
 } from './terminal-output-buffer'
 import { resolveAgentTerminalCwd } from './terminal-agent-policy'
 import { requireTerminalCwd, resolveTerminalCwd } from './terminal-cwd'
+import { PersonalTerminalOutputAckFallback } from './personal-terminal-output-ack'
 import { terminalRuntimeClient } from './terminal-runtime-client'
 
+const terminalOutputAckFallback = new PersonalTerminalOutputAckFallback((input) => terminalRuntimeClient.acknowledgeOutput(input))
 const terminals = new Map<string, TerminalState>()
 const pendingTerminals = new Map<string, Promise<TerminalState>>()
 const cancelledPendingTerminalIds = new Set<string>()
@@ -52,8 +54,10 @@ function initialize(): void {
     if (!terminals.has(event.terminalId) && !pendingTerminals.has(event.terminalId)) return
     appendOutputBuffer(event)
     getMainWindow()?.webContents.send(TERMINAL_IPC_CHANNELS.OUTPUT, event)
+    terminalOutputAckFallback.schedule({ terminalId: event.terminalId, sequence: event.sequence })
   })
   terminalRuntimeClient.onExit((event) => {
+    terminalOutputAckFallback.clearTerminal(event.terminalId)
     terminals.delete(event.terminalId)
     const agentTerminal = agentTerminals.get(event.terminalId)
     if (agentTerminal) {
@@ -107,6 +111,7 @@ export async function createTerminal(
       terminalSessionOwners.delete(input.terminalId)
       terminalOutputBuffers.delete(input.terminalId)
       terminalDimensions.delete(input.terminalId)
+      terminalOutputAckFallback.clearTerminal(input.terminalId)
     },
   )
   return creation
@@ -134,6 +139,7 @@ export async function resizeTerminal(input: TerminalResizeInput): Promise<void> 
 
 export function killTerminal(terminalId: string): void {
   validateTerminalId(terminalId)
+  terminalOutputAckFallback.clearTerminal(terminalId)
   if (pendingTerminals.has(terminalId)) cancelledPendingTerminalIds.add(terminalId)
   terminals.delete(terminalId)
   terminalSessionOwners.delete(terminalId)
@@ -278,10 +284,12 @@ export function acknowledgeTerminalOutput(input: TerminalOutputAck): void {
   validateTerminalId(input.terminalId)
   if (!Number.isSafeInteger(input.sequence) || input.sequence < 1) throw new Error('终端输出序号无效')
   if (!terminals.has(input.terminalId)) return
+  terminalOutputAckFallback.rendererAcknowledged(input)
   terminalRuntimeClient.acknowledgeOutput(input)
 }
 
 export async function stopAllTerminals(): Promise<void> {
+  terminalOutputAckFallback.clearAll()
   terminals.clear()
   pendingTerminals.clear()
   cancelledPendingTerminalIds.clear()

@@ -58,10 +58,26 @@ export async function handlePersonalTerminalFixture(req: IncomingMessage, res: S
       await createTerminal({ terminalId: restrictedTerminalId, sessionId: restrictedSessionId, cwd: getProjectFilesPath(getAgentWorkspace('fixture-b')!.slug), profile: 'bash', cols: 80, rows: 24 })
       stage = 'restrict-workspace'
       await updateAgentWorkspace('fixture-b', { externalAccess: 'confined' })
+      stage = 'desktop-terminal-detach'
+      // First confirm the desktop mounted its xterm, then choose Files and wait for
+      // unmount. This prevents the fixture from masking a missing main-process ACK.
+      const desktopDetached = await getMainWindow()?.webContents.executeJavaScript(`new Promise((resolve, reject) => {
+        const deadline = Date.now() + 5000;
+        let selectedFiles = false;
+        const detach = () => {
+          if (!selectedFiles && document.querySelector('.xterm')) {
+            const files = [...document.querySelectorAll('[role="tab"]')].find(node => node.textContent.trim() === '文件');
+            if (files) { files.click(); selectedFiles = true; }
+          } else if (selectedFiles && !document.querySelector('.xterm')) { resolve(true); return; }
+          if (Date.now() < deadline) setTimeout(detach, 50);
+          else reject(new Error('fixture desktop terminal did not unmount'));
+        }; detach();
+      })`)
+      if (desktopDetached !== true) throw new Error('fixture desktop unavailable')
       stage = 'password-recipe'
-      // Desktop service path; no model request and no arbitrary command accepted from HTTP.
-      await writeTerminal({ terminalId, data: `bash -c 'read -s -p "Password:" p; echo; echo LEN=\${#p} SHA=$(printf %s "$p" | shasum -a 256 | cut -c1-8)'\r` })
-      helpers.json(200, { terminalId, restrictedTerminalId })
+      // Multiple delayed batches must progress with no desktop renderer consumer.
+      await writeTerminal({ terminalId, data: `bash -c 'sleep 0.5; printf "DETACHED_%s\\n" OUTPUT; sleep 0.5; read -s -p "DetachedPassword:" p; echo; echo LEN=\${#p} SHA=$(printf %s "$p" | shasum -a 256 | cut -c1-8)'\r` })
+      helpers.json(200, { terminalId, restrictedTerminalId, desktopDetached })
     } else {
       const fixture = fixtures.get(String(body.terminalId ?? '')) ?? (body.action === 'cleanup' ? [...fixtures.values()].find((item) => item.sessionId === body.sessionId) : undefined)
       if (!fixture && body.action === 'cleanup') { helpers.json(200, { ok: true }); return true }

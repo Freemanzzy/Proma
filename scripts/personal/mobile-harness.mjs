@@ -1934,6 +1934,8 @@ async function runTerminal(harness, options, result) {
   try {
     started = await fixture('start', { restrictedSessionId: restricted.id })
     const { terminalId, restrictedTerminalId } = started
+    proof.desktopDetached = started.desktopDetached === true
+    if (!proof.desktopDetached) throw new Error('desktop terminal must be unmounted for this suite')
     await harness.openSession(normal.title)
     await waitUntil(harness.client, `window.__PROMA_WEB_REMOTE_INVOKE('web-remote:list-session-terminals',{sessionId:${quoteJs(normal.id)}}).then(items=>items.some(item=>item.terminalId===${quoteJs(terminalId)}))`, 15_000)
     // Select the existing native terminal Tab through the same mobile page menu used by users.
@@ -1943,7 +1945,8 @@ async function runTerminal(harness, options, result) {
     const tab = await harness.client.evaluate(`(() => {const n=[...document.querySelectorAll('[data-web-remote-mobile-tab-menu] [role="menuitem"]')].find(n=>(n.textContent||'').includes('Mobile Terminal Fixture')); const r=n.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}})()`)
     await touchAt(harness.client, tab.x, tab.y)
     await waitUntil(harness.client, `!!document.querySelector('[data-web-remote-terminal-input]:not([disabled])')`, 10_000)
-    await waitUntil(harness.client, `window.__PROMA_WEB_REMOTE_INVOKE('terminal:snapshot',${quoteJs(terminalId)}).then(s=>s.output.includes('Password:'))`, 10_000)
+    await waitUntil(harness.client, `document.querySelector('[data-web-remote-terminal]')?.textContent.includes('DETACHED_OUTPUT')`, 10_000)
+    await waitUntil(harness.client, `window.__PROMA_WEB_REMOTE_INVOKE('terminal:snapshot',${quoteJs(terminalId)}).then(s=>s.output.endsWith('DetachedPassword:'))`, 10_000)
     await harness.client.evaluate(`document.querySelector('[data-web-remote-terminal-controls] input[type="checkbox"]').click()`)
     proof.masked = await harness.client.evaluate(`document.querySelector('[data-web-remote-terminal-input]').type==='password'`)
     await harness.client.evaluate(`document.querySelector('[data-web-remote-terminal-input]').focus()`)
