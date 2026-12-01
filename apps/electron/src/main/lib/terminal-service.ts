@@ -28,6 +28,7 @@ import { terminalRuntimeClient } from './terminal-runtime-client'
 
 const terminalOutputAckFallback = new PersonalTerminalOutputAckFallback((input) => terminalRuntimeClient.acknowledgeOutput(input))
 const terminals = new Map<string, TerminalState>()
+const exitedManualTerminals = new Map<string, TerminalState & { status: 'exited'; exitCode: number }>()
 const pendingTerminals = new Map<string, Promise<TerminalState>>()
 const cancelledPendingTerminalIds = new Set<string>()
 const terminalSessionOwners = new Map<string, string>()
@@ -58,15 +59,16 @@ function initialize(): void {
   })
   terminalRuntimeClient.onExit((event) => {
     terminalOutputAckFallback.clearTerminal(event.terminalId)
+    const state = terminals.get(event.terminalId)
     terminals.delete(event.terminalId)
     const agentTerminal = agentTerminals.get(event.terminalId)
     if (agentTerminal) {
       // Agent 可在命令退出后读取结果；缓冲会随显式关闭或会话回收一并释放。
       agentTerminal.status = 'exited'
       agentTerminal.exitCode = event.exitCode
-    } else {
-      terminalOutputBuffers.delete(event.terminalId)
-      terminalDimensions.delete(event.terminalId)
+    } else if (state) {
+      // Manual tabs need the same bounded final replay as Agent terminals, including after backpressure.
+      exitedManualTerminals.set(event.terminalId, { ...state, pid: 0, status: 'exited', exitCode: event.exitCode })
     }
     getMainWindow()?.webContents.send(TERMINAL_IPC_CHANNELS.EXIT, event)
   })
@@ -78,7 +80,7 @@ export async function createTerminal(
 ): Promise<TerminalState> {
   initialize()
   validateTerminalId(input.terminalId)
-  const existing = terminals.get(input.terminalId)
+  const existing = terminals.get(input.terminalId) ?? exitedManualTerminals.get(input.terminalId)
   if (existing) return existing
   const pending = pendingTerminals.get(input.terminalId)
   if (pending) return pending
@@ -109,6 +111,7 @@ export async function createTerminal(
       pendingTerminals.delete(input.terminalId)
       cancelledPendingTerminalIds.delete(input.terminalId)
       terminalSessionOwners.delete(input.terminalId)
+      exitedManualTerminals.delete(input.terminalId)
       terminalOutputBuffers.delete(input.terminalId)
       terminalDimensions.delete(input.terminalId)
       terminalOutputAckFallback.clearTerminal(input.terminalId)
@@ -142,6 +145,7 @@ export function killTerminal(terminalId: string): void {
   terminalOutputAckFallback.clearTerminal(terminalId)
   if (pendingTerminals.has(terminalId)) cancelledPendingTerminalIds.add(terminalId)
   terminals.delete(terminalId)
+  exitedManualTerminals.delete(terminalId)
   terminalSessionOwners.delete(terminalId)
   terminalOutputBuffers.delete(terminalId)
   terminalDimensions.delete(terminalId)
@@ -223,15 +227,16 @@ export function getTerminalSessionId(terminalId: string): string | undefined {
   return terminalSessionOwners.get(terminalId)
 }
 
-/** Includes desktop-created terminals and readable exited Agent terminals; no output. */
+/** Includes running and exited desktop/Agent terminals until explicit reclamation; no output. */
 export function listSessionTerminals(sessionId: string): Array<AgentTerminalRecord & { agentOwned: boolean; cols?: number; rows?: number }> {
   return [...terminalSessionOwners.entries()].flatMap<AgentTerminalRecord & { agentOwned: boolean; cols?: number; rows?: number }>(([terminalId, owner]) => {
     if (owner !== sessionId) return []
     const agent = agentTerminals.get(terminalId)
     const dimensions = terminalDimensions.get(terminalId)
     if (agent) return [{ ...agent, ...dimensions, agentOwned: true }]
-    const state = terminals.get(terminalId)
-    return state ? [{ sessionId, terminalId, title: state.title, cwd: state.cwd, profile: state.profile, status: 'running' as const, ...dimensions, agentOwned: false }] : []
+    const manualExit = exitedManualTerminals.get(terminalId)
+    const state = terminals.get(terminalId) ?? manualExit
+    return state ? [{ sessionId, terminalId, title: state.title, cwd: state.cwd, profile: state.profile, status: manualExit ? 'exited' as const : 'running' as const, ...(manualExit ? { exitCode: manualExit.exitCode } : {}), ...dimensions, agentOwned: false }] : []
   })
 }
 
@@ -274,7 +279,7 @@ export function closeTerminalsForSession(sessionId: string): void {
 export function getTerminalSnapshot(terminalId: string): TerminalSnapshot {
   validateTerminalId(terminalId)
   const exited = agentTerminals.get(terminalId)
-  const state = terminals.get(terminalId) ?? (exited?.status === 'exited'
+  const state = terminals.get(terminalId) ?? exitedManualTerminals.get(terminalId) ?? (exited?.status === 'exited'
     ? { terminalId, title: exited.title, cwd: exited.cwd, profile: exited.profile, pid: 0 } : undefined)
   if (!state) throw new Error('终端不存在')
   const buffer = terminalOutputBuffers.get(terminalId) ?? { output: '', sequence: 0, startOffset: 0, endOffset: 0 }
@@ -292,6 +297,7 @@ export function acknowledgeTerminalOutput(input: TerminalOutputAck): void {
 export async function stopAllTerminals(): Promise<void> {
   terminalOutputAckFallback.clearAll()
   terminals.clear()
+  exitedManualTerminals.clear()
   pendingTerminals.clear()
   cancelledPendingTerminalIds.clear()
   terminalSessionOwners.clear()

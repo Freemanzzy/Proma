@@ -84,7 +84,7 @@ export interface TerminalSnapshot {
   /** 主进程记录的桌面 PTY 尺寸；远程只调整本地渲染，不向 PTY 发送 resize。 */
   cols?: number
   rows?: number
-  state: TerminalState
+  state: TerminalState & { status?: 'exited'; exitCode?: number }
   output: string
   sequence: number
 }
