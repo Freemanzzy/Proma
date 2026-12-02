@@ -10,6 +10,7 @@ DRY_RUN=0
 TEST_MODE=0
 SIMULATE_FAILURE=0
 SIMULATE_COPY_FAILURE=0
+SIMULATE_BACKUP_MISMATCH=0
 SIMULATE_DRAFT_CLEANUP=0
 SIMULATE_UNBACKED_REMOVAL=0
 DRAFT_CLEANUP_SINCE=0
@@ -30,6 +31,7 @@ LAUNCHCTL="launchctl"
 LAUNCHCTL_SET=0
 AGENT_LABELS=()
 AGENT_PLISTS=()
+RESIDENT_AGENT_LABELS=()
 PAUSED_AGENT_INDICES=()
 AGENT_DOMAIN="gui/$(id -u)"
 usage() {
@@ -39,16 +41,20 @@ usage() {
        [--previous-dir DIR] [--archive-dir DIR | --no-archive] [--keep-local N]
        [--pause-launch-agents] [--agent-wait SEC] [--launch-agents-dir DIR] [--launchctl CMD]
        [--dry-run] [--test-mode] [--simulate-health-failure] [--simulate-copy-failure]
-       [--simulate-draft-cleanup | --simulate-unbacked-session-removal]
+       [--simulate-backup-mismatch] [--simulate-draft-cleanup | --simulate-unbacked-session-removal]
 安装成功后，除最新 N 份（默认 1）外的旧更新前备份会复制到 --archive-dir（默认外置硬盘
 “proma 备份/switch-backups”），校验通过后才删除本机副本；外置硬盘未挂载或校验失败则保留本机副本。
 默认目标为 /Applications 与 ~/.proma；--test-mode 仅允许配合临时目录使用，跳过真实应用启动。
-默认检测已加载且引用数据目录的用户 LaunchAgent；发现时在备份前拒绝（exit 5）。
---pause-launch-agents 允许等待作业空闲后暂停，退出时恢复；--agent-wait 默认 120 秒，超时 exit 5。
+默认检测已加载且引用数据目录的用户 LaunchAgent；非常驻作业在备份前拒绝（exit 5）。
+KeepAlive 为 true 或非空字典的常驻作业只提示、不暂停（不以 RunAtLoad 判断）；建议低峰安装，
+若备份校验失败，会列出常驻作业并提示稍后重跑，不放宽校验。
+--pause-launch-agents 仅等待非常驻作业空闲后暂停，退出时恢复；--agent-wait 默认 120 秒，超时 exit 5。
 --launch-agents-dir 默认 $HOME/Library/LaunchAgents；--launchctl 默认 launchctl。
 --dry-run 只读列出检测结果，不暂停、不因命中而退出 5。演练默认跳过检测；显式指定检测目录时，
 --launch-agents-dir 与 --launchctl 必须都显式指定且位于 /tmp 内（含 realpath 校验）。
-演练参数 --simulate-health-failure / --simulate-copy-failure 必须同时指定 --test-mode。
+无法解析的 plist 仅汇总数量；--dry-run 额外列出其文件名（不含目录）。
+演练参数 --simulate-health-failure / --simulate-copy-failure / --simulate-backup-mismatch
+必须同时指定 --test-mode；后者仅修改临时备份副本，模拟完整性校验失败。
 上一版应用默认保存在 --backup-root 下的 previous/Proma.app（不再放进 --apps-dir，避免与当前版本
 共享同一 bundle ID 导致 TCC/LaunchServices/Spotlight 误指向旧包）；可用 --previous-dir 覆盖，
 --test-mode 下同样必须在 /tmp 内。替换已存在的上一版时会先移入废纸篓（$HOME/.Trash，可自行清空；
@@ -77,6 +83,7 @@ while (($#)); do
     --test-mode) TEST_MODE=1; shift;;
     --simulate-health-failure) SIMULATE_FAILURE=1; shift;;
     --simulate-copy-failure) SIMULATE_COPY_FAILURE=1; shift;;
+    --simulate-backup-mismatch) SIMULATE_BACKUP_MISMATCH=1; shift;;
     --simulate-draft-cleanup) SIMULATE_DRAFT_CLEANUP=1; shift;;
     --simulate-unbacked-session-removal) SIMULATE_UNBACKED_REMOVAL=1; shift;;
     -h|--help) usage; exit 0;;
@@ -89,7 +96,7 @@ done
 [[ "$TIMEOUT" =~ ^[0-9]+$ && "$HEALTH_SECONDS" =~ ^[0-9]+$ ]] || { echo 'ERROR: timeout 与 health-seconds 必须是非负整数。' >&2; exit 2; }
 [[ "$AGENT_WAIT" =~ ^[0-9]+$ ]] || { echo 'ERROR: --agent-wait 必须是非负整数。' >&2; exit 2; }
 AGENT_WAIT=$((10#$AGENT_WAIT))
-if (( SIMULATE_FAILURE || SIMULATE_COPY_FAILURE || SIMULATE_DRAFT_CLEANUP || SIMULATE_UNBACKED_REMOVAL )) && (( ! TEST_MODE )); then
+if (( SIMULATE_FAILURE || SIMULATE_COPY_FAILURE || SIMULATE_BACKUP_MISMATCH || SIMULATE_DRAFT_CLEANUP || SIMULATE_UNBACKED_REMOVAL )) && (( ! TEST_MODE )); then
   echo 'ERROR: 模拟故障参数只允许与 --test-mode 一起使用。' >&2; exit 2
 fi
 if (( SIMULATE_DRAFT_CLEANUP && SIMULATE_UNBACKED_REMOVAL )); then
@@ -142,7 +149,7 @@ except Exception:
  print('ERROR: personal-build.json 无效',file=sys.stderr); raise SystemExit(2)
 PY
 )"
-# Parsing is read-only: malformed plists warn and are skipped, never sourced as shell code.
+# Parsing is read-only: malformed plists are summarized and skipped, never sourced as shell code.
 # Capture JSON first so scanner failures cannot be hidden by a process substitution.
 detect_launch_agents() {
   if (( TEST_MODE && ! LAUNCH_AGENTS_DIR_SET )); then
@@ -150,8 +157,8 @@ detect_launch_agents() {
     return 0
   fi
   command -v "$LAUNCHCTL" >/dev/null || { echo 'ERROR: --launchctl 命令不存在。' >&2; exit 2; }
-  local detected label fields plist
-  detected="$(python3 - "$LAUNCH_AGENTS_DIR" "$DATA_DIR" <<'PY'
+  local detected label fields plist resident
+  detected="$(python3 - "$LAUNCH_AGENTS_DIR" "$DATA_DIR" "$DRY_RUN" <<'PY'
 import json, os, shlex, subprocess, sys
 from pathlib import Path
 roots={os.path.abspath(sys.argv[2]), os.path.realpath(sys.argv[2])}
@@ -173,6 +180,7 @@ def matches(value):
             if any(path==root or path.startswith(root.rstrip('/')+'/') for root in roots): return True
     return False
 result=[]
+skipped=[]
 for plist in sorted(Path(os.path.expanduser(sys.argv[1])).glob('*.plist')):
     try:
         raw=subprocess.run(['plutil','-convert','json','-o','-',str(plist)],capture_output=True,text=True,check=True)
@@ -189,16 +197,27 @@ for plist in sorted(Path(os.path.expanduser(sys.argv[1])).glob('*.plist')):
         env=doc.get('EnvironmentVariables',{})
         if isinstance(env,dict):
             fields.extend(f'EnvironmentVariables.{key}' for key,value in env.items() if matches(value))
-        if fields: result.append([label,','.join(fields),os.path.abspath(plist)])
+        keep_alive=doc.get('KeepAlive')
+        resident=keep_alive is True or (isinstance(keep_alive,dict) and bool(keep_alive))
+        if fields: result.append([label,','.join(fields),os.path.abspath(plist),'1' if resident else '0'])
     except (OSError,ValueError,TypeError,AttributeError,subprocess.SubprocessError):
-        print(f'WARN: 无法解析 LaunchAgent plist，跳过: {plist}',file=sys.stderr)
+        skipped.append(plist.name)
+if skipped:
+    if sys.argv[3]=='1':
+        for name in skipped: print(f'launch-agent scan: skipped plist={name}',file=sys.stderr)
+    print(f'launch-agent scan: 跳过 {len(skipped)} 个无法解析的 plist',file=sys.stderr)
 print(json.dumps(result))
 PY
 )"
-  while IFS= read -r -d '' label && IFS= read -r -d '' fields && IFS= read -r -d '' plist; do
+  while IFS= read -r -d '' label && IFS= read -r -d '' fields && IFS= read -r -d '' plist && IFS= read -r -d '' resident; do
     if "$LAUNCHCTL" print "$AGENT_DOMAIN/$label" >/dev/null 2>&1; then
-      printf 'launch-agent detected %s fields=%s plist=%s (已加载)\n' "$label" "$fields" "$plist"
-      AGENT_LABELS+=("$label"); AGENT_PLISTS+=("$plist")
+      if [[ "$resident" == 1 ]]; then
+        printf 'launch-agent resident %s fields=%s (常驻，不暂停；若备份期间写入，校验会安全中止，可稍后重跑)\n' "$label" "$fields"
+        RESIDENT_AGENT_LABELS+=("$label")
+      else
+        printf 'launch-agent detected %s fields=%s plist=%s (已加载)\n' "$label" "$fields" "$plist"
+        AGENT_LABELS+=("$label"); AGENT_PLISTS+=("$plist")
+      fi
     else
       printf 'launch-agent detected %s fields=%s plist=%s (未加载，仅提示)\n' "$label" "$fields" "$plist"
     fi
@@ -285,6 +304,7 @@ BACKUP="$BACKUP_ROOT/$STAMP"
 TRASHED_PREVIOUS_PATH=""
 HAD_APP=0
 ROLLBACK_ARMED=0
+BACKUP_VERIFY_IN_PROGRESS=0
 ROLLBACK_COMPLETE=0
 ROLLBACK_RUNNING=0
 ORIGINAL_MOVED=0
@@ -389,6 +409,9 @@ on_exit() {
 on_error() {
   local rc="$1" line="$2"
   echo "ERROR: 安装流程第 ${line} 行失败（exit=${rc}）；将运行退出清理/应用恢复。" >&2
+  if (( BACKUP_VERIFY_IN_PROGRESS && ${#RESIDENT_AGENT_LABELS[@]} > 0 )); then
+    printf '提示：备份校验失败；未暂停的常驻作业：%s；可能在备份期间写入数据，建议在低峰时段重跑。\n' "${RESIDENT_AGENT_LABELS[*]}" >&2
+  fi
   exit "$rc"
 }
 on_signal() {
@@ -510,7 +533,24 @@ BACKUP="$BACKUP_ROOT/$STAMP"
 mkdir -p "$BACKUP"
 echo "备份数据: $DATA_DIR -> $BACKUP/proma"
 cp -a "$DATA_DIR" "$BACKUP/proma"
+if (( SIMULATE_BACKUP_MISMATCH )); then
+  python3 - "$BACKUP/proma" <<'PY'
+import os, sys, tempfile
+from pathlib import Path
+root=Path(sys.argv[1])
+for base, dirs, files in os.walk(root,followlinks=False):
+    target=next((Path(base)/name for name in sorted(files) if (Path(base)/name).is_file() and not (Path(base)/name).is_symlink()),None)
+    if target is not None:
+        with target.open('ab') as handle: handle.write(b'\nSIMULATED BACKUP MISMATCH\n')
+        break
+else:
+    with tempfile.NamedTemporaryFile(dir=root,prefix='simulated-backup-mismatch-',delete=False) as handle:
+        handle.write(b'SIMULATED BACKUP MISMATCH\n')
+PY
+fi
+BACKUP_VERIFY_IN_PROGRESS=1
 python3 "$ROOT/scripts/personal/verify-backup.py" "$DATA_DIR" "$BACKUP/proma"
+BACKUP_VERIFY_IN_PROGRESS=0
 BEFORE_SNAPSHOT="$BACKUP/health-snapshot-before.json"
 AFTER_SNAPSHOT="$BACKUP/health-snapshot-after.json"
 # 记录在启动前的快照时点；只有此后生成的草稿清理备份才可解释会话减少。

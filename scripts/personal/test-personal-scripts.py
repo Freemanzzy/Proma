@@ -379,7 +379,7 @@ esac
 
     case,data,apps,agents,backups,states,args,agent,run,log=fixture('agent-a')
     agent('unrelated',{'Program':'/usr/bin/true'})
-    run(); assert not log()
+    result=run(); assert not log() and 'launch-agent scan:' not in result.stderr
     print('INSTALL AGENTS a PASS: no matching jobs installs without bootout/bootstrap')
 
     case,data,apps,agents,backups,states,args,agent,run,log=fixture('agent-b')
@@ -389,6 +389,72 @@ esac
     assert '--pause-launch-agents' in result.stdout+result.stderr
     assert not backups.exists() and (apps/'Proma.app/Contents/Resources/old.txt').read_text()=='old' and not log()
     print('INSTALL AGENTS b PASS: loaded writer refused with exit 5 before app replacement or backup creation')
+
+    case,data,apps,agents,backups,states,args,agent,run,log=fixture('agent-resident-mixed')
+    agent('resident',{'WorkingDirectory':str(data),'KeepAlive':True,'RunAtLoad':True},'running')
+    agent('buyer-cs-pull',{'WorkingDirectory':str(data),'RunAtLoad':True,'StartInterval':60})
+    refused=run(expected=5)
+    assert 'launch-agent resident resident fields=WorkingDirectory' in refused.stdout
+    assert '常驻，不暂停' in refused.stdout and '校验会安全中止' in refused.stdout
+    assert not backups.exists() and not log()
+    result=run(['--pause-launch-agents','--agent-wait','0'])
+    assert log()==['bootout buyer-cs-pull backup=no','bootstrap buyer-cs-pull backup=yes healthy=yes'], log()
+    assert (states/'resident').read_text()=='running' and '等待 LaunchAgent 空闲' not in result.stdout
+    assert (case/'queries.log').read_text().splitlines().count('resident')==2, 'resident must only be queried once per scan, never waited on'
+    print('INSTALL AGENTS RESIDENT-MIXED PASS: default exit 5 for scheduled writer only; pause/resume scheduled writer without waiting on or stopping running resident')
+
+    for name, keep_alive, resident in (('true',True,True),('dict',{'SuccessfulExit':False},True),
+                                      ('false',False,False),('empty-dict',{},False)):
+        case,data,apps,agents,backups,states,args,agent,run,log=fixture('agent-keepalive-'+name)
+        agent('keepalive-job',{'WorkingDirectory':str(data),'KeepAlive':keep_alive},'running')
+        result=run(expected=0 if resident else 5)
+        assert ('launch-agent resident keepalive-job ' in result.stdout)==resident, result.stdout
+        assert not log() and (states/'keepalive-job').read_text()=='running'
+        if not resident: assert not backups.exists()
+    print('INSTALL AGENTS KEEPALIVE PASS: true and nonempty dictionary residents install without pause; false and empty dictionary remain pausable writers')
+
+    for resident in (False,True):
+        case,data,apps,agents,backups,states,args,agent,run,log=fixture('agent-backup-mismatch-'+str(resident))
+        agent('writer',{'WorkingDirectory':str(data)})
+        if resident:
+            agent('resident-a',{'WorkingDirectory':str(data),'KeepAlive':True},'running')
+            agent('resident-b',{'WorkingDirectory':str(data),'KeepAlive':{'SuccessfulExit':False}},'running')
+        result=run(['--pause-launch-agents','--agent-wait','0','--simulate-backup-mismatch'],expected=1)
+        assert 'mismatched=1' in result.stdout and 'exit=1' in result.stderr
+        hints=[line for line in result.stderr.splitlines() if '低峰时段重跑' in line]
+        assert len(hints)==(1 if resident else 0), result.stderr
+        if resident:
+            assert all(label in hints[0] for label in ('resident-a','resident-b')) and '可能' in hints[0] and '备份期间写入' in hints[0]
+        assert log()==['bootout writer backup=no','bootstrap writer backup=yes healthy=no'], log()
+        assert (apps/'Proma.app/Contents/Resources/old.txt').read_text()=='old'
+        assert not list(apps.glob('.Proma.installing-*.app')) and not list(apps.glob('Proma.failed-*.app'))
+        assert (states/'writer').read_text().strip()=='idle'
+        backup=next(p/'proma' for p in backups.glob('20*'))
+        verify=assert_run(['python3',str(SCRIPTS/'verify-backup.py'),str(data),str(backup)],expected=1)
+        assert 'mismatched=1' in verify.stdout
+    print('INSTALL AGENTS RESIDENT-BACKUP-MISMATCH PASS: verify exit 1 preserved; resident labels and low-traffic retry hint only when applicable; paused writer restored; original app unchanged')
+
+    case,data,apps,agents,backups,states,args,agent,run,log=fixture('agent-resident-copy-failure')
+    agent('resident',{'WorkingDirectory':str(data),'KeepAlive':True},'running')
+    agent('writer',{'WorkingDirectory':str(data)})
+    result=run(['--pause-launch-agents','--agent-wait','0','--simulate-copy-failure'],expected=7)
+    assert '低峰时段重跑' not in result.stderr, 'unrelated copy failure must not be attributed to resident writes'
+    assert log()==['bootout writer backup=no','bootstrap writer backup=yes healthy=no'], log()
+    assert (apps/'Proma.app/Contents/Resources/old.txt').is_file() and not list(apps.glob('.Proma.installing-*.app'))
+    print('INSTALL AGENTS RESIDENT-COPY-FAILURE PASS: exit 7 and app recovery unchanged; scheduled writer restored; no misleading backup-mismatch hint')
+
+    case,data,apps,agents,backups,states,args,agent,run,log=fixture('agent-invalid-summary')
+    for name in ('broken-a.plist','broken-b.plist','broken-c.plist'): (agents/name).write_text('not a plist')
+    result=run()
+    assert result.stderr.count('launch-agent scan: 跳过 3 个无法解析的 plist')==1 and 'WARN' not in result.stderr
+    assert not any(name in result.stdout+result.stderr for name in ('broken-a.plist','broken-b.plist','broken-c.plist'))
+    dry=run(['--dry-run'])
+    assert dry.stderr.count('launch-agent scan: 跳过 3 个无法解析的 plist')==1
+    for name in ('broken-a.plist','broken-b.plist','broken-c.plist'):
+        assert f'launch-agent scan: skipped plist={name}' in dry.stderr
+    assert str(agents) not in dry.stderr, 'parse diagnostics must not disclose directory paths'
+    assert not log()
+    print('INSTALL AGENTS PARSE-SUMMARY PASS: three invalid plists produce one summary, dry-run lists basenames only')
 
     case,data,apps,agents,backups,states,args,agent,run,log=fixture('agent-c')
     # Check every supported field, paths containing spaces, and canonical symlink matching.
@@ -429,9 +495,10 @@ esac
     agent('unloaded',{'EnvironmentVariables':{'DATA':str(data)}},'unloaded')
     (agents/'broken.plist').write_text('not a plist')
     result=run()
-    assert not log() and '未加载' in result.stdout and 'WARN' in result.stderr
+    assert not log() and '未加载' in result.stdout and 'launch-agent scan: 跳过 1 个无法解析的 plist' in result.stderr
+    assert 'WARN' not in result.stderr
     assert 'launch-agent detected dev ' not in result.stdout and 'launch-agent detected switch ' not in result.stdout
-    print('INSTALL AGENTS f PASS: sibling prefixes/substrings ignored; unloaded writer only reported; malformed plist warns and skips')
+    print('INSTALL AGENTS f PASS: sibling prefixes/substrings ignored; unloaded writer only reported; malformed plist summarized and skipped')
 
     # Only the shell command argument refers to data; shell punctuation is not part of the path.
     for name, command in (
@@ -482,7 +549,14 @@ esac
     linked=case/'real-launchctl'; linked.symlink_to('/bin/launchctl')
     guarded=args.copy(); guarded[guarded.index('--launchctl')+1]=str(linked)
     assert_run(guarded,expected=2)
-    print('INSTALL AGENTS TMP-GUARD PASS: test-mode rejects real agents directory, real launchctl, and invalid agent wait')
+    # Check the early simulation guard without invoking the installer outside test mode.
+    install=(SCRIPTS/'install-update.sh').read_text()
+    guard=next(line for line in install.splitlines() if line.startswith('if (( SIMULATE_FAILURE ||'))
+    assert 'SIMULATE_BACKUP_MISMATCH' in guard and '(( ! TEST_MODE ))' in guard
+    assert install.index(guard) < install.index('NEW_APP="$(cd')
+    run(['--simulate-backup-mismatch','--agent-wait','-1'],expected=2)
+    assert not backups.exists() and not log() and not (case/'queries.log').exists()
+    print('INSTALL AGENTS TMP-GUARD PASS: test-mode rejects real agents directory, real launchctl, and invalid agent wait; backup-mismatch simulation has early test-mode guard')
 
     for name, fault, expected in (('signal','signal',143),('interrupt','interrupt',130),('error','break-data',1),('resume-warning','fail-bootstrap',4)):
         case,data,apps,agents,backups,states,args,agent,run,log=fixture('agent-'+name)
