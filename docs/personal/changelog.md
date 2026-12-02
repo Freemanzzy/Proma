@@ -2677,3 +2677,11 @@
 - **版本**：previous 为 `9f8297c5`；`78258cf7` 移入废纸篓；`20261129-130016-91522` 归档外置硬盘，复核 SNAPSHOT MATCH。
 - **遗留**（交 Proma）：`--pause-launch-agents` 遇常驻 LaunchAgent 必然 `exit 5`，需定处理方式；maintenance §4 作业清单过时（实际 8 个）；4 个 keystone plist “无法解析”提示属噪音。
 - 详见交接单 `install-result-2026-12-01.md`。
+
+## 2026-12-02: 安装脚本常驻 LaunchAgent 不暂停
+
+- **起因**（install-result-2026-12-01 遗留第 1–3 项）：`--pause-launch-agents` 首次正式使用时检测到 8 个写数据目录的作业，其中常驻服务 `com.rockmount.ops`（`KeepAlive`）永不空闲，脚本等满 120 s 后 exit 5，只能人工停服约 12.5 分钟。只读核实：它本身只写 `~/.rockmount/ops/`，仅在客户 Bot 调用写工具时由子进程写 `~/.proma/.../proma-feishu/data/clients/<客户>/bot/`（审计时间与文件修改时间逐秒吻合；调用集中在北京时间 14–24 点）。用户选择方案 2：常驻作业不暂停，低峰安装，撞上写入由备份校验安全中止后重跑。
+- **实现**（`852f3480`、`d350af33`，只改 `install-update.sh` 与 `test-personal-scripts.py`）：命中作业中 `KeepAlive` 为真且无任何定时/按需触发键的归为 resident，只提示、不暂停、不阻断；其余行为不变。备份校验失败且存在 resident 时，额外提示其 Label 与“低峰重跑”，退出码与恢复不变。无法解析的 plist 汇总为一行。新增仅 test-mode 的 `--simulate-backup-mismatch`（拒绝链接根与源内路径，不跟随链接）。
+- **审查**：Codex 第 1 轮 2 条 P2（带定时键的条件 KeepAlive 作业被误判为常驻；差异模拟可经根符号链接写回源数据），核实采纳；第 2 轮无问题。
+- **验证**：`bash -n`；`test-personal-scripts.py` 全量 exit 0（INSTALL AGENTS 22 组 PASS）；真实 LaunchAgents 只读分类为 1 resident（`com.rockmount.ops`）/ 7 可暂停。未对真实 launchd 写入。只涉及脚本，不需要打包。
+- **文档**：maintenance.md §4 补常驻作业规则、低峰安装建议，作业清单改为以脚本检测为准。
