@@ -2668,3 +2668,12 @@
 - **验证**：全量 `bun test` 1084 pass / 0 fail（基线 1046）；typecheck、构建通过。新增 `iphone:terminal`、`android:terminal`：哨兵密码 LEN/SHA 正确、遮罩、发送后清空、DOM 与日志/计量/harness 输出哨兵 0 匹配、Ctrl+C、桌面终端 Tab 卸载时仍收到提示并可输入、断网补齐、慢连接重同步、退出锁定、尺寸 92×31 同步、受限/只读拒绝 7/7、手机未发送任何 create/kill/resize/ACK 帧。iPhone/Android smoke、iPhone layout、Android attachments 通过。
 - **未覆盖**：iOS Safari 真机、安装版、真实 sudo；真实限速网络长时间压力。安装后由用户在 RockMount 部署时用手机输入一次 sudo 密码验收。
 - **备注**：开发期间旧的 `/tmp/proma-mobile-preview.pids` 遗留记录（对应进程已结束）未删除，后续用独立 PID 文件测试；下次默认 `mobile-preview.sh start` 若被其阻挡，按脚本提示核对后再处理。
+
+## 2026-12-02: 安装 2c022531（手机端查看并输入已有终端，Claude Code）
+
+- **LaunchAgent**：首跑检测到 8 个已加载作业（申请写 2 个），`exit 5` 未动任何东西；新增 5 个 RockMount 日历作业与常驻服务 `com.rockmount.ops`（`RM_ENGINE_ROOT` 指向 `proma-feishu`）。常驻服务永不空闲，`--pause-launch-agents` 无法暂停它；经用户同意手动 `bootout` 后带参数重跑，脚本暂停/恢复其余 7 个，`launch-agent paused/resumed` 7 对成对；装后手动 `bootstrap` `com.rockmount.ops`（新 PID、`ops.sock` 重建、`listening`），停机约 12.5 分钟；7 个作业复核已加载并有新写入，日历作业暂停期间无计划触发。
+- **安装**：`install-update.sh --pause-launch-agents` EXIT=0；BACKUP VERIFY PASS（353,885 条目）；启动前 SNAPSHOT MATCH，启动后 `SNAPSHOT MATCH (draft cleanup): removed=1 backups=1`；钥匙串 1 次；`scheduler-start enabledTasks=21` 紧随 `web-remote-start`（+2 ms）；启动时 `[FATAL]`/`[ERROR]` 0；定时任务 45 个 ID 一致，`lastSessionId` 45/45 不变；启动环境自检无 WARN；只监听 `127.0.0.1:17888`。
+- **验收**：用户决定本次不做功能验收与常规回归；手机终端（密码模式、Ctrl+C、sudo、受限工作区拒绝）、iOS Safari 真机、EgoBrowser 未在安装版验证。
+- **版本**：previous 为 `9f8297c5`；`78258cf7` 移入废纸篓；`20261129-130016-91522` 归档外置硬盘，复核 SNAPSHOT MATCH。
+- **遗留**（交 Proma）：`--pause-launch-agents` 遇常驻 LaunchAgent 必然 `exit 5`，需定处理方式；maintenance §4 作业清单过时（实际 8 个）；4 个 keystone plist “无法解析”提示属噪音。
+- 详见交接单 `install-result-2026-12-01.md`。
