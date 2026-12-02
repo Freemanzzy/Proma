@@ -413,6 +413,57 @@ esac
         if not resident: assert not backups.exists()
     print('INSTALL AGENTS KEEPALIVE PASS: true and nonempty dictionary residents install without pause; false and empty dictionary remain pausable writers')
 
+    for key, value, keep_alive in (
+        ('StartInterval',60,{'SuccessfulExit':False}),
+        ('StartCalendarInterval',{'Hour':3},True),
+        ('WatchPaths',['/tmp/fixture-watch'],True),
+        ('QueueDirectories',['/tmp/fixture-queue'],True),
+        ('StartOnMount',False,True),
+        ('Sockets',{'listener':{'SockServiceName':'fixture'}},True),
+        ('MachServices',{'fixture.service':True},True),
+        ('LaunchEvents',{'fixture.event':{}},True),
+        ('inetdCompatibility',{'Wait':False},True),
+    ):
+        case,data,apps,agents,backups,states,args,agent,run,log=fixture('agent-trigger-'+key)
+        agent('triggered-writer',{'WorkingDirectory':str(data),'KeepAlive':keep_alive,key:value})
+        result=run(expected=5)
+        assert 'launch-agent resident triggered-writer ' not in result.stdout
+        assert 'launch-agent detected triggered-writer ' in result.stdout
+        assert not backups.exists() and not log()
+        run(['--pause-launch-agents','--agent-wait','0'])
+        assert log()==['bootout triggered-writer backup=no','bootstrap triggered-writer backup=yes healthy=yes'], log()
+    print('INSTALL AGENTS TRIGGER-PRIORITY PASS: interval/calendar and on-demand trigger keys override KeepAlive; default exit 5 and explicit pause/resume preserved')
+
+    case,data,apps,agents,backups,states,args,agent,run,log=fixture('agent-mismatch-linked-data')
+    alias=case/'linked-data'; alias.symlink_to(data,target_is_directory=True)
+    args[args.index('--data-dir')+1]=str(alias)
+    original={p.relative_to(data):p.read_bytes() for p in data.rglob('*') if p.is_file()}
+    result=run(['--simulate-backup-mismatch'],expected=2)
+    assert '拒绝模拟备份差异' in result.stderr
+    assert {p.relative_to(data):p.read_bytes() for p in data.rglob('*') if p.is_file()}==original
+    assert (apps/'Proma.app/Contents/Resources/old.txt').is_file() and not log()
+    print('INSTALL AGENTS MISMATCH-LINKED-DATA PASS: symlink data root rejected with exit 2 before injection; all source file bytes unchanged')
+
+    case,data,apps,agents,backups,states,args,agent,run,log=fixture('agent-mismatch-inner-links')
+    outside=case/'outside'; outside.mkdir(); sentinel=outside/'sentinel'; sentinel.write_bytes(b'untouched')
+    (data/'00-linked-directory').symlink_to(outside,target_is_directory=True)
+    (data/'01-linked-file').symlink_to(sentinel)
+    original={p.relative_to(data):p.read_bytes() for p in data.rglob('*') if p.is_file() and not p.is_symlink()}
+    result=run(['--simulate-backup-mismatch'],expected=1)
+    assert 'mismatched=1' in result.stdout and sentinel.read_bytes()==b'untouched'
+    assert {p.relative_to(data):p.read_bytes() for p in data.rglob('*') if p.is_file() and not p.is_symlink()}==original
+    print('INSTALL AGENTS MISMATCH-INNER-LINKS PASS: directory/file links not followed; external targets and source files unchanged')
+
+    # Exercise the exact injection guard on an ordinary directory nested in source,
+    # without asking cp to recursively copy a source into itself.
+    install=(SCRIPTS/'install-update.sh').read_text()
+    injection=install.split('  python3 - "$BACKUP/proma" "$DATA_DIR" <<\'PY\'\n',1)[1].split('\nPY\n',1)[0]
+    nested=data/'nested-backup'; nested.mkdir(); nested_file=nested/'sentinel'; nested_file.write_bytes(b'untouched')
+    guarded=subprocess.run(['python3','-',str(nested),str(data)],input=injection,text=True,capture_output=True)
+    assert guarded.returncode==2 and '拒绝模拟备份差异' in guarded.stderr
+    assert nested_file.read_bytes()==b'untouched'
+    print('INSTALL AGENTS MISMATCH-SOURCE-CONTAINMENT PASS: ordinary backup directory resolving inside source rejected with exit 2 before mutation')
+
     for resident in (False,True):
         case,data,apps,agents,backups,states,args,agent,run,log=fixture('agent-backup-mismatch-'+str(resident))
         agent('writer',{'WorkingDirectory':str(data)})

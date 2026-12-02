@@ -46,7 +46,8 @@ usage() {
 “proma 备份/switch-backups”），校验通过后才删除本机副本；外置硬盘未挂载或校验失败则保留本机副本。
 默认目标为 /Applications 与 ~/.proma；--test-mode 仅允许配合临时目录使用，跳过真实应用启动。
 默认检测已加载且引用数据目录的用户 LaunchAgent；非常驻作业在备份前拒绝（exit 5）。
-KeepAlive 为 true 或非空字典的常驻作业只提示、不暂停（不以 RunAtLoad 判断）；建议低峰安装，
+仅 KeepAlive 为 true 或非空字典、且无定时/按需触发键的作业视为常驻，只提示、不暂停；
+定时/按需触发键优先于 KeepAlive，不以 RunAtLoad 判断常驻。建议低峰安装，
 若备份校验失败，会列出常驻作业并提示稍后重跑，不放宽校验。
 --pause-launch-agents 仅等待非常驻作业空闲后暂停，退出时恢复；--agent-wait 默认 120 秒，超时 exit 5。
 --launch-agents-dir 默认 $HOME/Library/LaunchAgents；--launchctl 默认 launchctl。
@@ -54,7 +55,8 @@ KeepAlive 为 true 或非空字典的常驻作业只提示、不暂停（不以 
 --launch-agents-dir 与 --launchctl 必须都显式指定且位于 /tmp 内（含 realpath 校验）。
 无法解析的 plist 仅汇总数量；--dry-run 额外列出其文件名（不含目录）。
 演练参数 --simulate-health-failure / --simulate-copy-failure / --simulate-backup-mismatch
-必须同时指定 --test-mode；后者仅修改临时备份副本，模拟完整性校验失败。
+必须同时指定 --test-mode；后者仅修改独立的临时备份副本，不跟随链接；
+若备份根为符号链接或位于源数据目录内则拒绝（exit 2）。
 上一版应用默认保存在 --backup-root 下的 previous/Proma.app（不再放进 --apps-dir，避免与当前版本
 共享同一 bundle ID 导致 TCC/LaunchServices/Spotlight 误指向旧包）；可用 --previous-dir 覆盖，
 --test-mode 下同样必须在 /tmp 内。替换已存在的上一版时会先移入废纸篓（$HOME/.Trash，可自行清空；
@@ -198,7 +200,9 @@ for plist in sorted(Path(os.path.expanduser(sys.argv[1])).glob('*.plist')):
         if isinstance(env,dict):
             fields.extend(f'EnvironmentVariables.{key}' for key,value in env.items() if matches(value))
         keep_alive=doc.get('KeepAlive')
-        resident=keep_alive is True or (isinstance(keep_alive,dict) and bool(keep_alive))
+        triggers=('StartInterval','StartCalendarInterval','WatchPaths','QueueDirectories','StartOnMount',
+                  'Sockets','MachServices','LaunchEvents','inetdCompatibility')
+        resident=(keep_alive is True or (isinstance(keep_alive,dict) and bool(keep_alive))) and not any(key in doc for key in triggers)
         if fields: result.append([label,','.join(fields),os.path.abspath(plist),'1' if resident else '0'])
     except (OSError,ValueError,TypeError,AttributeError,subprocess.SubprocessError):
         skipped.append(plist.name)
@@ -534,14 +538,19 @@ mkdir -p "$BACKUP"
 echo "备份数据: $DATA_DIR -> $BACKUP/proma"
 cp -a "$DATA_DIR" "$BACKUP/proma"
 if (( SIMULATE_BACKUP_MISMATCH )); then
-  python3 - "$BACKUP/proma" <<'PY'
+  python3 - "$BACKUP/proma" "$DATA_DIR" <<'PY'
 import os, sys, tempfile
 from pathlib import Path
-root=Path(sys.argv[1])
+root=Path(sys.argv[1]); source=Path(sys.argv[2]).resolve()
+if root.is_symlink() or os.path.commonpath([root.resolve(),source])==str(source):
+    print('ERROR: 拒绝模拟备份差异：备份根为符号链接或位于源数据目录内。',file=sys.stderr)
+    raise SystemExit(2)
 for base, dirs, files in os.walk(root,followlinks=False):
-    target=next((Path(base)/name for name in sorted(files) if (Path(base)/name).is_file() and not (Path(base)/name).is_symlink()),None)
+    dirs[:]=[name for name in dirs if not (Path(base)/name).is_symlink()]
+    target=next((Path(base)/name for name in sorted(files) if not (Path(base)/name).is_symlink() and (Path(base)/name).is_file()),None)
     if target is not None:
-        with target.open('ab') as handle: handle.write(b'\nSIMULATED BACKUP MISMATCH\n')
+        with os.fdopen(os.open(target,os.O_WRONLY|os.O_APPEND|os.O_NOFOLLOW),'ab') as handle:
+            handle.write(b'\nSIMULATED BACKUP MISMATCH\n')
         break
 else:
     with tempfile.NamedTemporaryFile(dir=root,prefix='simulated-backup-mismatch-',delete=False) as handle:
