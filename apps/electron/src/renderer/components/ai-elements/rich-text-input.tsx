@@ -36,6 +36,7 @@ import {
   markdownToHtml,
 } from '@/lib/markdown-rich-text'
 import type { QuotedSelection } from '@/atoms/preview-atoms'
+import { isPersonalTouchSelection } from '@/lib/personal-touch-selection'
 import {
   buildAgentHistoryQuoteLabel,
   buildQuotedSelectionLabel,
@@ -1108,7 +1109,9 @@ export const RichTextInput = forwardRef<RichTextInputHandle, RichTextInputProps>
       const payload = marker.slice('&quote:'.length)
       const label = buildAgentHistoryQuoteLabel(quote)
       const id = `${quote.messageId ?? ''}:${quote.selectionStart ?? ''}:${quote.selectionEnd ?? ''}`
-      editor.chain().focus()
+      const chain = editor.chain()
+      if (!isPersonalTouchSelection()) chain.focus()
+      chain
         .insertContent({
           type: 'mention',
           attrs: {
@@ -1132,7 +1135,9 @@ export const RichTextInput = forwardRef<RichTextInputHandle, RichTextInputProps>
       const id = quote.sourceType === 'agent-history'
         ? `${quote.messageId ?? ''}:${quote.selectionStart ?? ''}:${quote.selectionEnd ?? ''}`
         : `${quote.filePath}:${quote.capturedAt}`
-      editor.chain().focus()
+      const chain = editor.chain()
+      if (!isPersonalTouchSelection()) chain.focus()
+      chain
         .insertContent({
           type: 'mention',
           attrs: {

@@ -54,6 +54,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { PIERRE_FILE_CSS } from '@/components/agent/tool-result-renderers/pierre-styles'
 import { SelectionActionPopover } from '@/components/selection/SelectionActionPopover'
+import { isPersonalTouchSelection, PERSONAL_TOUCH_SELECTION_DELAY } from '@/lib/personal-touch-selection'
 import { focusChatInput } from '@/components/chat/focus-chat-input'
 import { getOrCreateSideChat } from '@/lib/side-chat'
 import { insertAgentInputQuote } from '@/lib/agent-input-quote'
@@ -508,7 +509,7 @@ export function DiffTabContent({ filePath, dirPath, sessionId, gitRoot, previewO
     captureTimerRef.current = window.setTimeout(() => {
       captureTimerRef.current = null
       handleSelectionCapture()
-    }, 80)
+    }, isPersonalTouchSelection() ? PERSONAL_TOUCH_SELECTION_DELAY : 80)
   }, [handleSelectionCapture])
 
   // 监听选区变化：document selectionchange + 容器内鼠标拖拽轮询
@@ -1474,7 +1475,7 @@ export function DiffTabContent({ filePath, dirPath, sessionId, gitRoot, previewO
     }
     window.getSelection()?.removeAllRanges()
     clearPreviewSelection()
-    focusAgentSessionInput(sessionId)
+    if (!isPersonalTouchSelection()) focusAgentSessionInput(sessionId)
   }, [clearPreviewSelection, focusAgentSessionInput, previewSelection, sessionId, setQuotedSelectionMap])
 
   const handleOpenSelectionChat = React.useCallback(async (): Promise<void> => {
