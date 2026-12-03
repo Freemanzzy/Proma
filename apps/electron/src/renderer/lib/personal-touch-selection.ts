@@ -36,7 +36,7 @@ export function observePersonalTouchSelection(
   let owned = false
   const schedule = (): void => {
     clearTimeout(timer)
-    timer = setTimeout(() => { if (!actionTouch) capture() }, PERSONAL_TOUCH_SELECTION_DELAY)
+    timer = setTimeout(() => { if (!actionTouch && isPersonalTouchSelection()) capture() }, PERSONAL_TOUCH_SELECTION_DELAY)
   }
   const onSelectionChange = (): void => {
     if (!isPersonalTouchSelection() || actionTouch) return
@@ -56,13 +56,14 @@ export function observePersonalTouchSelection(
     schedule()
   }
   const onPointerDown = (event: PointerEvent): void => {
+    touchInteraction = event.pointerType === 'touch'
+    if (!touchInteraction) { clearTimeout(timer); actionTouch = false }
     const target = event.target instanceof Element ? event.target : null
     if (target?.closest(POPOVER) && isPersonalTouchSelection()) {
       actionTouch = true
       clearTimeout(timer)
       return
     }
-    touchInteraction = event.pointerType === 'touch'
   }
   const release = (): void => {
     if (!actionTouch) return
@@ -111,10 +112,17 @@ export function usePersonalTouchPopover(
       const viewport = { left: vv?.offsetLeft ?? 0, top: vv?.offsetTop ?? 0, width: vv?.width ?? window.innerWidth, height: vv?.height ?? window.innerHeight }
       setStyle({ ...personalTouchPopoverPosition(range?.bottom ?? y, box.width, box.height, viewport), transform: 'none', maxWidth: viewport.width - 24 })
     }
+    const onSelectionChange = (): void => {
+      const selection = document.getSelection()
+      // Native-menu dismissal during a touch action must not move its button.
+      if (selection?.rangeCount && !selection.isCollapsed) update()
+    }
     update()
+    document.addEventListener('selectionchange', onSelectionChange)
     window.visualViewport?.addEventListener('resize', update)
     window.visualViewport?.addEventListener('scroll', update)
     return () => {
+      document.removeEventListener('selectionchange', onSelectionChange)
       window.visualViewport?.removeEventListener('resize', update)
       window.visualViewport?.removeEventListener('scroll', update)
     }

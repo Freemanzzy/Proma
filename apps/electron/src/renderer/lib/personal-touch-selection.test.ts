@@ -1,11 +1,17 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { parseHTML } from 'linkedom'
-import { observePersonalTouchSelection, personalTouchPopoverPosition } from './personal-touch-selection'
+import * as React from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { flushSync } from 'react-dom'
+import { observePersonalTouchSelection, personalTouchPopoverPosition, usePersonalTouchPopover, isPersonalTouchSelection } from './personal-touch-selection'
 
 const saved = { window: globalThis.window, document: globalThis.document, Element: globalThis.Element }
 let stop: (() => void) | undefined
+let reactRoot: Root | undefined
 const pause = () => new Promise((resolve) => setTimeout(resolve, 330))
 afterEach(() => {
+  if (reactRoot) flushSync(() => reactRoot!.unmount())
+  reactRoot = undefined
   stop?.()
   stop = undefined
   Object.assign(globalThis, saved)
@@ -75,6 +81,59 @@ describe('personal touch selection', () => {
   test('unmount cancels pending capture', async () => {
     const f = fixture()
     f.change(); stop!(); stop = undefined
+    await pause()
+    expect(f.counts.captures).toBe(0)
+  })
+  test('popover follows a lower range bottom even when anchor x/y remain unchanged', () => {
+    const f = fixture()
+    f.pointer('pointerdown', f.root, 'touch')
+    let bottom = 300
+    Object.assign(f.selection, { getRangeAt: () => ({ getBoundingClientRect: () => ({ bottom }) }) })
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    function Probe(): React.ReactElement {
+      const ref = React.useRef<HTMLDivElement | null>(null)
+      const style = usePersonalTouchPopover(ref, 100, 100)
+      return React.createElement('div', {
+        ref: (node: HTMLDivElement | null): void => {
+          ref.current = node
+          if (node) node.getBoundingClientRect = () => ({ width: 280, height: 52 }) as DOMRect
+        },
+        style,
+      })
+    }
+    Object.assign(window, { innerWidth: 390, innerHeight: 844 })
+    reactRoot = createRoot(container)
+    flushSync(() => reactRoot!.render(React.createElement(Probe)))
+    expect((container.firstChild as HTMLElement).style.top).toBe('316px')
+    bottom = 430
+    flushSync(() => { f.change() })
+    expect((container.firstChild as HTMLElement).style.top).toBe('446px')
+    f.selection.isCollapsed = true
+    flushSync(() => { f.change() })
+    expect((container.firstChild as HTMLElement).style.top).toBe('446px')
+  })
+  test('mouse pointerdown on a touch popover restores mouse interaction before returning', () => {
+    const f = fixture(false)
+    const button = f.doc.querySelector('button')! as unknown as Element
+    f.pointer('pointerdown', f.root, 'touch')
+    expect(isPersonalTouchSelection()).toBe(true)
+    f.pointer('pointerdown', button, 'mouse')
+    expect(isPersonalTouchSelection()).toBe(false)
+  })
+  test('mouse pointerdown cancels a pending touch capture without a selectionchange', async () => {
+    const f = fixture(false)
+    f.pointer('pointerdown', f.root, 'touch')
+    f.change()
+    f.pointer('pointerdown', f.root, 'mouse')
+    await pause()
+    expect(f.counts.captures).toBe(0)
+  })
+  test('pending capture rechecks touch mode when coarse media changes without pointerdown', async () => {
+    const f = fixture()
+    f.pointer('pointerdown', f.root, 'mouse')
+    f.change()
+    Object.assign(window, { matchMedia: () => ({ matches: false }) })
     await pause()
     expect(f.counts.captures).toBe(0)
   })
