@@ -113,8 +113,10 @@ test('watcher does not rebuild after shared mode becomes inactive', async () => 
 test('watcher notifies on changes and stop prevents future callbacks', async () => {
   const root = fixture(); mkdirSync(join(root, 'shared-skills')); mkdirSync(join(root, 'shared-skills-inactive'))
   let calls = 0; startPersonalSharedSkillsWatcher(root, () => calls++)
-  await new Promise(resolve => setTimeout(resolve, 80)); writeFileSync(join(root, 'shared-skills', 'added'), 'x')
-  await new Promise(resolve => setTimeout(resolve, 450)); expect(calls).toBe(1)
+  await new Promise(resolve => setTimeout(resolve, 200)); writeFileSync(join(root, 'shared-skills', 'added'), 'x')
+  // FSEvents latency plus the 300 ms debounce varies under full-suite load; wait for the event instead of a fixed sleep.
+  for (let waited = 0; calls === 0 && waited < 5000; waited += 50) await new Promise(resolve => setTimeout(resolve, 50))
+  await new Promise(resolve => setTimeout(resolve, 400)); expect(calls).toBe(1)
   stopPersonalSharedSkillsWatcher(); writeFileSync(join(root, 'shared-skills', 'added'), 'y')
   await new Promise(resolve => setTimeout(resolve, 450)); expect(calls).toBe(1)
 })

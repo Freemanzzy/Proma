@@ -226,7 +226,7 @@ NODE
 
 run_tests() {
   local suites=("$@") suite agent="$(dirname "$0")/mobile-harness.mjs" url config origin chrome_pids failed=0
-  if ((${#suites[@]} == 0)); then suites=(iphone:panel-probe iphone:smoke iphone:mobile-polish iphone:layout iphone:dead-socket iphone:heavy-session android:smoke android:attachments android:dead-socket); [[ "$(dev_data_dir_name)" != ".proma-dev-fixture" ]] || suites=(iphone:terminal "${suites[@]}"); fi
+  if ((${#suites[@]} == 0)); then suites=(iphone:panel-probe iphone:smoke iphone:mobile-polish iphone:layout iphone:dead-socket iphone:heavy-session android:smoke android:attachments android:dead-socket); [[ "$(dev_data_dir_name)" != ".proma-dev-fixture" ]] || suites=(iphone:quote android:quote iphone:terminal "${suites[@]}"); fi
   config="$HOME/$(dev_data_dir_name)/web-remote/config.json"
   [[ -r "$config" ]] || fail "找不到开发实例配置：$config"
   origin="$(node -e 'const c=require(process.argv[1]); process.stdout.write(c.allowedOrigin||"")' "$config")"

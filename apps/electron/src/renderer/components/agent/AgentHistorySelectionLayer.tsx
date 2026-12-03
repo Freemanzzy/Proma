@@ -15,6 +15,7 @@ import type { QuotedSelection } from '@/atoms/preview-atoms'
 import { SelectionActionPopover } from '@/components/selection/SelectionActionPopover'
 import { useFocusAgentSessionInput } from '@/hooks/useFocusAgentSessionInput'
 import { SELECTION_ACTION_POPOVER_SELECTOR } from '@/lib/quoted-selection'
+import { isPersonalTouchSelection, usePersonalTouchSelection, PERSONAL_TOUCH_SELECTION_DELAY } from '@/lib/personal-touch-selection'
 
 const MAX_AGENT_HISTORY_QUOTED_CHARS = 2000
 const SELECTION_CAPTURE_DEBOUNCE_MS = 80
@@ -224,7 +225,7 @@ export function AgentHistorySelectionLayer({
     const root = rootRef.current
     if (!root) return
     const activeEl = document.activeElement
-    if (activeEl?.closest?.(`.ProseMirror, [data-input-mode], ${SELECTION_ACTION_POPOVER_SELECTOR}`)) return
+    if (!isPersonalTouchSelection() && activeEl?.closest?.(`.ProseMirror, [data-input-mode], ${SELECTION_ACTION_POPOVER_SELECTOR}`)) return
 
     const selection = window.getSelection()
     if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
@@ -312,12 +313,14 @@ export function AgentHistorySelectionLayer({
     }
   }, [clearSelection, rootRef, sessionId])
 
+  usePersonalTouchSelection(rootRef, captureSelection, clearSelection)
+
   const scheduleCaptureSelection = React.useCallback((): void => {
     if (captureTimerRef.current != null) window.clearTimeout(captureTimerRef.current)
     captureTimerRef.current = window.setTimeout(() => {
       captureTimerRef.current = null
       captureSelection()
-    }, SELECTION_CAPTURE_DEBOUNCE_MS)
+    }, isPersonalTouchSelection() ? PERSONAL_TOUCH_SELECTION_DELAY : SELECTION_CAPTURE_DEBOUNCE_MS)
   }, [captureSelection])
 
   React.useEffect(() => {
@@ -394,7 +397,7 @@ export function AgentHistorySelectionLayer({
     }
     window.getSelection()?.removeAllRanges()
     clearSelection()
-    focusAgentSessionInput(sessionId)
+    if (!isPersonalTouchSelection()) focusAgentSessionInput(sessionId)
     toast.success('已添加到 Agent 引用')
   }, [clearSelection, createQuotedSelection, focusAgentSessionInput, onAddToAgent, sessionId, setQuotedSelectionMap])
 

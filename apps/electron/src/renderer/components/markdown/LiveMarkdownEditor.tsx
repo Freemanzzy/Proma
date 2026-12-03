@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { observePersonalTouchSelection } from '@/lib/personal-touch-selection'
 import { syntaxTree } from '@codemirror/language'
 import { Prec, RangeSetBuilder, StateEffect, StateField, type EditorState, type Extension } from '@codemirror/state'
 import { Decoration, EditorView, ViewPlugin, keymap, type DecorationSet } from '@codemirror/view'
@@ -498,6 +499,7 @@ export const LiveMarkdownEditor = React.forwardRef<LiveMarkdownEditorHandle, Liv
           // 只在鼠标松开后展示动作，不要在拖选过程中不断弹出、跟随选区移动。
           // rAF 仍可覆盖 ink-mde 只读预览的 selection transaction 时序。
           view.dom.addEventListener('mouseup', scheduleSelectionReport)
+          const stopTouchSelection = observePersonalTouchSelection(view.dom, reportSelection, () => onTextSelectionChangeRef.current?.(null))
           return {
             update: (update) => {
               // Pointer selections are reported on mouseup to avoid a moving popover;
@@ -519,6 +521,7 @@ export const LiveMarkdownEditor = React.forwardRef<LiveMarkdownEditorHandle, Liv
               }
             },
             destroy: () => {
+              stopTouchSelection()
               view.dom.removeEventListener('mouseup', scheduleSelectionReport)
               if (selectionFrame) cancelAnimationFrame(selectionFrame)
               if (findRefreshFrame) cancelAnimationFrame(findRefreshFrame)

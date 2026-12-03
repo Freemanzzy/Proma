@@ -84,6 +84,10 @@ Android 等触屏设备切换会话时，程序触发的输入框 autofocus 不�
 
 媒体标记仅由 Web Remote 的历史裁剪层生成，包含会话 ID、SDK 消息 UUID（缺少 UUID 时使用消息索引）及整条消息 SHA-256、块路径与内容校验摘要。按需读取通过 `web-remote:get-history-media` 只读 IPC，并按会话所属工作区授权；定位不唯一、摘要变化、越权或目标不存在均拒绝。桌面 renderer 的 SDK 历史返回不经该移动端裁剪，不包含 Web Remote 标记。
 
+### 选区引用（2026-12-04 起）
+
+在手机上长按选中 Agent 历史、文件预览或 Vault 笔记里的文字，选区稳定约 0.3 秒后，在选区**下方**出现“为 Agent 引用”（Agent 回复上另有“探索此分支”），避开系统的拷贝菜单；拖动选择手柄时浮窗跟随，选区取消后隐藏。点按后引用 chip 出现在输入框，不自动聚焦、不弹键盘。2000 字符上限、流式尾部不可引用等规则与桌面相同。判定以实际 `pointerType` 为准，桌面鼠标行为不变。逻辑在 `renderer/lib/personal-touch-selection.ts`。回归：`mobile-preview.sh test iphone:quote android:quote desktop:quote`（不调用模型，只断言 chip 与待发送内容）。
+
 ### 终端（2026-12-01 起）
 
 手机端可以**查看并输入已授权会话里已经打开的终端**（Agent 用可见终端打开的、桌面手动打开的都可以），用于在手机上回应 `sudo` 密码、`y/n` 确认或输入短命令。不能新建、关闭、kill 终端，也不能改终端尺寸。

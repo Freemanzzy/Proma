@@ -16,6 +16,7 @@ import { pathToFileURL } from 'node:url'
 import { homedir, tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import WebSocket from 'ws'
+import { runQuote } from './mobile-quote-suite.mjs'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
 const DEFAULT_OUTPUT_DIR = join(tmpdir(), 'proma-mobile-harness')
@@ -2274,7 +2275,8 @@ async function main() {
     result.pageStartupExceptionCategories = harness.exceptions.map((entry) => summarizeHarnessException(entry))
     result.loadMetrics = { first: paired.firstAppLoad, second: secondAppLoad }
     result.sessionManifestBefore = await harness.readSessionManifest()
-    if (options.suite === 'terminal') await runTerminal(harness, options, result)
+    if (options.suite === 'quote') await runQuote(harness, options, result, { delay, waitUntil, touchAt })
+    else if (options.suite === 'terminal') await runTerminal(harness, options, result)
     else if (options.suite === 'usage-badge') await runUsageBadge(harness, options, result)
     else if (options.suite === 'image-budget') await runImageBudget(harness, options, result)
     else if (options.suite === 'smoke') await runSmoke(harness, options, result)

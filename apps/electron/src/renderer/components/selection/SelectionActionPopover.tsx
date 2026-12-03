@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { createPortal } from 'react-dom'
 import { Bot, MessageSquarePlus } from 'lucide-react'
+import { isPersonalTouchSelection, usePersonalTouchPopover, usePersonalTouchAction } from '@/lib/personal-touch-selection'
 
 interface SelectionActionPopoverProps {
   x: number
@@ -22,7 +23,12 @@ export function SelectionActionPopover({
   onOpenTemporaryAgent,
   onOpenChat,
 }: SelectionActionPopoverProps): React.ReactElement {
+  const popoverRef = React.useRef<HTMLDivElement>(null)
+  const touchStyle = usePersonalTouchPopover(popoverRef, x, y)
+  const touch = isPersonalTouchSelection()
   const openSideAssistant = onOpenExplorationBranch ?? onOpenTemporaryAgent ?? onOpenChat
+  const addAction = usePersonalTouchAction(onAddToAgent)
+  const sideAction = usePersonalTouchAction(openSideAssistant)
   // 顶部选区若仍向上展开，浮窗会被窗口边缘裁掉；此时改为在选区下方展示。
   const openBelow = y < 72
   // 浮窗有两个不可换行的动作。靠近视口边缘时改为向内对齐，避免 flex item 收缩后中文逐字竖排。
@@ -35,16 +41,19 @@ export function SelectionActionPopover({
   const left = alignRight ? x - edgePadding : alignLeft ? x + edgePadding : x
   const content = (
     <div
+      ref={popoverRef}
       data-selection-action-popover
       className={`fixed z-[90] ${horizontalTransform} rounded-xl bg-popover/95 px-2 py-1.5 text-popover-foreground shadow-xl ring-1 ring-border/40 backdrop-blur ${openBelow ? 'translate-y-0' : '-translate-y-full'}`}
-      style={{ left, top: openBelow ? y + 20 : y }}
+      style={{ left, top: openBelow ? y + 20 : y, ...touchStyle }}
+      onPointerDown={(event) => { if (touch) event.preventDefault() }}
       onMouseDown={(event) => event.preventDefault()}
     >
       <div className="flex flex-nowrap items-center gap-1 whitespace-nowrap">
         <button
           type="button"
+          style={touch ? { minHeight: 40 } : undefined}
           className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[13px] font-medium transition-colors hover:bg-muted"
-          onClick={onAddToAgent}
+          {...addAction}
         >
           <Bot className="size-4" />
           为 Agent 引用
@@ -52,10 +61,9 @@ export function SelectionActionPopover({
         {openSideAssistant && (
           <button
             type="button"
+            style={touch ? { minHeight: 40 } : undefined}
             className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[13px] font-medium transition-colors hover:bg-muted"
-            onClick={() => {
-              void openSideAssistant()
-            }}
+            {...sideAction}
           >
             <MessageSquarePlus className="size-4" />
             {onOpenExplorationBranch ? '探索此分支' : onOpenTemporaryAgent ? '打开临时 Agent' : '打开右侧问答'}

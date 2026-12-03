@@ -19,6 +19,7 @@ import { useVaultScrollMemory } from './useVaultScrollMemory'
 import { getVaultScrollKey } from './vault-scroll-memory'
 import type { LiveMarkdownEditorHandle, LiveMarkdownTextSelection } from '@/components/markdown/LiveMarkdownEditor'
 import { SelectionActionPopover } from '@/components/selection/SelectionActionPopover'
+import { isPersonalTouchSelection } from '@/lib/personal-touch-selection'
 import { focusChatInput } from '@/components/chat/focus-chat-input'
 import { getOrCreateSideChat } from '@/lib/side-chat'
 import { insertAgentInputQuote } from '@/lib/agent-input-quote'
@@ -371,8 +372,9 @@ function VaultMarkdownEditor({
     if (!insertAgentInputQuote(sessionId, quote)) {
       setQuotedSelectionMap((previous) => new Map(previous).set(sessionId, quote))
     }
+    window.getSelection()?.removeAllRanges()
     clearSelection()
-    focusAgentSessionInput(sessionId)
+    if (!isPersonalTouchSelection()) focusAgentSessionInput(sessionId)
   }, [clearSelection, createQuote, focusAgentSessionInput, sessionId, setQuotedSelectionMap])
   const openSelectionChat = React.useCallback(async (): Promise<void> => {
     if (!sessionId) {

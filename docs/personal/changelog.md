@@ -2685,3 +2685,12 @@
 - **审查**：Codex 第 1 轮 2 条 P2（带定时键的条件 KeepAlive 作业被误判为常驻；差异模拟可经根符号链接写回源数据），核实采纳；第 2 轮无问题。
 - **验证**：`bash -n`；`test-personal-scripts.py` 全量 exit 0（INSTALL AGENTS 22 组 PASS）；真实 LaunchAgents 只读分类为 1 resident（`com.rockmount.ops`）/ 7 可暂停。未对真实 launchd 写入。只涉及脚本，不需要打包。
 - **文档**：maintenance.md §4 补常驻作业规则、低峰安装建议，作业清单改为以脚本检测为准。
+
+## 2026-12-04: 手机端选取文字后为 Agent 引用
+
+- **需求**：桌面在 Agent 历史中选中文字可“为 Agent 引用”，手机端选中后不出现浮窗。根因（harness 复现）：桌面只在 `pointerup`/键盘导航后捕获选区，触屏长按选词发出 `pointercancel`、拖动选择手柄也不触发 pointer 事件，捕获从未执行。
+- **实现**（`68ff8922`、`26f40fc6`、本次第 2 轮修正提交）：新增 `renderer/lib/personal-touch-selection.ts`：触屏下在历史根内用 `selectionchange` 防抖 300 ms 捕获，复用桌面同一 `captureSelection` 与全部规则；浮窗放在选区下方、按钮 ≥40px，随选区底边变化重新定位；触摸点按浮窗时冻结候选，兼容点击去重；引用后不自动聚焦输入框（避免弹出键盘），chip 仍插入输入框。同一机制接入文件预览与 Vault。判定以实际观察到的 `pointerType` 为准，`(pointer: coarse)` 仅作初始兜底；鼠标操作不受触摸残留状态影响。
+- **审查**：Codex 第 1 轮 3 条 P2（选区向下扩展时浮窗不更新、浮窗分支未按当前 pointerType 更新、鼠标介入未取消待执行的触摸捕获），由 Sol 修正；第 2 轮 2 条 P2（鼠标被 coarse 媒体查询误判为触摸、触摸取消后的真实鼠标点击被吞），由父会话修正并补红绿单测。
+- **其他**：`personal-shared-skills.test.ts` 的 watcher 用例在全量负载下因 FSEvents 延迟 + 300 ms 防抖偶发失败（基线同样 1 fail），改为等待事件而非固定 450 ms，全量恢复全绿。
+- **验证**：全量 `bun test` 1096 pass / 0 fail；typecheck、build:main/renderer/web-preload 通过；新增 `iphone:quote`、`android:quote`（4/4）、`desktop:quote`（3/3）修复前红、修复后绿；`iphone:terminal`、iPhone/Android smoke PASS。
+- **未覆盖**：iOS Safari 真机原生选择菜单与浮窗的实际层叠；引用消息实际发送后的气泡（引用序列化链路未改）。
