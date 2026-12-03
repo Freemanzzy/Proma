@@ -3,11 +3,13 @@ import * as React from 'react'
 const POPOVER = '[data-selection-action-popover]'
 const INPUT = '.ProseMirror, [data-input-mode], input, textarea'
 export const PERSONAL_TOUCH_SELECTION_DELAY = 300
-let touchInteraction = false
+/** undefined until a real pointer event is seen; the coarse media query is only a fallback. */
+let touchInteraction: boolean | undefined
 
 /** Mouse-only desktop/Web Remote keeps the upstream selection and focus behaviour. */
 export function isPersonalTouchSelection(): boolean {
-  return touchInteraction || (typeof window !== 'undefined'
+  if (touchInteraction !== undefined) return touchInteraction
+  return (typeof window !== 'undefined'
     && Boolean((window as Window & { __PROMA_WEB_REMOTE__?: boolean }).__PROMA_WEB_REMOTE__)
     && window.matchMedia('(pointer: coarse)').matches)
 }
@@ -142,7 +144,8 @@ export function usePersonalTouchAction(action?: () => void | Promise<void>): {
   const suppressUntil = React.useRef(0)
   return {
     onPointerDown: (event) => {
-      if (event.pointerType !== 'touch') return
+      // A real mouse/pen press must never be swallowed by a previous touch's compatibility-click guard.
+      if (event.pointerType !== 'touch') { suppressUntil.current = 0; return }
       event.preventDefault()
       start.current = { id: event.pointerId, x: event.clientX, y: event.clientY }
     },

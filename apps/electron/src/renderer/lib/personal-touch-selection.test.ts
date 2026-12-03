@@ -3,7 +3,7 @@ import { parseHTML } from 'linkedom'
 import * as React from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { flushSync } from 'react-dom'
-import { observePersonalTouchSelection, personalTouchPopoverPosition, usePersonalTouchPopover, isPersonalTouchSelection } from './personal-touch-selection'
+import { observePersonalTouchSelection, personalTouchPopoverPosition, usePersonalTouchPopover, usePersonalTouchAction, isPersonalTouchSelection } from './personal-touch-selection'
 
 const saved = { window: globalThis.window, document: globalThis.document, Element: globalThis.Element }
 let stop: (() => void) | undefined
@@ -136,6 +136,31 @@ describe('personal touch selection', () => {
     Object.assign(window, { matchMedia: () => ({ matches: false }) })
     await pause()
     expect(f.counts.captures).toBe(0)
+  })
+  test('an observed mouse pointer wins over a coarse media query', () => {
+    const f = fixture(true)
+    f.pointer('pointerdown', f.root, 'mouse')
+    expect(isPersonalTouchSelection()).toBe(false)
+    f.pointer('pointerdown', f.root, 'touch')
+    expect(isPersonalTouchSelection()).toBe(true)
+  })
+  test('a real mouse click is not swallowed after a cancelled touch on the action', () => {
+    fixture(true)
+    let runs = 0
+    let handlers: ReturnType<typeof usePersonalTouchAction> | undefined
+    function Probe(): null { handlers = usePersonalTouchAction(() => { runs++ }); return null }
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    reactRoot = createRoot(container)
+    flushSync(() => reactRoot!.render(React.createElement(Probe)))
+    const ev = (pointerType: string, detail = 1) => ({ pointerType, pointerId: 1, clientX: 0, clientY: 0, detail, preventDefault() {} }) as never
+    handlers!.onPointerDown(ev('touch'))
+    handlers!.onPointerCancel(ev('touch'))
+    handlers!.onClick(ev('touch'))
+    expect(runs).toBe(0)
+    handlers!.onPointerDown(ev('mouse'))
+    handlers!.onClick(ev('mouse'))
+    expect(runs).toBe(1)
   })
   test('positions below selection and clamps to visual viewport', () => {
     expect(personalTouchPopoverPosition(300, 280, 52, { left: 0, top: 0, width: 390, height: 844 })).toEqual({ left: 55, top: 316 })
