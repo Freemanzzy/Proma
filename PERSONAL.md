@@ -25,6 +25,7 @@
 - 定时任务复用会话迁移修正（2026-11-29）：上游 `ebfd3a58` 的 Pi-only 迁移以 `agentRuntime !== 'pi'` 判断旧任务，但该字段在首次迁移时已被删除，导致此后每次启动都清空所有任务的 `lastSessionId`，`reuse` 模式任务每次重启都新建会话。改为：有 `agentRuntime` 字段时按其值判断；无字段时只对迁移前索引版本 < 3（Pi-only 之前）的任务清空。上游接入：`apps/electron/src/main/lib/automation-manager.ts`（常量 + 两行条件）。
 - 安装脚本暂停写数据目录的 LaunchAgent（2026-11-29）：`install-update.sh` 备份前检测已加载、引用数据目录的用户 LaunchAgent，默认拒绝（exit 5），`--pause-launch-agents` 时等待空闲后暂停、所有退出路径恢复；`--launch-agents-dir`/`--launchctl` 供 /tmp 演练注入。只涉及个人版脚本，不改应用代码，不需要打包。说明见 `maintenance.md` §4。
 - 手机端查看并输入已有终端（2026-12-01）：Web Remote 可查看已授权会话中已打开的终端并输入（文本、密码模式、Enter/Ctrl+C 等快捷键），不能新建/关闭/resize；受限与只读工作区拒绝。终端归属取自主进程登记表；桌面终端 Tab 未挂载时主进程兜底确认输出；慢连接按终端定向重同步；已退出的手动终端保留最终回放直至回收。逻辑在 `personal-remote-terminal.ts`、`personal-terminal-output-ack.ts`、`personal-mobile-terminal-fixture.ts`（仅 fixture 开发实例）、`renderer/components/personal/PersonalRemoteTerminal.tsx`、`renderer/lib/personal-remote-terminal.ts`；上游接入：`main/index.ts`、`terminal-service.ts`（登记表查询、尺寸表、退出回放保留、ACK 兜底接入）、`web-remote-ipc.ts`、`SidePanel.tsx`、`RightSidePanel.tsx`、`packages/shared/src/types/terminal.ts`（snapshot 可选字段）。说明见 `web-remote.md` §4“终端”。
+- 手机端选区引用（2026-12-04）：触屏上用 `selectionchange` 防抖捕获选区，浮窗放在选区下方并加大按钮，触摸点击时冻结候选，引用后不自动聚焦输入框；判定以实际 `pointerType` 为准，桌面鼠标不变。逻辑在 `renderer/lib/personal-touch-selection.ts`；上游接入：`AgentHistorySelectionLayer.tsx`、`SelectionActionPopover.tsx`、`rich-text-input.tsx`、`DiffTabContent.tsx`、`VaultView.tsx`、`LiveMarkdownEditor.tsx`（各 1–10 行）。
 
 ## 同步规则
 
