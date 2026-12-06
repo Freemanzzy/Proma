@@ -33,3 +33,14 @@
 ```
 
 自动通知轮次使用 `triggeredBy: 'external'`，而不是 `delegation`：它仍是无人值守自动来源，但不会把父会话误当作受限协作子会话，因此不会丢失父 Agent 的委派、工作区 MCP、视觉中继与规划能力。headless 事件 source 使用 `bridge`，Web Remote 将 `run_completed` 映射为常规“运行已完成”推送；事件仍经主进程现有 headless 路径发往桌面和手机。
+
+## 委派检查点（2026-12-06 起）
+
+主 Agent 在一轮里做了很多事却没委派时，Proma 会提醒它按 Skill `subagent-dispatch` 重新判断一次；只是提醒，是否委派仍由主 Agent 决定。
+
+- 触发：同一个外层请求内，工具调用达到阈值（默认 20 次）、其中至少 1 次 `edit`/`write`，且本轮还没有调用 `delegate_agent`/`delegate_agents`。每轮最多一次，新请求重新计数。
+- 方式：在刚完成的那个工具结果文本末尾追加 `【Proma 委派检查点】…`，要求主 Agent 重新判断；若继续自己做，在回复里用一句话说明理由。不改系统提示与历史消息，不影响提示缓存前缀（真实 Pi SDK 会话文件回归验证前缀字节不变）。
+- 范围：只对用户直接发起的主会话；协作子会话、定时任务会话、外部受限 / 只读工作区、当前不可用委派工具的会话都不触发。
+- 日志：main.log `event=delegation-checkpoint session=<前8位> tools=N edits=M run=<前8位>`；之后同一轮调用了委派工具再记 `event=delegation-checkpoint-followed`。不记录工具参数或内容。
+- 设置：`personal-settings.json` 中 `"delegationCheckpoint": { "enabled": true, "toolCalls": 20 }`；缺省或非法值回退默认（开启、20），每个请求开始时读取，无需重启。
+- 实现：`personal-delegation-checkpoint.ts`（订阅 Pi `tool_execution_end`，在工具结果消息生成前追加）；上游接入 `agent-orchestrator.ts`、`adapters/pi-agent-adapter.ts`、`adapters/pi-utility-adapter.ts`。

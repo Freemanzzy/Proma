@@ -2694,3 +2694,11 @@
 - **其他**：`personal-shared-skills.test.ts` 的 watcher 用例在全量负载下因 FSEvents 延迟 + 300 ms 防抖偶发失败（基线同样 1 fail），改为等待事件而非固定 450 ms，全量恢复全绿。
 - **验证**：全量 `bun test` 1096 pass / 0 fail；typecheck、build:main/renderer/web-preload 通过；新增 `iphone:quote`、`android:quote`（4/4）、`desktop:quote`（3/3）修复前红、修复后绿；`iphone:terminal`、iPhone/Android smoke PASS。
 - **未覆盖**：iOS Safari 真机原生选择菜单与浮窗的实际层叠；引用消息实际发送后的气泡（引用序列化链路未改）。
+
+## 2026-12-06: 委派检查点（运行时提醒主 Agent 重新判断是否委派）
+
+- **起因**：用户评估会话 `ca3d56cb`（独立站工作区）：从“在 ego 打开 Noir 后台”逐步变成约 60 次工具调用的生产付款代码修复，按 Skill `subagent-dispatch` 应派给 GPT-6.1 Sol 实现、主 Agent 审查，但全程未读 Skill、未委派。12-01 后 20 个交互会话中，委派过的 6 个都读过 Skill，没读的全部未委派。原因：Skill 描述“准备调用 delegate_agent 时使用”形成循环；任务中途扩大没有重新判断的时点。用户选择“文档修正 + 代码层提醒”，不做强制。
+- **文档（非仓库）**：Skill `subagent-dispatch` 1.2.0：描述改为在接任务、改代码前、范围扩大、收到检查点提示时必读，新增“必须判断的时点”；7 个工作区 AGENTS.md 的 `proma:subagent-policy` 区块同步触发语（备份 `*.bak-20261206-subagent`）。
+- **代码**（`0e8906d4`，GPT-6.1 Sol 实现）：新增 `personal-delegation-checkpoint.ts`。主进程按会话元数据判定主会话（排除协作子会话、定时任务、confined/read-only、无委派工具），每个外层请求读取 `personal-settings.json` 的 `delegationCheckpoint`（默认开启、20 次）；utility 侧订阅 Pi `tool_execution_end`，在工具结果消息生成前把提示追加到该次结果末尾，每轮最多一次；日志只记会话前缀、次数与 run 前缀。
+- **审查与验证**：Codex 审查未发现问题。全量 `bun test` 1108 pass / 0 fail（父会话复跑 3 次：1 次 `personal-confined-workspace.test.ts` 真实 Bash 用例 5 s 超时，后 2 次全绿，判断为负载下的偶发超时，与本改动无关）；typecheck 通过；真实 Pi SDK 会话文件回归验证追加后此前 JSONL 字节前缀不变。
+- **未覆盖**：真实对话中的触发与提示缓存命中率（按 2026-11-07 教训，安装后用真实会话核对）；阈值是否合适需看一两周 main.log 统计。
