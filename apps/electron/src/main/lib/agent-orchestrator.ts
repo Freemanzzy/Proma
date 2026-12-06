@@ -84,6 +84,7 @@ import { cleanUserMessageForTitle, createFallbackTitle, sanitizeGeneratedTitle, 
 import { fetchAgentTitleWithFallback } from './agent-title-retry'
 import { claimWorkspaceMemoryRefreshOpportunity } from './agent-memory-refresh-service'
 import { resolveRuntimeAdditionalDirectories } from './agent-orchestrator-vault-access'
+import { loadPersonalDelegationCheckpoint } from './personal-delegation-checkpoint'
 
 // ===== 类型定义 =====
 
@@ -1581,6 +1582,10 @@ export class AgentOrchestrator {
         permissionMode: initialPermissionMode,
         canUseTool,
         confined,
+        delegationCheckpoint: loadPersonalDelegationCheckpoint({
+          session: sessionMeta, triggeredBy: input.triggeredBy, automationContext,
+          externalAccess: workspace?.externalAccess, collaborationAvailable, tools: piCustomTools as ToolDefinition[],
+        }),
         systemPrompt: systemPromptAppend + (confined ? '' : buildPiAdditionalDirectoriesPrompt(allAdditionalDirectories)),
         ...(!confined && instructionFiles.length > 0 && { projectInstructionFiles: instructionFiles }),
         ...(projectInstructions && {
