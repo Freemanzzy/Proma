@@ -37,6 +37,7 @@ import {
 } from '@proma/shared'
 import type { CanUseToolOptions, PermissionResult } from '../agent-permission-service'
 import { isPromptTooLongError } from '../agent-error-utils'
+import { installPersonalDelegationCheckpoint, type DelegationCheckpointSettings, type DelegationCheckpointDiagnosticEvent } from '../personal-delegation-checkpoint'
 
 import type {
   AgentSession,
@@ -121,7 +122,9 @@ export interface PiAgentQueryOptions extends AgentQueryInput {
   /** OAuth credential coordination key; equals the selected Proma channel id. */
   channelId?: string
   /** Internal utility-to-main, event-only diagnostics; never contains prompt content or paths. */
-  onDiagnosticEvent?: (event: 'image-budget' | 'provider-request', fields: Record<string, string | number | boolean>) => void
+  onDiagnosticEvent?: (event: 'image-budget' | 'provider-request' | DelegationCheckpointDiagnosticEvent, fields: Record<string, string | number | boolean>) => void
+  /** Main-process scope authorization and per-request personal settings snapshot. */
+  delegationCheckpoint?: DelegationCheckpointSettings
   channelName?: string
   maxTurns?: number
   autoCompactionTriggerTokens?: number
@@ -1397,12 +1400,15 @@ export class PiAgentAdapter implements AgentProviderAdapter {
     active.skillWorkspaceSlug = input.skillWorkspaceSlug
     active.onSkillActivated = input.onSkillActivated
     let unsubscribe: (() => void) | undefined
+    let unsubscribeCheckpoint: (() => void) | undefined
     let requestProxyDispatcher: Dispatcher | undefined
 
     const cleanupActiveSession = (): void => {
       try {
         unsubscribe?.()
         unsubscribe = undefined
+        unsubscribeCheckpoint?.()
+        unsubscribeCheckpoint = undefined
         if (!active.disposed) {
           active.disposed = true
           rejectPendingInterruptPrompts(active, createAbortError())
@@ -1672,6 +1678,10 @@ export class PiAgentAdapter implements AgentProviderAdapter {
       }
       installRuntimeGuardHooks(session, runtimeGuard)
       installCurrentSessionCompactionHooks(session)
+      unsubscribeCheckpoint = installPersonalDelegationCheckpoint(session.agent, {
+        sessionId: input.sessionId, settings: input.delegationCheckpoint,
+        onDiagnosticEvent: input.onDiagnosticEvent,
+      })
       active.session = session
       resolveActiveReady(active, session)
 

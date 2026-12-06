@@ -282,7 +282,7 @@ export class PiUtilityAdapter {
     if (event.method === AGENT_RUNTIME_METHODS.EVENT_QUERY_LOG) {
       const name = payload?.event
       const fields = payload?.fields
-      if ((name !== 'image-budget' && name !== 'provider-request') || !fields || typeof fields !== 'object' || Array.isArray(fields)) return
+      if ((name !== 'image-budget' && name !== 'provider-request' && name !== 'delegation-checkpoint' && name !== 'delegation-checkpoint-followed') || !fields || typeof fields !== 'object' || Array.isArray(fields)) return
       const safePairs: string[] = [`event=${name}`]
       for (const [key, value] of Object.entries(fields as Record<string, unknown>)) {
         if (!/^[A-Za-z][A-Za-z0-9]*$/.test(key)) continue
@@ -290,6 +290,8 @@ export class PiUtilityAdapter {
         else if (typeof value === 'boolean') safePairs.push(`${key}=${value}`)
         else if (typeof value === 'string' && /^[A-Za-z0-9_.:-]{1,120}$/.test(value)) safePairs.push(`${key}=${value}`)
       }
+      // Keep distinct runs from being coalesced by the personal log's 60s deduplication.
+      if (name === 'delegation-checkpoint' || name === 'delegation-checkpoint-followed') safePairs.push(`run=${queryId.slice(0, 8)}`)
       recordPersonalInfo('Agent 请求', safePairs.join(' '))
       return
     }
