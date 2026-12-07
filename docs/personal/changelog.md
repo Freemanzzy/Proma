@@ -2702,3 +2702,12 @@
 - **代码**（`0e8906d4`，GPT-6.1 Sol 实现）：新增 `personal-delegation-checkpoint.ts`。主进程按会话元数据判定主会话（排除协作子会话、定时任务、confined/read-only、无委派工具），每个外层请求读取 `personal-settings.json` 的 `delegationCheckpoint`（默认开启、20 次）；utility 侧订阅 Pi `tool_execution_end`，在工具结果消息生成前把提示追加到该次结果末尾，每轮最多一次；日志只记会话前缀、次数与 run 前缀。
 - **审查与验证**：Codex 审查未发现问题。全量 `bun test` 1108 pass / 0 fail（父会话复跑 3 次：1 次 `personal-confined-workspace.test.ts` 真实 Bash 用例 5 s 超时，后 2 次全绿，判断为负载下的偶发超时，与本改动无关）；typecheck 通过；真实 Pi SDK 会话文件回归验证追加后此前 JSONL 字节前缀不变。
 - **未覆盖**：真实对话中的触发与提示缓存命中率（按 2026-11-07 教训，安装后用真实会话核对）；阈值是否合适需看一两周 main.log 统计。
+
+## 2026-12-07: 安装 4adef405（手机端选区引用 + 委派检查点，Claude Code）
+
+- **LaunchAgent（新脚本首次正式使用）**：`--pause-launch-agents` 运行，`com.rockmount.ops` 只打印 `launch-agent resident`，未暂停、未手动 bootout，全程运行且未影响备份校验；其余 16 个作业 `paused/resumed` 16 对成对，装后均已加载并有新写入；第三方无法解析 plist 汇总为一行。夜间窗口内有 02:10、02:40 两个日历作业，夜间安装应避开 02:00–02:55；本次由用户选在 10:10 白天时段（无日历作业到点）。
+- **安装**：EXIT=0；BACKUP VERIFY PASS（577,890 条目）；启动前后 SNAPSHOT MATCH，`draft-cleanup removed=0`；钥匙串 1 次；`scheduler-start enabledTasks=16` 紧随 `web-remote-start`（+2 ms）；启动后 `[FATAL]`/`[ERROR]` 0；定时任务 45 个 ID 一致，`lastSessionId` 45/45 不变；启动环境自检无 WARN；只监听 `127.0.0.1:17888`。
+- **验收**：iPhone 选区引用用户实测通过。委派检查点（触发与缓存命中率）未做，用户决定日常使用中验证；截至 11:29 尚未触发。`provider-request` 日志不含缓存字段，需从 SDK 会话 JSONL 的 `usage.cache_read_input_tokens` 核对，方法见交接单。
+- **版本**：previous 为 `2c022531`；`9f8297c5` 移入废纸篓；`20261202-130122-95166` 归档外置硬盘，复核 SNAPSHOT MATCH。
+- **遗留**（交 Proma）：委派检查点缓存影响待首次触发后核对；maintenance §4 写明夜间避开 02:00–02:55；可选：`provider-request` 日志带缓存字段。
+- 详见交接单 `install-result-2026-12-07.md`。
