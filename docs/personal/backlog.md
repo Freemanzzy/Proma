@@ -4,8 +4,8 @@
 
 ## 待合入分支（已验证、未发布）
 
-- 当前安装：`78258cf7`（2026-11-17 23:44，项目子目录指令跨请求恢复；Electron 43.8.10；Claude Code 安装，见 install-result-2026-11-17）。截至 2026-11-29 正式数据有 3 个 confined 工作区（Noir 记账、GLOBEAUTÉ 数据助手、Daviena bot），回退到 `42b83249` 之前的版本前须按 fallback-runbook §3 先停用客户 Bot。
-- 已合入、未安装：`chore/electron-43.8.13-20261129`（2026-11-29，Electron 43.8.13 + 定时任务复用会话修正，见 changelog 2026-11-29）。
+- 当前安装：`4adef405`（2026-12-07 10:18，手机端选区引用 + 委派检查点；Electron 43.8.13 / Node 24.22.3；Claude Code 安装，见 install-result-2026-12-07）。正式数据有 3 个 confined 工作区，回退到 `42b83249` 之前的版本前须按 fallback-runbook §3 先停用客户 Bot。
+- 已合入、未安装：无。
 - 待用户日常实测：桌面排队消息（运行中再发、Cmd+R 恢复）；会话内搜索与 minimap（窗口化加载后）。用户 2026-10-31：保持现状，不主动安排，有问题再反馈。
 - 观察：手机 PDF 预览页“省流量”胶囊压住缩放控件（用户 10-19 决定先不做）。
 
@@ -123,6 +123,8 @@
 25. **（记录，低）install-result-2026-11-17 遗留的两条日志告警**（2026-11-29 只读核查，均非功能故障，暂不改代码）：
     - a. `shell:get-default-app-for-file 拒绝越界路径`：3 次涉及的文件现均已不存在（一次是原子写入的 `.tmp` 临时目录）。`ipc.ts` 的 `isPathAllowed` 在 `realpathSync` 失败（文件不存在）时也返回 false 并记为“越界”，日志措辞误导。若以后要改，只需区分“不存在”与“越界”两种日志。
     - b. `飞书 Bridge 会话模型选择不可用，已回退到下一优先级`：会话 meta 只有 `channelId`、`modelId` 为空（例如 `96f6d8b8` 当前净利润查询），`resolveBridgeModelSelection` 要求两者都有才算有效，于是回退到 binding 中同一渠道的模型，实际请求正常（`gpt-6.1-sol`）。当前所有飞书绑定会话的渠道与模型都可用，属误报。若要消除，可只在会话同时有 `channelId` 与 `modelId` 时才告警。
+26. **（可选）`provider-request` 日志加缓存字段**（install-result-2026-12-07 遗留第 3 项）：目前 main.log 的 `event=provider-request` 只有 messages/images/bytes/ttfbMs/durationMs/outcome，核对提示缓存要读 SDK 会话文件的 `usage.cacheRead/cacheWrite`。若加上 `cacheRead`/`cacheWrite` 两个数字字段，周检与缓存回归可直接用 main.log。待用户决定，下次打包时顺带。
+27. **委派检查点观察期**（2026-12-07 起约两周）：看 main.log `event=delegation-checkpoint` 与 `-followed` 的比例、主 Agent 给出的不委派理由，决定调整阈值（默认 20）或升级为更硬的约束；每次检查点触发后抽查缓存。
 
 ## 测试与开发数据约定
 
