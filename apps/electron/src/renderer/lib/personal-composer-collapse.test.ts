@@ -219,4 +219,50 @@ describe('keeping the message list pinned to the bottom', () => {
     // content fits: nothing to scroll
     expect(nextPinnedScrollTop({ scrollHeight: 500, scrollTop: 0, clientHeight: 757 })).toBeNull()
   })
+
+})
+
+describe('collapse store persistence failure', () => {
+  test('a failed write keeps the in-memory state across resubscribe (no stale storage overwrite)', () => {
+    // readable storage whose writes fail (quota / private mode)
+    const storage = memoryStorage()
+    storage.setItem = () => { throw new Error('quota') }
+    storage.removeItem = () => { throw new Error('quota') }
+    const store = createComposerCollapseStore(storage, () => () => {})
+    store.subscribe(() => {})()
+    store.set(true)
+    expect(store.get()).toBe(true)
+    const seen: boolean[] = []
+    store.subscribe(() => { seen.push(store.get()) })
+    expect(store.get()).toBe(true)
+    expect(seen).toEqual([])
+  })
+
+  test('unreadable or missing storage never collapses the in-memory value on resubscribe', () => {
+    for (const storage of [throwingStorage, null]) {
+      const store = createComposerCollapseStore(storage as never, () => () => {})
+      store.set(true)
+      store.subscribe(() => {})()
+      store.subscribe(() => {})
+      expect(store.get()).toBe(true)
+    }
+  })
+
+  test('a cross-tab storage event after a failed write resumes storage as the source of truth', () => {
+    const storage = memoryStorage()
+    const realSet = storage.setItem.bind(storage)
+    storage.setItem = () => { throw new Error('quota') }
+    let handler: ((event: { key: string | null }) => void) | null = null
+    const store = createComposerCollapseStore(storage, (next) => { handler = next; return () => { handler = null } })
+    const off = store.subscribe(() => {})
+    store.set(true)
+    expect(store.get()).toBe(true)
+    // another tab successfully writes "expanded" (key absent) and fires an event
+    handler!({ key: COMPOSER_COLLAPSE_STORAGE_KEY })
+    expect(store.get()).toBe(false)
+    off()
+    realSet(COMPOSER_COLLAPSE_STORAGE_KEY, '1')
+    store.subscribe(() => {})
+    expect(store.get()).toBe(true)
+  })
 })

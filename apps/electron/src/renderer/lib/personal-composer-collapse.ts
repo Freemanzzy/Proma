@@ -27,6 +27,16 @@ export function readCollapsedFlag(storage: FlagStorage | null | undefined): bool
   }
 }
 
+/** 与 readCollapsedFlag 相同，但读取失败（无存储或抛错）时返回 undefined，便于调用方区分“读不到”和“有效的展开值”。 */
+export function tryReadCollapsedFlag(storage: FlagStorage | null | undefined): boolean | undefined {
+  if (!storage) return undefined
+  try {
+    return parseCollapsedFlag(storage.getItem(COMPOSER_COLLAPSE_STORAGE_KEY))
+  } catch {
+    return undefined
+  }
+}
+
 /** 返回是否写入成功；隐私模式等写入失败时仅保留内存状态。 */
 export function writeCollapsedFlag(storage: FlagStorage | null | undefined, collapsed: boolean): boolean {
   if (!storage) return false
@@ -124,8 +134,14 @@ export function createComposerCollapseStore(
   const listeners = new Set<() => void>()
   const emit = (): void => { for (const listener of [...listeners]) listener() }
   let detach: (() => void) | null = null
-  const syncFromStorage = (): void => {
-    const next = readCollapsedFlag(storage)
+  // 最近一次写入失败时，内存值是本页面生命周期内唯一可信的状态，补读不得用旧存储值覆盖它。
+  let memoryOnly = false
+  const syncFromStorage = (reason: 'event' | 'reattach'): void => {
+    if (reason === 'reattach' && memoryOnly) return
+    const next = tryReadCollapsedFlag(storage)
+    if (next === undefined) return
+    // 收到其他标签页的 storage 事件说明存储可用且已有新值，此后恢复以存储为准。
+    if (reason === 'event') memoryOnly = false
     if (next === value) return
     value = next
     emit()
@@ -134,18 +150,18 @@ export function createComposerCollapseStore(
     if (detach || !onStorageEvent) return
     detach = onStorageEvent((event) => {
       if (event.key !== null && event.key !== COMPOSER_COLLAPSE_STORAGE_KEY) return
-      syncFromStorage()
+      syncFromStorage('event')
     })
     // 所有订阅者卸载期间（如切到 Vault/规划页）监听已摘除，其他标签页的修改不会送达；
     // 恢复监听时补读一次持久化值，避免单例值陈旧。
-    syncFromStorage()
+    syncFromStorage('reattach')
   }
   return {
     get: () => value,
     set: (collapsed) => {
       if (collapsed === value) return
       value = collapsed
-      writeCollapsedFlag(storage, collapsed)
+      memoryOnly = !writeCollapsedFlag(storage, collapsed)
       emit()
     },
     subscribe: (listener) => {

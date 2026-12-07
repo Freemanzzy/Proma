@@ -2830,3 +2830,8 @@
 - **P2-1 贴底锁定丢失**：内容略超一屏、收起后恰好容得下时，容器变高使 `scrollTop` 被夹到 0，`use-stick-to-bottom` 判为上滑并解除锁定；原“退 2px 再回底部”在目标为 0 时不执行，之后流式回复超过一屏不再跟随（复现底部间隙 251px，与 Codex 的 247px 一致）。修复：`AgentMessages.tsx` 经 `usePersonalStickBridge` 把库的恢复入口按滚动容器注册；收起/展开过渡结束后等 50ms（库在 scroll 事件后 1ms 内才结算脱离状态）再清除 `state.escapedFromLock` 并 `scrollToBottom`。删除了“退 2px”逻辑。harness 的内容增长探针从 120px 改为 400px（须超过收起后的整屏才有区分度），在收起后与展开后各测一次；修复前该探针在收起后失败，修复后收起/展开后间隙均为 1px。
 - **P2-2 单例值陈旧**：所有订阅者卸载期间监听被摘除，其他标签页的修改重新订阅时不会读取。修复：恢复监听时补读 localStorage，变化则通知订阅者。新增 2 个单测（卸载期间被改为收起/展开、无变化不通知）。
 - **验证**：单测 16 个（本文件）；`bun run typecheck`、`build:renderer`、`build:web-preload` 通过；全量 `bun test` 1251 pass / 0 fail；fixture 上 `iphone:`/`android:composer-collapse` 11/11 通过，另回归 `desktop:composer-collapse`、`iphone:quote`、`iphone:smoke`、`iphone:interactions`、`iphone:layout` 通过；dev 实例已 stop。
+
+## 2026-12-08: 手机端输入框收起/展开 · 父会话审查记录
+
+- Codex 首审 2×P2（收起后内容不足一屏失去贴底锁定；所有订阅者卸载期间跨标签状态陈旧）由实现者修复（1c3b6a3d）；复审 1×P2：重新订阅补读会用旧存储值覆盖写入失败后的内存状态。
+- 已达两轮审查上限，最后一项由父会话小修并以测试验证，不再送审：新增 `tryReadCollapsedFlag` 区分“读取失败”与“有效展开值”；最近一次写入失败时重新订阅不补读，收到其他标签页的 storage 事件后恢复以存储为准。新增 3 项单测（旧代码 2 项失败），相关单测 19 pass；全量 1254 pass / 0 fail；typecheck、build:renderer、build:web-preload 通过。
