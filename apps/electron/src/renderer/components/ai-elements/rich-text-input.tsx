@@ -37,6 +37,7 @@ import {
 } from '@/lib/markdown-rich-text'
 import type { QuotedSelection } from '@/atoms/preview-atoms'
 import { isPersonalTouchSelection } from '@/lib/personal-touch-selection'
+import { isComposerCollapseEnabled, requestComposerExpand } from '@/lib/personal-composer-collapse'
 import {
   buildAgentHistoryQuoteLabel,
   buildQuotedSelectionLabel,
@@ -203,6 +204,8 @@ export interface RichTextInputHandle {
   insertAgentHistoryQuoteMention: (quote: QuotedSelection) => boolean
   /** 在光标处插入文件或 Vault 的选区引用 chip；可重复插入、多条并存。 */
   insertQuotedSelectionMention: (quote: QuotedSelection) => boolean
+  /** 聚焦编辑器并把光标放到末尾（手机收起栏「输入消息…」使用）。 */
+  focus: () => void
 }
 
 /**
@@ -1070,7 +1073,9 @@ export const RichTextInput = forwardRef<RichTextInputHandle, RichTextInputProps>
     },
     insertFileMentions(items: FilePanelDragItem[]): void {
       if (!editor || items.length === 0) return
-      let chain = editor.chain().focus()
+      requestComposerExpand()
+      let chain = editor.chain()
+      if (!isComposerCollapseEnabled(window)) chain = chain.focus() // 手机视图只展开输入框，不弹键盘
       for (const item of items) {
         chain = chain
           .insertContent({
@@ -1088,7 +1093,10 @@ export const RichTextInput = forwardRef<RichTextInputHandle, RichTextInputProps>
     },
     insertSessionMention(item: SessionReferenceDragItem): boolean {
       if (!editor || !editor.isEditable) return false
-      editor.chain().focus()
+      requestComposerExpand()
+      const sessionChain = editor.chain()
+      if (!isComposerCollapseEnabled(window)) sessionChain.focus()
+      sessionChain
         .insertContent({
           type: 'mention',
           attrs: {
@@ -1109,6 +1117,7 @@ export const RichTextInput = forwardRef<RichTextInputHandle, RichTextInputProps>
       const payload = marker.slice('&quote:'.length)
       const label = buildAgentHistoryQuoteLabel(quote)
       const id = `${quote.messageId ?? ''}:${quote.selectionStart ?? ''}:${quote.selectionEnd ?? ''}`
+      requestComposerExpand()
       const chain = editor.chain()
       if (!isPersonalTouchSelection()) chain.focus()
       chain
@@ -1135,6 +1144,7 @@ export const RichTextInput = forwardRef<RichTextInputHandle, RichTextInputProps>
       const id = quote.sourceType === 'agent-history'
         ? `${quote.messageId ?? ''}:${quote.selectionStart ?? ''}:${quote.selectionEnd ?? ''}`
         : `${quote.filePath}:${quote.capturedAt}`
+      requestComposerExpand()
       const chain = editor.chain()
       if (!isPersonalTouchSelection()) chain.focus()
       chain
@@ -1150,6 +1160,9 @@ export const RichTextInput = forwardRef<RichTextInputHandle, RichTextInputProps>
         .insertContent(' ')
         .run()
       return true
+    },
+    focus(): void {
+      editor?.commands.focus('end')
     },
   }), [editor, flushPendingDraftSync])
 
