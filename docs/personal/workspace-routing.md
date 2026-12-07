@@ -108,6 +108,14 @@
 
 原因是新工作区通常不在手机 allowlist 中；让手机创建后自动放行目标会扩大授权，本次不引入该安全边界变化。已有工作区的手机确认移动流程不变。尚未创建的建议只按源会话范围下发；已有真实目标后，仍要求目标也在授权范围内。
 
+## 确认反馈与隔离回归
+
+- 手机已有工作区移动继续使用 gateway 的原生确认挑战与一次性 token 重试。接受确认后才执行移动，取消、确认过期、连接失败或权限拒绝均在横幅内持续显示错误；重试会清除旧错误。路由写操作不再把 gateway 拒绝降为 `null`，但不改变通道分级、allowlist、授权复核或 token 消费机制。
+- `desktop:route` 连接显式开启的 Electron loopback CDP，先以只读路径证明实例属于 `.proma-dev-fixture`，再用真实桌面 renderer 验证已有移动及 `settings.json.agentWorkspaceId`、新建默认访问工作区、实际 slug 描述和移动、dismiss。它不是仅改变 Web Remote 视口大小。
+- `iphone:route` 用实际触控验收取消可见、API 失败可见和接受原生确认后的 token 重试移动；不调用模型、不申请额外授权。触控前检查实际命中元素，避免侧栏过渡遮挡造成误判。
+- 两个 suite 只允许 `PROMA_DEV_DATA_DIR_NAME=.proma-dev-fixture`。需按 `web-remote.md` 的开发实例流程，在 `start` 前构建 renderer 与 web-preload，并显式设置有效 `PROMA_DEV_REMOTE_DEBUGGING_PORT`。经 `mobile-preview.sh test desktop:route iphone:route` 后，用同一脚本 `stop`、重建、`start`，再执行 `test desktop:route-restart iphone:route-restart`。
+- `route-restart` 比较 preview 启动身份，不把刷新页面当成重启；桌面覆盖 accepted（已有/新建）及 dismissed，手机覆盖已确认移动后的 accepted，均检查真实 UI 无横幅。为跨重启验收，保留本轮自建合成会话、工作区及带 owner 的 fixture marker，重复 route 会保留旧 marker；不删除或改动原有会话。验收结束必须 `stop`，再按测试前状态恢复 fixture 的个人设置。
+
 ## 安全与持久化
 
 - 当前工作区为 confined 或未知访问模式时不注册工具、不注入目录；每次工具执行重新核验开关和工作区权限。

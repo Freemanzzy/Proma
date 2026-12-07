@@ -17,6 +17,7 @@ import { homedir, tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import WebSocket from 'ws'
 import { runQuote } from './mobile-quote-suite.mjs'
+import { runRoute, runRouteRestart } from './personal-route-suite.mjs'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
 const DEFAULT_OUTPUT_DIR = join(tmpdir(), 'proma-mobile-harness')
@@ -2275,7 +2276,9 @@ async function main() {
     result.pageStartupExceptionCategories = harness.exceptions.map((entry) => summarizeHarnessException(entry))
     result.loadMetrics = { first: paired.firstAppLoad, second: secondAppLoad }
     result.sessionManifestBefore = await harness.readSessionManifest()
-    if (options.suite === 'quote') await runQuote(harness, options, result, { delay, waitUntil, touchAt })
+    if (options.suite === 'route-restart') await runRouteRestart(harness, options, result, { delay, waitUntil, touchAt })
+    else if (options.suite === 'route') await runRoute(harness, options, result, { delay, waitUntil, touchAt })
+    else if (options.suite === 'quote') await runQuote(harness, options, result, { delay, waitUntil, touchAt })
     else if (options.suite === 'terminal') await runTerminal(harness, options, result)
     else if (options.suite === 'usage-badge') await runUsageBadge(harness, options, result)
     else if (options.suite === 'image-budget') await runImageBudget(harness, options, result)
@@ -2364,7 +2367,7 @@ async function main() {
       const beforeDelete = await harness.readSessionManifest()
       harnessSessionCleanup.beforeIds = beforeDelete.map((session) => session.id)
       const preserveIds = new Set(result.preserveHarnessSessionIds ?? [])
-      if (preserveIds.size) {
+      if (preserveIds.size && options.suite !== 'route') {
         const evidenceDir = join(options.outputDir, 'ask-user-evidence')
         mkdirSync(evidenceDir, { recursive: true })
         for (const sessionId of preserveIds) {
@@ -2377,7 +2380,7 @@ async function main() {
         }
       }
       const createdIds = harness.getCreatedSessionIds()
-      const preserveForFollowup = options.suite === 'usage-badge' && options.userAgent === 'desktop' ? new Set(result.preserveHarnessSessionIds ?? []) : new Set()
+      const preserveForFollowup = (options.suite === 'route' || (options.suite === 'usage-badge' && options.userAgent === 'desktop')) ? new Set(result.preserveHarnessSessionIds ?? []) : new Set()
       const createdBeforeDelete = beforeDelete.filter((session) => createdIds.has(session.id) && !preserveForFollowup.has(session.id)).map((session) => session.id)
       const acceptDeleteConfirm = (event) => {
         if (event.type === 'confirm') void harness.client.command('Page.handleJavaScriptDialog', { accept: true }).catch((error) => harnessSessionCleanup.errors.push(String(error)))

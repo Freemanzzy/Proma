@@ -2759,3 +2759,13 @@
 - **测试**：新增 3 项保护集合回归与 5 项设置读取测试；service fixture 覆盖 pending 后主文件损坏、旧 enabled:true 备份存在时确认被拒绝且零创建，并检查只读入口不恢复 .tmp/.bak、原设置/状态/事件不变。已证明旧 core 上新增 slug 回归 **3 fail**，旧 service 上确认路径回归失败；修复后针对测试 **45 pass / 0 fail，4 files，252 expect**。
 - **最终验证**：`bun run typecheck` 六包通过；`env -u PROMA_DEV_DATA_DIR_NAME bun test` **1178 pass / 0 fail / 0 error，164 files，4215 expect**（较 `2d341db9` +8）。main/preload/web-preload/renderer 四项构建通过，IPC 静态分级仍 **469/469**，`git diff --check` 通过；只有既有 renderer chunk 提示。
 - **文档与范围**：更新 `workspace-routing.md` 的完整保护集合、异常目录名取舍及主文件只读规则；报告追加“第四轮”。未改正式数据/配置、未启动或重启实例、未推送合并、未再委派；真实缓存/UI 与父会话增量审查仍待完成。
+
+## 2026-12-07: 跨工作区路由第五轮——远程确认反馈与真实 fixture UI 回归
+
+- **根因核验**：未改 app 的探针已捕获已有移动的 `needsConfirm` → 浏览器原生确认 → 携 token 重试 → 移动成功。原复现脚本没有处理原生对话框，不能用未进入真正 move handler 判定横幅漏传 token。本轮补齐取消/拒绝缺少持续反馈的问题：路由写操作不再将 gateway 拒绝转为成功 `null`，确认取消/失效、权限拒绝和连接错误向 UI 抛出。原有一次性确认、授权复核、allowlist 与 IPC 分级不变，没有新增通道。
+- **横幅**：错误在横幅内以 `role=alert` 持续展示，重试清除旧错误；提交中说明等待确认/移动。服务端未返回有效目标会话时不按成功处理。新建失败保留已建目标的提示沿用，手机新建仍仅提示桌面，不扩大授权。
+- **隔离 harness**：新增个人版 `personal-route-suite.mjs`，仅允许 `.proma-dev-fixture`。`desktop:route` 连接显式开启的 Electron loopback CDP，先用只读会话路径证明 fixture 身份，再验收真实桌面已有移动与 settings 写盘、新建默认可写工作区、实际 slug 的描述、移动和 dismiss；不是远程桌面视口。`iphone:route` 以真实触控验证原生确认取消可见、API 失败可见、接受确认后的 token 重试与移动。实际命中检测避开侧栏过渡遮挡，桌面刷新等待有界 load 事件，所有选择器均有超时。
+- **真实重启**：按 mobile-preview 的 stop→构建 renderer/web-preload→start 流程验证，不将页面刷新当重启。suite 比较启动身份；桌面 accepted（已有/新建）及 dismissed 三项均无横幅，手机 accepted 在 Web Remote UI 无横幅。桌面新建目标选择在重启后仍保留。为后续复核保留自建合成会话、工作区和带 owner 的 marker，不清理原有会话。
+- **验证**：新增 6 项严格确认/错误传播测试、1 项 fixture 前置拒绝测试（覆盖未设值、正式目录、普通开发目录及两种 suite）。六包 typecheck 通过；全量 **1185 pass / 0 fail / 0 error，166 files，4237 expect**；main/preload/web-preload/renderer 四项构建、脚本语法与 `git diff --check` 通过。`desktop:route` **3/3**、`iphone:route` **3/3**、`desktop:route-restart` **3/3**、`iphone:route-restart` **1/1**；均为 0 新动作异常、0 HTTP 429，原有会话元数据完整性检查通过。仅既有 renderer chunk 提示。
+- **收尾与边界**：仅在指定 worktree 修改代码，实例只用 fixture；最终通过 mobile-preview stop，开发与 CDP 端口关闭，无 harness Chrome 残留；原先不存在的 fixture `personal-settings.json` 已恢复为不存在。正式 Proma、正式配置和其他 worktree 未改，不推送/合并/打包、不再委派。手机结果是 iPhone UA Chromium harness，不等同 Safari 真机；本轮无模型请求，不新增缓存结论。独立增量审查仍交父会话，不把测试写成复审通过。
+- **文档**：同步 `workspace-routing.md` 的确认反馈和隔离回归入口，PERSONAL 只加路由链接；本记录只追加，交付报告追加“第五轮”。未更新长期模式记忆：实现和验收事实保留在该功能 SSOT/变更记录，没有新增稳定协作偏好。

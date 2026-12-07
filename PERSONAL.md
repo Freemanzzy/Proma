@@ -41,6 +41,7 @@
 - 安装依赖：`bun install`；类型检查：`bun run typecheck`；全量测试：`bun test`（必须 0 fail / 0 error）。
 - 构建：在 `apps/electron` 执行 `bun run build:main`、`build:agent-runtime`、`build:terminal-runtime`、`build:preload`、`build:renderer`、`build:web-preload`、`build:cli` 和 native helpers；个人版打包入口 `bash scripts/personal/package-personal.sh`。
 - 开发实例：`bash scripts/personal/mobile-preview.sh start`；模拟器预览：`sim`；手机回归：`test`；状态查看：`status`。安装包安装由 Claude Code 按 maintenance 交接流程执行，Proma 不运行 `install-update.sh`。
+- 跨区搬移的 fixture-only 桌面/手机及真实重启回归：见 [`docs/personal/workspace-routing.md`](./docs/personal/workspace-routing.md#确认反馈与隔离回归)。
 - 详细步骤和安全限制分别见 `CLAUDE.md` §6、`docs/personal/maintenance.md` 与相关 runbook。
 
 ## 已知问题与待办
