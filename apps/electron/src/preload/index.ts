@@ -1,3 +1,4 @@
+import { PERSONAL_ROUTING_CHANNELS, type WorkspaceMoveBanner } from '../types/personal-workspace-routing'
 /**
  * Preload 脚本
  *
@@ -656,6 +657,10 @@ export interface ElectronAPI {
   searchAgentSessionReferences: (input: AgentSessionReferenceSearchInput) => Promise<AgentSessionReferenceSearchResult[]>
 
   /** 迁移 Agent 会话到另一个工作区 */
+  preparePersonalNewWorkspaceMove: (sessionId: string) => Promise<AgentWorkspace>
+  getPersonalWorkspaceMove: (sessionId: string) => Promise<WorkspaceMoveBanner | null>
+  dismissPersonalWorkspaceMove: (sessionId: string) => Promise<void>
+  onPersonalWorkspaceMoveChanged: (callback: (event: { sessionId: string; suggestion: WorkspaceMoveBanner | null }) => void) => () => void
   moveAgentSessionToWorkspace: (input: MoveSessionToWorkspaceInput) => Promise<AgentSessionMeta>
 
   /** 分叉 Agent 会话 */
@@ -1974,6 +1979,14 @@ const electronAPI = {
     return ipcRenderer.invoke(AGENT_IPC_CHANNELS.SEARCH_SESSION_REFERENCES, input)
   },
 
+  preparePersonalNewWorkspaceMove: (sessionId: string) => ipcRenderer.invoke(PERSONAL_ROUTING_CHANNELS.create, { sessionId }),
+  getPersonalWorkspaceMove: (sessionId: string) => ipcRenderer.invoke(PERSONAL_ROUTING_CHANNELS.get, { sessionId }),
+  dismissPersonalWorkspaceMove: (sessionId: string) => ipcRenderer.invoke(PERSONAL_ROUTING_CHANNELS.dismiss, { sessionId }),
+  onPersonalWorkspaceMoveChanged: (callback: (event: { sessionId: string; suggestion: WorkspaceMoveBanner | null }) => void) => {
+    const listener = (_event: unknown, value: { sessionId: string; suggestion: WorkspaceMoveBanner | null }) => callback(value)
+    ipcRenderer.on(PERSONAL_ROUTING_CHANNELS.changed, listener)
+    return () => ipcRenderer.removeListener(PERSONAL_ROUTING_CHANNELS.changed, listener)
+  },
   moveAgentSessionToWorkspace: (input: MoveSessionToWorkspaceInput) => {
     return ipcRenderer.invoke(AGENT_IPC_CHANNELS.MOVE_SESSION_TO_WORKSPACE, input)
   },

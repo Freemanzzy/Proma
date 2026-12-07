@@ -1,4 +1,5 @@
 /* Browser substitute for the small Electron surface imported by preload/index.ts. */
+import { isPersonalRoutingMutation, invokePersonalRoutingRemoteAction } from './personal-routing-remote-action'
 import { coalesceSessionListRead, invalidateSessionListReadCache, WEB_REMOTE_SESSION_LIST_READ_CHANNELS } from './ipc-request-dedupe'
 import { isWebRemoteDataSaverEnabled, webRemoteHistoryBudgets } from './mobile-budget'
 const TYPE_KEY = '__proma_web_remote_type'
@@ -505,6 +506,9 @@ async function invoke(channel: string, ...args: unknown[]): Promise<unknown> {
     return resolveWebRemoteImageResult(result, args[1], (path, access, maxSize) => (
       invokeWithToken('file:read-binary-base64', [path, access, maxSize])
     ))
+  }
+  if (isPersonalRoutingMutation(channel)) {
+    return invokePersonalRoutingRemoteAction(token => invokeWithToken(channel, args, token), summary => window.confirm(summary), channel)
   }
   try {
     return await invokeWithToken(channel, args)

@@ -2729,3 +2729,63 @@
 - 初版 Codex CLI `0.173.0-alpha.4.1` 首审及两次复审共 8 项 P2 全部修复；最后两项“解析与并发快照同读”“创建日志须已开始”已由父会话复核逻辑成立，初版提交为 `6829cf89`。本轮内部链接变更另做隔离只读审查，首审 1 项 P2（Windows 同时支持两种分隔符），已修复初始/链式拆分并在每次 lstat 前复核树内边界；新增编译实际私有函数的 path.win32 无磁盘回归。针对性复审在本轮范围内未发现需修复问题，另做 13 项内存检查通过；未做 Windows 实盘或真实 apply 验证。
 - 真实计划只读 dry-run 通过：**286 步、1 条 warning、12 个内部链接**，仅显示 3 个链接路径示例；三份主索引 SHA-256 前后一致。完整输出及哈希核对仅保存在本机临时目录，不入库；未生成真实迁移备份或执行真实 apply。
 - 文档：同步更新 `workspace-reorg.md`，初版 `PERSONAL.md` 差异入口不变；按本轮明确授权仅修订此工具的本日条目，其他历史段落不变。不修改上游应用文件、版本号、AGENTS.md、长期记忆或真实用户数据；本轮单独提交，不推送、不合并，留给父会话验收。
+
+## 2026-12-07: 跨工作区只读记忆路由与用户确认搬移建议（功能分支）
+
+- **范围**：新增 `workspaceRouting` 个人设置（默认 false）、会话冻结目录、`workspace_memory` / `suggest_workspace_move` 两项 Pi 工具，以及桌面/手机共用建议横幅。不自动搬移，不改正式配置或用户记忆，不改上游数据格式/应用版本。
+- **缓存设计**：`agent-prompt-builder.ts` 仅增加个人版 hook；目录在首次启用的会话运行中保存为私有快照，后续轮次和重启不因工作区顺序/updatedAt/描述修改而变化。新设置/新增工作区由新会话接纳；用户搬移后重建快照。禁用、删除或 confined/未知模式变化即时过滤，安全优先。记忆正文只作为工具结果，不回填系统提示。
+- **安全**：只接受已授权实际 slug、memory 下单个 Markdown 文件或有效项目根的 context-index；realpath 与非阻塞普通文件检查、符号链接逃逸拒绝、单次 24 KiB 上限。workspace_memory 路径不存在时只报错，不创建目录。当前 confined 不注册工具/注入目录，confined/未知目标拒绝。Automation、委派子会话和飞书来源不出横幅；飞书桌面镜像不误判，离线/停用 Bot 的绑定也检查（不读凭据）。状态损坏 fail closed，异步读取不会复活已关闭横幅。
+- **搬移**：持久化 pending/dismissed/accepted，每会话一次；复用既有 busy 检查和 `moveAgentSessionToWorkspace`，更新会话列表、目标工作区/会话 Tab 与路径。手机新增 get/dismiss/changed 通道分别为 read/session/read（session scope）；读取与事件检查源/目标，既有 confirm 移动进一步核对实际委派子树的全部源工作区。
+- **实现与 hook**：主要逻辑均在 `personal-workspace-routing*.ts`、`adapters/personal-workspace-routing-tools.ts`、`types/personal-workspace-routing.ts`、`renderer/components/personal/PersonalWorkspaceMoveBanner.tsx`。上游 hook 位于 main/index、ipc、agent-prompt-builder、pi-builtin-tools、agent-orchestrator、agent-session-manager、preload、AgentView 与 Web Remote policy/gateway。
+- **验证**：`bun run typecheck` 全部包通过；`env -u PROMA_DEV_DATA_DIR_NAME bun test` **1129 pass / 0 fail / 0 error，160 files，3940 expect**（基线 1108，增加 21 项）；main/preload/web-preload/renderer 构建均通过。静态 IPC 分级 **468/468，100%**，不等同于已启动应用验收。首次新 worktree 的全量测试缺 Electron 二进制；仅补装该 worktree 的测试依赖后重跑通过，未修改 lockfile。
+- **未验收**：真实 provider 的连续 3 轮 cache_read/cacheWrite、实际桌面/手机横幅显示与点击搬移、busy 与重启体验仍由父会话在隔离 fixture 验证；本子任务没有启动开发实例或触碰安装版。Codex 独立审查留给父会话在合并前执行；本子任务未提交、推送或合并。
+- **文档**：新增 `docs/personal/workspace-routing.md`，在 `PERSONAL.md`「与上游的差异」登记。本记录为 append-only；未更新长期记忆（没有新的用户协作偏好/经验需要另立权威来源）。
+
+## 2026-12-07: 跨工作区路由第二轮——保守的新项目建议与确认创建
+
+- **新需求**：`suggest_workspace_move` 扩展互斥的 `workspace` / `newWorkspace: { name, description }`，必须二选一。名称/描述去首尾空白、分别限制 40/120 字；名称按大小写不敏感方式检查冲突，冲突只向模型提示使用已有项目，不弹新建横幅。一次性问答、通用知识、意图不明确都不建议新建，需有明确客户/品牌/项目名和持续推进意图。
+- **缓存**：保守路由指示也以 `instructions` 存入会话快照；第一轮旧快照只补该字段一次，不重算目录。没有其他工作区时，启用状态仍提供新项目建议原则；关闭和 confined 不注入。
+- **确认流程**：新增个人版 create-preparation IPC，桌面点击“新建并移过去”后复用 `createAgentWorkspace({ name })`，只传名称、不继承访问模式或项目根；先持久化真实 ID/slug，再使用既有 `writeTextFileAtomic` 保存描述，最后 renderer 调用原移动 API。默认目标可写，非默认可写目标拒绝移动。未知个人设置、其他工作区、别名均保留。
+- **失败与并发**：每会话创建请求合并，持久化已建引用使重试复用同一工作区。后续写设置或移动失败时可见报错，已建工作区保留、项目列表刷新；不回滚删除。创建前后检查忙碌/来源变化，关闭建议与创建并发时不继续写描述/移动。新项目建议同样遵守 dismissed/accepted 终态。
+- **手机选择**：新 preparation 通道登记 `confirm/session`，现有 `agent:create-workspace` 与 move 的 confirm 策略不变；本轮新建工作流明确仅桌面执行。手机能看建议和留在原处，创建按钮禁用并说明“请在桌面端操作”，gateway 即使收到直接调用也拒绝。原因是新工作区不在原 allowlist，不自动扩大授权。
+- **小修**：将 `getAgentSessionMoveWorkspaceIds` 移到原迁移 JSDoc 之前，保证注释仍附于 `moveSessionToWorkspace`。
+- **文件**：新增 `personal-workspace-routing-settings.ts` 与 `personal-workspace-routing-new-project.test.ts`；其余改动集中于既有个人版路由模块、types、Pi schema、preload、共享横幅与远程策略。更新 `workspace-routing.md`、PERSONAL 差异条目；报告末尾追加第二轮。
+- **验证**：`bun run typecheck` 六包通过；`env -u PROMA_DEV_DATA_DIR_NAME bun test` **1144 pass / 0 fail / 0 error，161 files，4015 expect**（比第一轮 +15；比初始基线 +36）。main/preload/web-preload/renderer 四项构建通过；静态 IPC 分级 **469/469，100%**；`git diff --check` 通过。新测试覆盖互斥参数、长度、大小写冲突、设置保留/失败、真实 slug、默认访问模式、部分完成重试、并发关闭、冻结指示与手机边界。
+- **待验收**：实际桌面新建/设置/搬移、失败恢复、手机展示及模型保守判断、真实 provider cacheRead 仍留给父会话；未启动开发/安装实例。仍无提交、推送、合并或正式数据/设置改动，独立审查由父会话完成。
+
+## 2026-12-07: 跨工作区路由第三轮——审查修复目录隔离与搬移持久化
+
+- **审查处理**：采纳首轮 Codex 的 P1（context-index 信任重定向项目根）与 P2（导航闭包捕获旧会话列表）两项；在 `88568ed9` 上修复。本轮修复后的独立复审仍由父会话完成，不把以下测试当作复审结论。
+- **P1**：文件读取接收完整实时工作区索引，由目标元数据决定托管/本地项目根，而非把任意 realpath 当可信根。托管 `workspace-files` 必须经 lstat 确认为真实目录；工作区根、memory/.context 同样拒绝链接目录。配置的本地项目根、父目录与最终文件不得落入 confined/未知模式工作区目录或其项目根 realpath；当前会话工作区以外的 memory/工作台/配置等私有范围也拒绝，普通真实 workspace-files 项目区仍可读。顶层私有目录链接的实际目标也纳入隔离；元数据扫描非递归、每工作区最多 4096 项，超限 fail closed。不返回原生 fs 错误中的目标绝对路径。
+- **P2**：`useOpenSession` 执行时从 store 读取最新会话元数据，再按原 settings 更新方式持久化目标 workspaceId；不再依赖渲染时的列表闭包。已有与新建后搬移共用该路径。共享横幅手机分支不变，仍仅更新 atoms，不调用桌面 hook 或 denied 的 settings:update。
+- **测试**：新增 23 项真实文件系统路径用例与 3 项实际 React hook/手机分支回归测试；扩展 service fixture 验证完整实时索引传递。已证明新增 service 回归在被审查的旧 core/service 上失败（本应拒绝的 Context 读取成功），导航测试在旧 hook 上出现“界面目标、持久化源”的 2 项失败，恢复修复后全部通过。
+- **最终验证**：针对测试 **56 pass / 0 fail**；`bun run typecheck` 六包通过；`env -u PROMA_DEV_DATA_DIR_NAME bun test` **1170 pass / 0 fail / 0 error，163 files，4143 expect**（较 `88568ed9` 增加 26）。main/preload/web-preload/renderer 四项构建通过；IPC 静态分级仍 **469/469**；`git diff --check` 通过。仅有原 renderer 大 chunk 提示。
+- **文档与范围**：更新 `workspace-routing.md` 安全边界和桌面持久化说明；本 changelog 仅追加，报告追加“第三轮（审查修复）”。未修改正式数据/配置，未启动或重启实例、未推送/合并。真实 provider 缓存与 UI 验收仍待父会话；中间目录 TOCTOU/非 OS 沙箱的限制不变。
+
+## 2026-12-07: 跨工作区路由第四轮——补齐保护集合与只读设置
+
+- **增量审查处理**：采纳 `2d341db9` 上第二轮 Codex 的 P1（超长 slug 跳过目录保护）与 P2（确认前设置读取可自动恢复备份）。修复后的增量审查由父会话继续执行，本条只记录修复与验证，不视为复审通过。
+- **P1**：目录保护与可路由 slug 的 128 字符限制分开。保护集合对合法单段目录名不设该长度门槛，所有索引条目均检查；129 字符的 confined/未知模式工作区仍建立目录、实际目录和项目根边界。格式异常的目录名不被跳过，整次读取 fail closed，避免对归一化路径猜测归属。路由提示目录自身限制不变。
+- **P2**：新增统一的严格主文件读取，service 的目录/提示、工具启用、建议、查询、关闭和确认创建均经过该入口；描述写入也复用主文件解析。不调用会写盘恢复的 readJsonFileSafe，不提升/覆盖/删除 .tmp 或 .bak；主文件缺失保持关闭，损坏或根格式无效则拒绝并保留原文件。通用 safe-file 恢复行为未改，不扩展到本功能之外。
+- **测试**：新增 3 项保护集合回归与 5 项设置读取测试；service fixture 覆盖 pending 后主文件损坏、旧 enabled:true 备份存在时确认被拒绝且零创建，并检查只读入口不恢复 .tmp/.bak、原设置/状态/事件不变。已证明旧 core 上新增 slug 回归 **3 fail**，旧 service 上确认路径回归失败；修复后针对测试 **45 pass / 0 fail，4 files，252 expect**。
+- **最终验证**：`bun run typecheck` 六包通过；`env -u PROMA_DEV_DATA_DIR_NAME bun test` **1178 pass / 0 fail / 0 error，164 files，4215 expect**（较 `2d341db9` +8）。main/preload/web-preload/renderer 四项构建通过，IPC 静态分级仍 **469/469**，`git diff --check` 通过；只有既有 renderer chunk 提示。
+- **文档与范围**：更新 `workspace-routing.md` 的完整保护集合、异常目录名取舍及主文件只读规则；报告追加“第四轮”。未改正式数据/配置、未启动或重启实例、未推送合并、未再委派；真实缓存/UI 与父会话增量审查仍待完成。
+
+## 2026-12-07: 跨工作区路由第五轮——远程确认反馈与真实 fixture UI 回归
+
+- **根因核验**：未改 app 的探针已捕获已有移动的 `needsConfirm` → 浏览器原生确认 → 携 token 重试 → 移动成功。原复现脚本没有处理原生对话框，不能用未进入真正 move handler 判定横幅漏传 token。本轮补齐取消/拒绝缺少持续反馈的问题：路由写操作不再将 gateway 拒绝转为成功 `null`，确认取消/失效、权限拒绝和连接错误向 UI 抛出。原有一次性确认、授权复核、allowlist 与 IPC 分级不变，没有新增通道。
+- **横幅**：错误在横幅内以 `role=alert` 持续展示，重试清除旧错误；提交中说明等待确认/移动。服务端未返回有效目标会话时不按成功处理。新建失败保留已建目标的提示沿用，手机新建仍仅提示桌面，不扩大授权。
+- **隔离 harness**：新增个人版 `personal-route-suite.mjs`，仅允许 `.proma-dev-fixture`。`desktop:route` 连接显式开启的 Electron loopback CDP，先用只读会话路径证明 fixture 身份，再验收真实桌面已有移动与 settings 写盘、新建默认可写工作区、实际 slug 的描述、移动和 dismiss；不是远程桌面视口。`iphone:route` 以真实触控验证原生确认取消可见、API 失败可见、接受确认后的 token 重试与移动。实际命中检测避开侧栏过渡遮挡，桌面刷新等待有界 load 事件，所有选择器均有超时。
+- **真实重启**：按 mobile-preview 的 stop→构建 renderer/web-preload→start 流程验证，不将页面刷新当重启。suite 比较启动身份；桌面 accepted（已有/新建）及 dismissed 三项均无横幅，手机 accepted 在 Web Remote UI 无横幅。桌面新建目标选择在重启后仍保留。为后续复核保留自建合成会话、工作区和带 owner 的 marker，不清理原有会话。
+- **验证**：新增 6 项严格确认/错误传播测试、1 项 fixture 前置拒绝测试（覆盖未设值、正式目录、普通开发目录及两种 suite）。六包 typecheck 通过；全量 **1185 pass / 0 fail / 0 error，166 files，4237 expect**；main/preload/web-preload/renderer 四项构建、脚本语法与 `git diff --check` 通过。`desktop:route` **3/3**、`iphone:route` **3/3**、`desktop:route-restart` **3/3**、`iphone:route-restart` **1/1**；均为 0 新动作异常、0 HTTP 429，原有会话元数据完整性检查通过。仅既有 renderer chunk 提示。
+- **收尾与边界**：仅在指定 worktree 修改代码，实例只用 fixture；最终通过 mobile-preview stop，开发与 CDP 端口关闭，无 harness Chrome 残留；原先不存在的 fixture `personal-settings.json` 已恢复为不存在。正式 Proma、正式配置和其他 worktree 未改，不推送/合并/打包、不再委派。手机结果是 iPhone UA Chromium harness，不等同 Safari 真机；本轮无模型请求，不新增缓存结论。独立增量审查仍交父会话，不把测试写成复审通过。
+- **文档**：同步 `workspace-routing.md` 的确认反馈和隔离回归入口，PERSONAL 只加路由链接；本记录只追加，交付报告追加“第五轮”。未更新长期模式记忆：实现和验收事实保留在该功能 SSOT/变更记录，没有新增稳定协作偏好。
+
+## 2026-12-07: 工作区整理与跨区路由合并（父会话审查记录）
+
+- **合并**：`feat/workspace-reorg-script-20261207`（6829cf89、5040cf7f）与 `feat/workspace-route-suggest-20261207`（88568ed9、2d341db9、e1b3ae63、2339f5e8）。
+- **审查**：
+  - 整理工具：实现者自跑 Codex 首审 + 2 轮复审（8×P2 已修）及内部链接改动的首审 + 复审（1×P2 已修）；父会话亲自复核"同读快照""创建日志授权"两处最终修复。
+  - 跨区路由：Codex 首审（P1 项目根符号链接重定向、P2 搬移后持久化旧工作区）→ 复审（P1 超长 slug confined 漏出保护集合、P2 设置读取经备份恢复）→ **第 3 轮增量复审**（安全边界功能，按规则允许）无发现。第五轮（远程确认失败的可见错误 + harness 套件）为小修，未再送审，由父会话读 diff 并以 1185 项全量测试与 desktop/iphone route 套件验证。
+- **实测**：Luna dev E2E——跨区读取、新项目建议、留在这里、confined 拒绝均通过；缓存：启用路由同会话第 2/3 轮命中 98.9%/98.3%，`workspace_memory` 调用后下一请求 98.7%，无 cacheWrite 重建，与关闭路由对照（99.0%/98.4%）一致。
+- **真实数据 dry-run**：整理计划 286 步（建 4 工作区、改名 1、会话迁移 236、任务 4、文件 38、空目录 3），1 条内部符号链接提示，三份索引前后 SHA-256 不变。中文工作区名会派生时间戳 slug，因此计划先以英文名创建，再用第二份计划改显示名。

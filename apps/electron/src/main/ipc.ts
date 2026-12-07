@@ -1,3 +1,4 @@
+import { registerPersonalWorkspaceRoutingIpc, personalWorkspaceMoved } from './lib/personal-workspace-routing-service'
 /**
  * IPC 处理器模块
  *
@@ -1398,6 +1399,7 @@ async function withOAuthDeviceCodeQr<T extends CodexOAuthDeviceCode | GithubCopi
 let stopSessionMetadataChangeSubscription: (() => void) | null = null
 
 export function registerIpcHandlers(): void {
+  registerPersonalWorkspaceRoutingIpc(ipcMain, isAgentSessionBusy)
   if (!stopSessionMetadataChangeSubscription) {
     stopSessionMetadataChangeSubscription = onAgentSessionMetadataChanged((change) => {
       getMainWindow()?.webContents.send(AGENT_IPC_CHANNELS.SESSION_METADATA_CHANGED, change)
@@ -2794,6 +2796,7 @@ export function registerIpcHandlers(): void {
         throw new Error('会话正在启动、运行或仍有排队消息，请停止或清空队列后再迁移')
       }
       const moved = moveSessionToWorkspace(input.sessionId, input.targetWorkspaceId)
+      personalWorkspaceMoved(moved.id, moved.workspaceId!)
       feishuBridgeManager.syncWorkspaceForSession(moved.id, moved.workspaceId!)
       return moved
     }
