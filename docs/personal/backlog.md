@@ -5,7 +5,7 @@
 ## 待合入分支（已验证、未发布）
 
 - 当前安装：`4adef405`（2026-12-07 10:18，手机端选区引用 + 委派检查点；Electron 43.8.13 / Node 24.22.3；Claude Code 安装，见 install-result-2026-12-07）。正式数据有 3 个 confined 工作区，回退到 `42b83249` 之前的版本前须按 fallback-runbook §3 先停用客户 Bot。
-- 已合入、未安装：无。
+- 已合入、未安装：`7f76dcda`（2026-12-07）——离线工作区批量整理工具（`workspace-reorg.md`）+ 跨工作区记忆读取与搬移/新建建议（`workspace-routing.md`，默认关闭）。安装时由 Claude Code 在 Proma 退出后按两份计划 dry-run → apply（计划在维护会话 `plan/reorg-plan-20261207*.json`），之后维护会话做引用修正并开启路由，清单见 `plan/workspace-reorg-postinstall-20261207.md`。
 - 待用户日常实测：桌面排队消息（运行中再发、Cmd+R 恢复）；会话内搜索与 minimap（窗口化加载后）。用户 2026-10-31：保持现状，不主动安排，有问题再反馈。
 - 观察：手机 PDF 预览页“省流量”胶囊压住缩放控件（用户 10-19 决定先不做）。
 
@@ -145,3 +145,8 @@
 
 
 > 合并提醒（2026-11-02）：`docs/backlog-superagent-20261102` 分支合并时会与本批在 `backlog.md` / `changelog.md` 末尾发生冲突，解决时须保留双方记录。
+28. **工作区整理收尾与路由观察**（2026-12-07 起）：
+    - a. RockMount 迁到 Mac mini、本机不再运行 RockMount LaunchAgent 后，把 RockMount 的会话、记忆、`proma-feishu`、`ops-dashboard`、`tiktok-shop-openapi`、`rockmount-platform` 从默认工作区整体迁出（用户 2026-12-07 决定；在此之前留在默认）。
+    - b. 路由上线后观察：Agent 是否在该读时调用 `workspace_memory`、搬移/新建建议是否过多或过少；抽查缓存。
+    - c. 每周扫描定时任务（第三步）：只给迁移建议，不执行移动。
+    - d. `default/workspace-files/workspace-files/.context/cumulative-product-analysis/` 是误放的嵌套目录（非空，未删除），待查明是哪个脚本写入后再归位。
