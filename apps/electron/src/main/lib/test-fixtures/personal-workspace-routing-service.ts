@@ -119,6 +119,36 @@ try {
   service.personalWorkspaceMoved('s2', 'moon')
   expect(JSON.parse(readFileSync(join(config, 'personal-workspace-routing', 's2.json'), 'utf8')).suggestion.status).toBe('accepted')
   expect(await service.getPersonalWorkspaceMove('s2')).toBeNull()
+  // Corrupt primary + stale enabled backup must not be recovered on confirmation or read-only paths.
+  session.workspaceId = 'default'; session.id = 'strict-settings'
+  configure()
+  await service.suggestPersonalWorkspaceMove(session.id, { newWorkspace: { name: 'Never Created', description: 'Ongoing' }, reason: 'ongoing' })
+  const strictStatePath = join(config, 'personal-workspace-routing', `${session.id}.json`)
+  const strictState = readFileSync(strictStatePath, 'utf8')
+  const stale = JSON.stringify({ staleBackupOnly: true, workspaceRouting: { enabled: true } })
+  const corrupt = '{"newer-unbacked-setting":'
+  writeFileSync(settingPath + '.bak', stale)
+  writeFileSync(settingPath, corrupt)
+  const eventCountBefore = events.length
+  await expect(service.preparePersonalNewWorkspaceMove(session.id, () => false)).rejects.toThrow('主文件')
+  expect(createCount).toBe(0)
+  expect(readFileSync(settingPath, 'utf8')).toBe(corrupt)
+  // Read-only callers must not promote a leftover .tmp or fall back to the .bak either.
+  writeFileSync(settingPath + '.tmp', stale)
+  expect(service.personalRoutingToolsEnabled(session.id)).toBe(false)
+  expect(service.getPersonalWorkspaceRoutingPrompt(session.id)).toBe('')
+  expect(() => service.getPersonalRoutingDirectory(session.id)).toThrow('主文件')
+  await expect(service.personalReadWorkspaceMemory(session.id, 'moon')).rejects.toThrow('主文件')
+  await expect(service.suggestPersonalWorkspaceMove(session.id, { workspace: 'moon', reason: 'ongoing' })).rejects.toThrow('主文件')
+  expect(await service.getPersonalWorkspaceMove(session.id)).toBeNull()
+  await expect(service.dismissPersonalWorkspaceMove(session.id)).rejects.toThrow('主文件')
+  expect(readFileSync(settingPath, 'utf8')).toBe(corrupt)
+  expect(readFileSync(settingPath + '.bak', 'utf8')).toBe(stale)
+  expect(readFileSync(settingPath + '.tmp', 'utf8')).toBe(stale)
+  expect(readFileSync(strictStatePath, 'utf8')).toBe(strictState)
+  expect(events.length).toBe(eventCountBefore)
+  expect(createCount).toBe(0)
+  rmSync(settingPath + '.bak'); rmSync(settingPath + '.tmp'); configure()
   // New-project path: validation/conflict must not consume the one suggestion slot.
   session.workspaceId = 'default'; session.id = 'new-project'
   configure()

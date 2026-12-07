@@ -2750,3 +2750,12 @@
 - **测试**：新增 23 项真实文件系统路径用例与 3 项实际 React hook/手机分支回归测试；扩展 service fixture 验证完整实时索引传递。已证明新增 service 回归在被审查的旧 core/service 上失败（本应拒绝的 Context 读取成功），导航测试在旧 hook 上出现“界面目标、持久化源”的 2 项失败，恢复修复后全部通过。
 - **最终验证**：针对测试 **56 pass / 0 fail**；`bun run typecheck` 六包通过；`env -u PROMA_DEV_DATA_DIR_NAME bun test` **1170 pass / 0 fail / 0 error，163 files，4143 expect**（较 `88568ed9` 增加 26）。main/preload/web-preload/renderer 四项构建通过；IPC 静态分级仍 **469/469**；`git diff --check` 通过。仅有原 renderer 大 chunk 提示。
 - **文档与范围**：更新 `workspace-routing.md` 安全边界和桌面持久化说明；本 changelog 仅追加，报告追加“第三轮（审查修复）”。未修改正式数据/配置，未启动或重启实例、未推送/合并。真实 provider 缓存与 UI 验收仍待父会话；中间目录 TOCTOU/非 OS 沙箱的限制不变。
+
+## 2026-12-07: 跨工作区路由第四轮——补齐保护集合与只读设置
+
+- **增量审查处理**：采纳 `2d341db9` 上第二轮 Codex 的 P1（超长 slug 跳过目录保护）与 P2（确认前设置读取可自动恢复备份）。修复后的增量审查由父会话继续执行，本条只记录修复与验证，不视为复审通过。
+- **P1**：目录保护与可路由 slug 的 128 字符限制分开。保护集合对合法单段目录名不设该长度门槛，所有索引条目均检查；129 字符的 confined/未知模式工作区仍建立目录、实际目录和项目根边界。格式异常的目录名不被跳过，整次读取 fail closed，避免对归一化路径猜测归属。路由提示目录自身限制不变。
+- **P2**：新增统一的严格主文件读取，service 的目录/提示、工具启用、建议、查询、关闭和确认创建均经过该入口；描述写入也复用主文件解析。不调用会写盘恢复的 readJsonFileSafe，不提升/覆盖/删除 .tmp 或 .bak；主文件缺失保持关闭，损坏或根格式无效则拒绝并保留原文件。通用 safe-file 恢复行为未改，不扩展到本功能之外。
+- **测试**：新增 3 项保护集合回归与 5 项设置读取测试；service fixture 覆盖 pending 后主文件损坏、旧 enabled:true 备份存在时确认被拒绝且零创建，并检查只读入口不恢复 .tmp/.bak、原设置/状态/事件不变。已证明旧 core 上新增 slug 回归 **3 fail**，旧 service 上确认路径回归失败；修复后针对测试 **45 pass / 0 fail，4 files，252 expect**。
+- **最终验证**：`bun run typecheck` 六包通过；`env -u PROMA_DEV_DATA_DIR_NAME bun test` **1178 pass / 0 fail / 0 error，164 files，4215 expect**（较 `2d341db9` +8）。main/preload/web-preload/renderer 四项构建通过，IPC 静态分级仍 **469/469**，`git diff --check` 通过；只有既有 renderer chunk 提示。
+- **文档与范围**：更新 `workspace-routing.md` 的完整保护集合、异常目录名取舍及主文件只读规则；报告追加“第四轮”。未改正式数据/配置、未启动或重启实例、未推送合并、未再委派；真实缓存/UI 与父会话增量审查仍待完成。

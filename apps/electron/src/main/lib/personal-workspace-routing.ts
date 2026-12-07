@@ -7,6 +7,8 @@ import type { RoutingWorkspace, RoutingEntry, WorkspaceRoutingSettings, Workspac
 export type * from '../../types/personal-workspace-routing'
 export const WORKSPACE_MEMORY_MAX_BYTES = 24 * 1024
 const SLUG = /^[a-zA-Z0-9_-]{1,128}$/
+// Directory protection is not a routing catalog: do not impose its 128-character limit.
+const DIRECTORY_SLUG = /^[a-zA-Z0-9_-]+$/
 const order = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0
 const line = (value: string, max: number): string => value.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, max)
 
@@ -113,35 +115,37 @@ async function routingReadBoundary(roots: RoutingReadRoots, indexRoot: string, c
   const privateWorkspaces: Array<{ root: string; project?: string }> = []
   const privateAliases: string[] = []
   for (const workspace of roots.workspaces) {
-    if (SLUG.test(workspace.slug)) {
-      const logical = join(indexRoot, workspace.slug)
-      const actual = await optionalRealpath(logical)
-      // Check both names: restricted workspace roots may themselves have been redirected.
-      const directories = [...new Set([logical, ...(actual ? [actual] : [])])]
-      if (!routingWorkspaceAllowed(workspace)) restricted.push(...directories)
-      if (context && workspace.id !== roots.currentWorkspaceId) {
-        for (const root of directories) {
-          const project = join(root, 'workspace-files')
-          privateWorkspaces.push({ root, ...(await isRealDirectory(project) ? { project } : {}) })
-        }
+    if (typeof workspace.slug !== 'string' || !DIRECTORY_SLUG.test(workspace.slug)) {
+      // Never guess ownership after path normalization of malformed index entries.
+      throw new RoutingPathError('记忆读取被拒绝：工作区目录索引格式无效，无法验证完整隔离边界。')
+    }
+    const logical = join(indexRoot, workspace.slug)
+    const actual = await optionalRealpath(logical)
+    // Check both names: restricted workspace roots may themselves have been redirected.
+    const directories = [...new Set([logical, ...(actual ? [actual] : [])])]
+    if (!routingWorkspaceAllowed(workspace)) restricted.push(...directories)
+    if (context && workspace.id !== roots.currentWorkspaceId) {
+      for (const root of directories) {
+        const project = join(root, 'workspace-files')
+        privateWorkspaces.push({ root, ...(await isRealDirectory(project) ? { project } : {}) })
       }
-      // A top-level private directory may itself be an alias outside the workspace.
-      // Do not let a separately configured local project reclassify that alias as public.
-      if (actual && (!routingWorkspaceAllowed(workspace) || (context && workspace.id !== roots.currentWorkspaceId))) {
-        let directory
-        try { directory = await opendir(actual) } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'ENOTDIR') throw error
-        }
-        if (directory) {
-          let count = 0
-          for await (const entry of directory) {
-            if (++count > 4096) throw new RoutingPathError('记忆读取被拒绝：工作区目录校验超过安全上限。') // No file contents.
-            if (!entry.isSymbolicLink() || (entry.name === 'workspace-files' && routingWorkspaceAllowed(workspace))) continue
-            const destination = await optionalRealpath(join(actual, entry.name))
-            if (!destination) continue
-            if (!routingWorkspaceAllowed(workspace)) restricted.push(destination)
-            else privateAliases.push(destination)
-          }
+    }
+    // A top-level private directory may itself be an alias outside the workspace.
+    // Do not let a separately configured local project reclassify that alias as public.
+    if (actual && (!routingWorkspaceAllowed(workspace) || (context && workspace.id !== roots.currentWorkspaceId))) {
+      let directory
+      try { directory = await opendir(actual) } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOTDIR') throw error
+      }
+      if (directory) {
+        let count = 0
+        for await (const entry of directory) {
+          if (++count > 4096) throw new RoutingPathError('记忆读取被拒绝：工作区目录校验超过安全上限。') // No file contents.
+          if (!entry.isSymbolicLink() || (entry.name === 'workspace-files' && routingWorkspaceAllowed(workspace))) continue
+          const destination = await optionalRealpath(join(actual, entry.name))
+          if (!destination) continue
+          if (!routingWorkspaceAllowed(workspace)) restricted.push(destination)
+          else privateAliases.push(destination)
         }
       }
     }

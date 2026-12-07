@@ -24,7 +24,7 @@
 - 未配置描述的工作区只提供 slug 和名称；不存在的配置条目不创建工作区。
 - 单行描述最多 500 字符，名称 120 字符，别名每项 80 字符、最多 16 项；别名去重并按固定字符序排序。
 - 目录排除当前工作区、`confined` 与未知的访问模式；普通、`read-write`、`read-only` 工作区可被按需读取。
-- 没有新增设置 UI；本实现不自动编辑任何正式设置文件。
+- 没有新增设置 UI；本实现不自动编辑任何正式设置文件。目录/提示、工具、建议和确认创建都只读主设置文件，不调用会写盘恢复的 `readJsonFileSafe`；不读取或提升 `.bak` / `.tmp`。主文件缺失保持关闭，不创建主文件；解析失败或根格式无效时拒绝操作，保留原文件及恢复文件。只有用户确认创建后的描述保存才写设置。
 
 ## 稳定目录与提示缓存
 
@@ -111,7 +111,7 @@
 ## 安全与持久化
 
 - 当前工作区为 confined 或未知访问模式时不注册工具、不注入目录；每次工具执行重新核验开关和工作区权限。
-- 只按目录中的实际 slug 查目标，不能用别名、绝对路径或 `..` 指定文件系统根。
+- 只按目录中的实际 slug 查目标，不能用别名、绝对路径或 `..` 指定文件系统根。路由目录对 slug 的 128 字符限制不用于保护集合：完整索引中的超长 confined/未知模式目录仍受保护。目录名格式不合法时整次文件读取 fail closed（包括 context-index），不跳过、不经 join 归一化猜测归属；这是安全优先的可用性取舍。
 - 文件名拒绝目录分隔符、绝对路径、`..`、控制字符和非 `.md` 扩展名。工作区根与 memory/.context 目录均须经 lstat 确认为真实目录，工作区根 realpath 不得重定向；最终文件 realpath 不得逃逸父目录。
 - 未设置 `projectRootPath` 的托管项目根固定为 `<slug>/workspace-files`，lstat 必须是真实目录，符号链接即拒绝，不把其指向的新位置重新当作可信根。
 - 本地项目根可独立于托管目录、可经显式配置的符号链接定位，但必须对**完整实时工作区索引**（不是过滤后的提示目录）校验 realpath：拒绝 confined/未知模式工作区目录及其实际目录、拒绝其配置项目根的 realpath 范围；拒绝当前会话工作区之外其他工作区的 memory、工作台、配置等私有范围。普通工作区真实的 `workspace-files` 项目区仍可作为项目根，不因它位于其他工作区而一律拒绝。
@@ -123,7 +123,7 @@
 ## 实现位置
 
 - 策略/路径/有界读：`personal-workspace-routing.ts`。
-- 私有状态：`personal-workspace-routing-state.ts`；确认后的描述设置写入：`personal-workspace-routing-settings.ts`。
+- 私有状态：`personal-workspace-routing-state.ts`；统一严格主设置读取与确认后的描述写入：`personal-workspace-routing-settings.ts`。
 - 会话与设置集成、IPC：`personal-workspace-routing-service.ts`。
 - Pi schema：`adapters/personal-workspace-routing-tools.ts`。
 - 共享横幅：`renderer/components/personal/PersonalWorkspaceMoveBanner.tsx`。

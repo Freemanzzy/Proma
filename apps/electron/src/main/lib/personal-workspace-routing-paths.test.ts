@@ -41,6 +41,23 @@ async function rejected(roots: RoutingReadRoots, file = 'context-index') {
 }
 
 describe('project root authorization (P1 regression)', () => {
+  for (const mode of ['confined', 'future-mode']) test(`directory protection includes a 129-character slug with ${mode} access`, async () => {
+    const { roots, target } = fixture()
+    const slug = 'x'.repeat(129)
+    roots.workspaces.push({ id: 'long-slug', slug, name: 'Long slug', externalAccess: mode })
+    target.projectRootPath = contextIndex(join(roots.workspacesRoot, slug, 'workspace-files'), 'PRIVATE')
+    expect(await rejected(roots)).toContain('受限')
+  })
+  test('malformed index slugs fail closed instead of being skipped or normalized', async () => {
+    const { root, roots, target } = fixture()
+    target.projectRootPath = contextIndex(join(root, 'ordinary-project'), 'Local index')
+    for (const slug of ['../outside', 'nested/slug', '', 'contains space']) {
+      const index = [...roots.workspaces, { id: 'malformed', slug, name: 'Bad index', externalAccess: 'confined' }]
+      const message = await rejected({ ...roots, workspaces: index })
+      expect(message).toContain('索引格式无效')
+      expect(message).not.toContain('outside')
+    }
+  })
   test('managed project root pointing at confined project is refused before trusting its realpath', async () => {
     const { roots } = fixture()
     rmSync(join(roots.workspace, 'workspace-files'), { recursive: true })

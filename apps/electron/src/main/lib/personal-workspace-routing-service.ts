@@ -1,21 +1,20 @@
 import type { AgentWorkspace } from '@proma/shared'
-import { saveRoutingWorkspaceDescription } from './personal-workspace-routing-settings'
+import { readRoutingSettings, saveRoutingWorkspaceDescription } from './personal-workspace-routing-settings'
 import { readRoutingState, writeRoutingState } from './personal-workspace-routing-state'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { getConfigDirName } from './config-paths'
 import { getAgentSessionMeta } from './agent-session-manager'
 import { getAgentWorkspace, listAgentWorkspaces, createAgentWorkspace } from './agent-workspace-manager'
-import { readJsonFileSafe } from './safe-file'
 import { getMainWindow } from './main-window-store'
-import { resolveRoutingSnapshot, resolveRoutingTarget, normalizeWorkspaceMoveRequest, findWorkspaceNameConflict, workspaceNameConflictMessage, hasPersistedFeishuOrigin, buildWorkspaceRoutingPrompt, proposeWorkspaceMove, readWorkspaceMemoryFile, resolveWorkspaceRoutingSettings, routingWorkspaceAllowed, suggestionInapplicable, type RoutingState, type WorkspaceMoveBanner, type WorkspaceMoveRequest } from './personal-workspace-routing'
+import { resolveRoutingSnapshot, resolveRoutingTarget, normalizeWorkspaceMoveRequest, findWorkspaceNameConflict, workspaceNameConflictMessage, hasPersistedFeishuOrigin, buildWorkspaceRoutingPrompt, proposeWorkspaceMove, readWorkspaceMemoryFile, routingWorkspaceAllowed, suggestionInapplicable, type RoutingState, type WorkspaceMoveBanner, type WorkspaceMoveRequest } from './personal-workspace-routing'
 
 import { PERSONAL_ROUTING_CHANNELS } from '../../types/personal-workspace-routing'
 
 const configRoot = () => join(homedir(), getConfigDirName())
 
 function settings() {
-  return resolveWorkspaceRoutingSettings(readJsonFileSafe<{ workspaceRouting?: unknown }>(join(configRoot(), 'personal-settings.json'))?.workspaceRouting)
+  return readRoutingSettings(join(configRoot(), 'personal-settings.json'))
 }
 function readState(sessionId: string): RoutingState | undefined { return readRoutingState(join(configRoot(), 'personal-workspace-routing'), sessionId) }
 function writeState(sessionId: string, state: RoutingState): void { writeRoutingState(join(configRoot(), 'personal-workspace-routing'), sessionId, state) }
