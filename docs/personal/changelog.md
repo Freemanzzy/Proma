@@ -2800,3 +2800,11 @@
 - **未做**（留维护会话）：引用修正、开启 `workspaceRouting`、改定时任务提示词；`95b759b6` 首尔 VPS 备份脚本路径需在下次运行前修正。
 - **以后**：RockMount 独立工作区迁移（用户决定以后做；`RM_ENGINE_ROOT` 与 `/opt/rockmount` 写死 `default/.../proma-feishu`，需新计划并同时改路径）。
 - 详见交接单 `install-result-2026-12-08.md`（含两份 `result.json` 路径）。
+
+## 2026-12-07: 安装 9d07519b 并完成工作区整理收尾
+
+- **安装**：install-result-2026-12-08（22:48–23:03，用户在场要求当晚执行，未在夜间窗口）。健康检查全部通过；17 个 LaunchAgent paused/resumed 成对，`com.rockmount.ops` 常驻未暂停；45 个定时任务 `lastSessionId` 装前装后一致。
+- **整理**：主计划 286 步 + 改名 3 步全部 completed；新建 `proma-personal`、`matthew-field`、`network`、`selection-research`，独立站显示名改为 Noirchauffeur；4 个定时任务改归属，其余 41 个 `workspaceId`/`lastSessionId` 不变。备份：`~/.proma/backups/workspace-reorg-2026-12-07T15-02-00-980Z-bFHHdW/`。
+- **收尾（维护会话，数据目录内，不属于仓库）**：7 份 MEMORY.md 增删条目与指针；默认工作区与项目根 AGENTS.md 中 Reddit 养号路径（用户同意）；两份 `.context/INDEX.md` 共 64 条路径改为新位置；`index-maintenance.py` 工作区清单扩到 10 个；迁移目录内 4 个文件的旧绝对路径；5 个定时任务提示词路径；`seoul-vps-backup` notes 随任务迁到 network。校验 `missing=0 memory_broken=0`，两份 check-index `missing=0`。
+- **路由开启**：`~/.proma/personal-settings.json` 写入 `workspaceRouting`（11 个工作区描述），用打包代码同一函数校验目录 10 项（confined 自动排除）。
+- **每周扫描**：定时任务 `003738f9`（周一 09:30），只出建议。
