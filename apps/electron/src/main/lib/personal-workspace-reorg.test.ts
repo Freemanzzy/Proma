@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import {
-  cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync,
+  cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync,
   rmSync, statSync, symlinkSync, writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, relative } from 'node:path'
+import { join, relative, win32 } from 'node:path'
 import type { AgentSessionMeta } from '@proma/shared'
 import {
   collectReorgSessionTree, parseWorkspaceReorgPlan, resolveReorgId, runWorkspaceReorg,
@@ -374,7 +374,7 @@ describe('automation and Feishu consistency', () => {
 })
 
 describe('file boundaries, backups, idempotency and interruption', () => {
-  test('rejects absolute paths, dot traversal, symlink ancestors/leaves, nested links and target overwrite', () => {
+  test('rejects absolute paths, dot traversal, symlink ancestors/leaves and target overwrite', () => {
     const { config, root, home } = fixture()
     write(join(root, 'default/workspace-files/project/a.md'), 'source')
     write(join(root, 'moonsay/workspace-files/existing/a.md'), 'target')
@@ -388,11 +388,124 @@ describe('file boundaries, backups, idempotency and interruption', () => {
       { from: 'default/workspace-files/../project', to: 'moonsay/ok' },
       { from: 'default/link', to: 'moonsay/ok' },
       { from: 'default/workspace-files/project/a.md', to: 'moonsay/link/a.md' },
-      { from: 'default/workspace-files/project', to: 'moonsay/workspace-files/new' },
       { from: 'default/workspace-files/project/a.md', to: 'moonsay/workspace-files/existing/a.md' },
     ]) expect(() => apply(config, { version: 1, files: [move] })).toThrow()
     expect(snapshot(config)).toEqual(before)
     expect(readFileSync(join(home, 'outside/secret.md'), 'utf8')).toBe('outside')
+  })
+  test('internal absolute links are renamed without dereference; warning/log counts all with at most 3 path-only examples', () => {
+    const { config, root, home } = fixture()
+    const secretTarget = join(home, 'absolute-target-private/data.dat')
+    write(secretTarget, 'external unchanged')
+    for (let i = 0; i < 5; i++) symlinkSync(secretTarget, join(root, 'default', ROOT_ID, `abs-${i}`))
+    // An external directory contains an unsafe relative link: it must NOT be traversed.
+    symlinkSync('../../outside', join(home, 'absolute-target-private/outside-relative'))
+    symlinkSync(join(home, 'absolute-target-private'), join(root, 'default', ROOT_ID, 'directory-link'))
+    symlinkSync(secretTarget, join(root, 'default', CHILD_ID, 'child-link'))
+    const plan: WorkspaceReorgPlan = { version: 1, sessions: [{ id: ROOT_ID, to: 'moonsay' }] }
+    const before = snapshot(config)
+    const dry = runWorkspaceReorg(plan, { configDir: config })
+    expect(snapshot(config)).toEqual(before)
+    expect(dry.warnings).toHaveLength(1)
+    expect(dry.warnings[0]).toContain('7 个符号链接')
+    const examples = JSON.parse(dry.warnings[0]!.split(': ')[1]!)
+    expect(examples).toHaveLength(3)
+    expect(examples).toEqual([0, 1, 2].map(i => `default/${ROOT_ID}/abs-${i}`))
+    expect(dry.warnings[0]).not.toContain('absolute-target-private')
+    const applied = apply(config, plan)
+    expect(applied.warnings).toEqual(dry.warnings)
+    expect(readlinkSync(join(root, 'moonsay', ROOT_ID, 'abs-0'))).toBe(secretTarget)
+    expect(lstatSync(join(root, 'moonsay', ROOT_ID, 'directory-link')).isSymbolicLink()).toBe(true)
+    expect(readFileSync(secretTarget, 'utf8')).toBe('external unchanged')
+    const log = load(join(applied.backupDir!, 'result.json'))
+    expect(log.warnings).toEqual(dry.warnings)
+    expect(JSON.stringify(log)).not.toContain('absolute-target-private')
+  })
+  test('internal relative links, directory aliases and relative chains remain valid inside the renamed tree', () => {
+    const { config, root } = fixture()
+    const project = join(root, 'default/workspace-files/project')
+    write(join(project, 'inner/data.md'), 'inside')
+    mkdirSync(join(project, 'sub'))
+    symlinkSync('../inner/data.md', join(project, 'sub/direct'))
+    symlinkSync('inner', join(project, 'alias'))
+    symlinkSync('../alias/data.md', join(project, 'sub/chained'))
+    symlinkSync('..', join(project, 'sub/back-to-root'))
+    const result = apply(config, { version: 1, files: [{ from: 'default/workspace-files/project', to: 'moonsay/workspace-files/renamed' }] })
+    const moved = join(root, 'moonsay/workspace-files/renamed')
+    expect(result.warnings[0]).toContain('4 个符号链接')
+    expect(readlinkSync(join(moved, 'sub/direct'))).toBe('../inner/data.md')
+    expect(readFileSync(join(moved, 'sub/direct'), 'utf8')).toBe('inside')
+    expect(readFileSync(join(moved, 'sub/chained'), 'utf8')).toBe('inside')
+    expect(readFileSync(join(moved, 'sub/back-to-root/inner/data.md'), 'utf8')).toBe('inside')
+  })
+  test('relative links cannot leave and re-enter the moving tree or resolve through absolute links', () => {
+    for (const kind of ['outside', 're-enter', 'absolute-chain', 'loop']) {
+      const { config, root, home } = fixture()
+      const project = join(root, 'default/workspace-files/project')
+      write(join(project, 'data.md'), 'inside')
+      write(join(home, 'private-external.dat'), 'outside')
+      if (kind === 'outside') symlinkSync('../private-external.dat', join(project, 'relative'))
+      if (kind === 're-enter') symlinkSync('../project/data.md', join(project, 'relative'))
+      if (kind === 'absolute-chain') {
+        symlinkSync(join(home, 'private-external.dat'), join(project, 'absolute'))
+        symlinkSync('absolute', join(project, 'relative'))
+      }
+      if (kind === 'loop') {
+        symlinkSync('second', join(project, 'relative'))
+        symlinkSync('relative', join(project, 'second'))
+      }
+      const before = snapshot(config)
+      let error: Error | undefined
+      try { apply(config, { version: 1, files: [{ from: 'default/workspace-files/project', to: 'moonsay/workspace-files/moved' }] }) }
+      catch (caught) { error = caught as Error }
+      expect(error?.message).toContain('内部相对符号链接')
+      expect(error?.message).not.toContain('private-external.dat')
+      expect(snapshot(config)).toEqual(before)
+    }
+  })
+  test('Windows relative-link checks recognize both separators before any outside filesystem lookup', () => {
+    // Compile the actual private functions with win32 path operations, not a port
+    // of their logic. No Windows filesystem or production data is accessed.
+    const source = readFileSync(join(import.meta.dir, 'personal-workspace-reorg.ts'), 'utf8')
+    const boundary = source.slice(source.indexOf('function inside('), source.indexOf('/** Reject all symlink path components'))
+    const check = source.slice(source.indexOf('function validateRelativeLink('), source.indexOf('/** rename moves link entries'))
+    const body = new Bun.Transpiler({ loader: 'ts' }).transformSync(`${boundary}\n${check}`)
+    const calls: string[] = []
+    const links = new Map<string, string>()
+    const make = new Function('relative', 'dirname', 'join', 'isAbsolute', 'sep', 'lstatSync', 'readlinkSync', `${body}; return validateRelativeLink;`)
+    const validate = make(win32.relative, win32.dirname, win32.join, win32.isAbsolute, '\\',
+      (path: string) => { calls.push(path); return { isSymbolicLink: () => links.has(path) } },
+      (path: string) => links.get(path)!) as (root: string, link: string, target: string) => void
+    const root = 'C:\\tree'
+    for (const target of ['../outside', '..\\outside', 'sub/../../outside', 'sub\\..\\..\\outside']) {
+      calls.length = 0
+      expect(() => validate(root, `${root}\\link`, target)).toThrow('被移动树外')
+      expect(calls.every(path => !win32.relative(root, path).startsWith('..'))).toBe(true)
+    }
+    for (const target of ['../outside', '..\\outside']) {
+      calls.length = 0
+      links.set(`${root}\\alias`, target)
+      expect(() => validate(root, `${root}\\link`, 'alias')).toThrow('被移动树外')
+      expect(calls).toEqual([`${root}\\alias`])
+    }
+    links.clear()
+    expect(() => validate(root, `${root}\\nested\\link`, '..\\data.md')).not.toThrow()
+    expect(() => validate(root, `${root}\\nested\\link`, '../data.md')).not.toThrow()
+  })
+  test('the moving root, its ancestors and target ancestors must still not be symlinks', () => {
+    const { config, root } = fixture()
+    const project = join(root, 'default/workspace-files/project')
+    write(join(project, 'data.md'))
+    symlinkSync(project, join(root, 'default/root-link'))
+    symlinkSync(join(root, 'default/workspace-files'), join(root, 'default/parent-link'))
+    symlinkSync(join(root, 'default/workspace-files'), join(root, 'moonsay/target-parent'))
+    const before = snapshot(config)
+    for (const move of [
+      { from: 'default/root-link', to: 'moonsay/new' },
+      { from: 'default/parent-link/project', to: 'moonsay/new' },
+      { from: 'default/workspace-files/project', to: 'moonsay/target-parent/new' },
+    ]) expect(() => apply(config, { version: 1, files: [move] })).toThrow('符号链接路径')
+    expect(snapshot(config)).toEqual(before)
   })
   test('rejects dangling target symlink and index temporary-file symlink', () => {
     const { config, root, home } = fixture()

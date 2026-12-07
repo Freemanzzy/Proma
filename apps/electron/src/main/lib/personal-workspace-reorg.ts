@@ -3,7 +3,7 @@
  */
 import {
   chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, closeSync,
-  readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync,
+  readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync,
 } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
@@ -179,18 +179,68 @@ function safePath(root: string, rel: string, allowRoot = false): string {
   }
   return target
 }
-function safeTree(path: string): void {
-  const st = maybeStat(path)
-  if (!st) return
-  if (st.isSymbolicLink()) throw new Error(`待移动目录包含符号链接: ${path}`)
-  if (st.isDirectory()) for (const entry of readdirSync(path)) safeTree(join(path, entry))
-  else if (!st.isFile()) throw new Error(`不支持的文件类型: ${path}`)
+interface InternalLinks { count: number; examples: string[] }
+/** Resolve only relative link components inside the moving root. Never inspect an
+ * absolute target or traverse above the root, even if '..' later re-enters it.
+ * A relative chain through an absolute link cannot be guaranteed relocatable.
+ */
+function validateRelativeLink(treeRoot: string, link: string, target: string): void {
+  const split = (value: string): string[] => value.split(sep === '\\' ? /[\\/]/ : '/')
+  const base = relative(treeRoot, dirname(link))
+  const stack = base ? split(base) : []
+  const pending = split(target)
+  let hops = 0
+  while (pending.length) {
+    const part = pending.shift()!
+    if (!part || part === '.') continue
+    if (part === '..') {
+      if (!stack.length) throw new Error(`内部相对符号链接指向被移动树外，移动后可能失效或改变指向: ${link}`)
+      stack.pop()
+      continue
+    }
+    const candidate = join(treeRoot, ...stack, part)
+    if (!inside(treeRoot, candidate)) throw new Error(`内部相对符号链接指向被移动树外，移动后可能失效或改变指向: ${link}`)
+    let st: ReturnType<typeof lstatSync> | undefined
+    try { st = lstatSync(candidate) } catch (error) {
+      if (!['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) {
+        throw new Error(`无法安全检查内部相对符号链接: ${link}`)
+      }
+    }
+    if (st?.isSymbolicLink()) {
+      if (++hops > 40) throw new Error(`内部相对符号链接循环或解析层数过多: ${link}`)
+      const next = readlinkSync(candidate)
+      if (isAbsolute(next)) throw new Error(`内部相对符号链接经绝对链接解析，无法保证移动后仍在树内: ${link}`)
+      pending.unshift(...split(next))
+    } else stack.push(part)
+  }
+}
+/** rename moves link entries without dereferencing them. Only descendants may be
+ * links; safePath still rejects a linked moving root and all parent components.
+ */
+function inspectMoveTree(treeRoot: string): InternalLinks {
+  const links: InternalLinks = { count: 0, examples: [] }
+  const visit = (path: string): void => {
+    const st = maybeStat(path)
+    if (!st) return
+    if (st.isSymbolicLink()) {
+      if (path === treeRoot) throw new Error(`被移动根不能是符号链接: ${path}`)
+      const target = readlinkSync(path)
+      if (!isAbsolute(target)) validateRelativeLink(treeRoot, path, target)
+      links.count++
+      if (links.examples.length < 3) links.examples.push(path)
+      return // In particular, never recurse into a linked directory.
+    }
+    if (st.isDirectory()) for (const entry of readdirSync(path).sort()) visit(join(path, entry))
+    else if (!st.isFile()) throw new Error(`不支持的文件类型: ${path}`)
+  }
+  visit(treeRoot)
+  return links
 }
 function nearestExisting(path: string): string {
   while (!maybeStat(path)) path = dirname(path)
   return path
 }
-function validateMove(root: string, from: string, to: string, allowMissing = false): void {
+function validateMove(root: string, from: string, to: string, allowMissing = false): InternalLinks {
   const src = safePath(root, from)
   const dst = safePath(root, to)
   if (from === to || inside(src, dst) || inside(dst, src)) throw new Error(`移动路径相同或互为祖先: ${from} → ${to}`)
@@ -198,15 +248,17 @@ function validateMove(root: string, from: string, to: string, allowMissing = fal
   const target = maybeStat(dst)
   if (source && target) throw new Error(`目标已存在，拒绝覆盖: ${to}`)
   if (!source && !target && !allowMissing) throw new Error(`源与目标均不存在: ${from}`)
-  safeTree(source ? src : dst)
+  const links = inspectMoveTree(source ? src : dst)
   if (source && statSync(src).dev !== statSync(nearestExisting(dirname(dst))).dev) throw new Error(`拒绝跨卷移动: ${from} → ${to}`)
+  return links
 }
-function validateSessionMove(root: string, from: string, to: string): void {
-  validateMove(root, from, to, true)
+function validateSessionMove(root: string, from: string, to: string): InternalLinks {
+  const links = validateMove(root, from, to, true)
   for (const path of [from, to]) {
     const st = maybeStat(safePath(root, path))
     if (st && !st.isDirectory()) throw new Error(`会话工作台不是目录: ${path}`)
   }
+  return links
 }
 function overlapping(a: string, b: string): boolean { return inside(a, b) || inside(b, a) }
 function assertNoOverlap(paths: string[]): void {
@@ -336,6 +388,12 @@ export function runWorkspaceReorg(input: unknown, options: WorkspaceReorgOptions
     safePath(root, workspace.slug)
   }
   const actions: Array<{ step: Step; execute: () => boolean | void }> = []
+  let internalLinkCount = 0
+  const internalLinkExamples: string[] = []
+  const collectInternalLinks = (links: InternalLinks): void => {
+    internalLinkCount += links.count
+    for (const path of links.examples) if (internalLinkExamples.length < 3) internalLinkExamples.push(relative(root, path).split(sep).join('/'))
+  }
   const mutableFiles = ['agent-sessions.json', 'agent-workspaces.json', 'automations.json']
   const guardJson = (file: string): string => {
     const path = safePath(config, file)
@@ -500,7 +558,7 @@ export function runWorkspaceReorg(input: unknown, options: WorkspaceReorgOptions
     const resumable = priorResults.some(prior => prior.steps.some(step => step.kind === 'session' && step.subject === session.id
       && step.from === from && step.to === to && (step.status === 'running' || step.status === 'completed')))
     if (from) {
-      validateSessionMove(root, from, to)
+      collectInternalLinks(validateSessionMove(root, from, to))
       if (!maybeStat(join(root, from)) && maybeStat(join(root, to)) && !resumable) {
         throw new Error(`目标工作台存在但没有对应迁移日志，拒绝接管: ${to}`)
       }
@@ -577,7 +635,7 @@ export function runWorkspaceReorg(input: unknown, options: WorkspaceReorgOptions
     // will materialize that source later in this very plan.
     validateFutureDestination(join(root, from), true)
     validateFutureDestination(join(root, to), true)
-    validateMove(root, from, to)
+    collectInternalLinks(validateMove(root, from, to))
     movePaths.push(join(root, from), join(root, to))
     add({ kind: 'file', from, to }, () => {
       validateMove(root, from, to)
@@ -626,6 +684,7 @@ export function runWorkspaceReorg(input: unknown, options: WorkspaceReorgOptions
   for (const [file, raw] of expected) {
     if (readFileSync(guardJson(file), 'utf8') !== raw) throw new Error(`预检期间索引被外部修改，已拒绝写入: ${file}`)
   }
+  if (internalLinkCount) result.warnings.push(`操作目录树内部含 ${internalLinkCount} 个符号链接；rename 不解引用。链接路径示例（最多 3 个，不含目标）: ${JSON.stringify(internalLinkExamples)}`)
   const print = options.print ?? (() => {})
   for (const mapping of result.workspaces) print(`工作区 ${mapping.alias} → ${mapping.workspace.slug} (${mapping.workspace.name})${mapping.created ? ' [创建]' : ' [复用]'}`)
   for (const step of result.steps) print(`[${step.id}] ${step.kind}: ${step.subject ?? ''}${step.from ? ` ${step.from}` : ''}${step.to ? ` → ${step.to}` : ''}`)
