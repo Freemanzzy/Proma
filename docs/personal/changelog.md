@@ -2718,3 +2718,14 @@
 - **夜间安装窗口**：maintenance.md §4 补“避开 02:00–02:55”（`daviena-buyer-1` 02:10、`xiong-buyer-1` 02:40，launchd 卸载期间到点的日历作业不补跑），作业数更新为 1 常驻 + 16 可暂停。
 - **backlog**：当前安装改为 `4adef405`；新增 #26（可选：`provider-request` 日志加缓存字段）、#27（委派检查点观察期）。
 - RockMount `com.rockmount.job.xiong-post` 12-07 09:45 `last exit code = 1`（安装前，与 Proma 无关），交 RockMount 侧排查。
+
+## 2026-12-07: 离线批量整理工作区工具（初版 6829cf89，第二轮内部链接修正）
+
+- 新增 `personal-workspace-reorg.ts` 与 `scripts/personal/workspace-reorg.ts`：版本 1 严格计划校验、默认 dry-run、显式 apply、运行进程/单实例锁检查、专项备份、原子索引写入、逐步日志和幂等恢复。仅限应用退出且其他写者不写入时，由外部维护者经用户同意执行；不是多文件事务。
+- 创建沿用上游名称派生 slug 与共享/本地 Skills 初始化语义，计划 slug 是别名；不主动生成 AGENTS/MEMORY。会话最小复刻委派树、工作台迁移及 cwd 绑定字段清理，并用独立 Bun 进程在相同临时 fixture 上对照真实上游 create/move。目标冲突、跨卷、移动根或父级的符号链接仍拒绝，不沿用上游删除目标/跨卷复制删除的行为。
+- 定时任务迁移连带 sourceAutomationId 历史、runHistory 与 lastSessionId 引用；只改归属和 updatedAt，保留索引版本、lastSessionId、会话模式及调度状态。离线同步匹配会话的飞书绑定并额外备份；不发网络请求，不改 Bot 默认工作区或其他平台绑定。
+- 第二轮按真实目录情况放宽 **rename 树内部**链接：绝对链接作为目录项保留，不解引用；相对链接逐组件及链检查，必须全程留在移动树内，离开后再进入、经绝对链接、循环/过深链均拒绝。内部链接汇总一条 warning，只记录数量与最多 3 个链接路径示例，不打印目标。safePath、根级 realpath/重叠/同卷检查不变；默认 Skills 复制仍拒绝模板链接。
+- `personal-workspace-reorg.test.ts` 当前 **49 pass / 0 fail**（初版 44 + 本轮 5），全量 `env -u PROMA_DEV_DATA_DIR_NAME bun test` 为 **1157 pass / 0 fail / 0 error**（159 文件）；六个包 `bun run typecheck` 与 CLI 单独类型检查通过。所有 apply 测试均为临时数据；未对真实数据执行 apply。初版首次全量因新 worktree 缺 Electron 测试运行时失败，校验缓存 zip SHA-256 后仅补齐 worktree 依赖，随后通过。
+- 初版 Codex CLI `0.173.0-alpha.4.1` 首审及两次复审共 8 项 P2 全部修复；最后两项“解析与并发快照同读”“创建日志须已开始”已由父会话复核逻辑成立，初版提交为 `6829cf89`。本轮内部链接变更另做隔离只读审查，首审 1 项 P2（Windows 同时支持两种分隔符），已修复初始/链式拆分并在每次 lstat 前复核树内边界；新增编译实际私有函数的 path.win32 无磁盘回归。针对性复审在本轮范围内未发现需修复问题，另做 13 项内存检查通过；未做 Windows 实盘或真实 apply 验证。
+- 真实计划只读 dry-run 通过：**286 步、1 条 warning、12 个内部链接**，仅显示 3 个链接路径示例；三份主索引 SHA-256 前后一致。完整输出及哈希核对仅保存在本机临时目录，不入库；未生成真实迁移备份或执行真实 apply。
+- 文档：同步更新 `workspace-reorg.md`，初版 `PERSONAL.md` 差异入口不变；按本轮明确授权仅修订此工具的本日条目，其他历史段落不变。不修改上游应用文件、版本号、AGENTS.md、长期记忆或真实用户数据；本轮单独提交，不推送、不合并，留给父会话验收。
