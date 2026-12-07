@@ -13,6 +13,7 @@ import { getWebRemoteChannelPolicy, getDeclaredWebRemoteChannels, type WebRemote
 import { readWebRemoteHistoryMedia, selectWebRemoteHistoryWindow } from './sdk-history-window'
 import { executeRemoteTerminal, REMOTE_TERMINAL_CALLS, REMOTE_TERMINAL_EVENTS, REMOTE_TERMINAL_RESYNC, remoteTerminalSession, remoteTerminalWorkspaceAllowed } from '../../personal-remote-terminal'
 import { getPersonalSessionUsage } from '../../personal-session-usage'
+import { PERSONAL_ROUTING_CHANNELS } from '../../../../types/personal-workspace-routing'
 
 const REQUEST_TIMEOUT_MS = 30_000
 const AGENT_SEND_ACCEPT_WINDOW_MS = 1_500
@@ -126,6 +127,7 @@ export interface WebRemotePathRoot { path: string; exact?: boolean }
 
 export interface WebRemoteScopeResolvers {
   getSessionMeta(sessionId: string): { workspaceId?: string } | undefined
+  getSessionMoveWorkspaceIds?(sessionId: string): Array<string | undefined>
   getTerminalSessionId?(terminalId: string): string | undefined
   getInteractionSessionId?(requestId: string): string | undefined
   listWorkspaces(): Array<{ id: string; slug: string; externalAccess?: string }>
@@ -552,12 +554,24 @@ export class WebRemoteIpcBridge {
         return this.deny(channel, 'sessionIds must be an array of at most 200 non-empty strings')
       }
     } else if (!this.scopeAllowed(policy, args)) return this.deny(channel, 'session/workspace is outside the allowed scope or missing')
+    if (channel === PERSONAL_ROUTING_CHANNELS.create) return this.deny(channel, '请在桌面端操作：新工作区尚未纳入手机授权范围。')
+    if (channel === 'agent:move-session-to-workspace') {
+      const target = stringByKeys(args, ['targetWorkspaceId'])
+      const sessionId = resolveSessionId(args, this.resolvers)
+      const sources = sessionId ? this.resolvers.getSessionMoveWorkspaceIds?.(sessionId) : undefined
+      if (!this.sessionAllowed(sessionId) || !this.workspaceAllowed(target) || !sources?.length || sources.some(id => !this.workspaceAllowed(id))) return this.deny(channel, 'source, target or delegated workspace is outside the allowed scope')
+    }
     if (!(await pathScopeAllowed(channel, args, this.resolvers))) return this.deny(channel, 'file path is outside the allowed workspace/session roots')
     if (policy.level === 'confirm' && !this.consumeConfirmation(client, channel, confirmToken)) return this.challenge(client, channel)
     return null
   }
 
   private filterResult(channel: string, value: unknown, args: unknown[]): unknown {
+    if (channel === PERSONAL_ROUTING_CHANNELS.get && value && typeof value === 'object') {
+      const suggestion = value as { targetWorkspaceId?: string; newWorkspace?: unknown; createdWorkspace?: unknown }
+      const uncreated = suggestion.newWorkspace && !suggestion.createdWorkspace && !suggestion.targetWorkspaceId
+      return this.sessionAllowed(resolveSessionId(args, this.resolvers)) && (uncreated || this.workspaceAllowed(suggestion.targetWorkspaceId)) ? value : null
+    }
     if (channel === 'agent:get-queued-messages-batch') {
       if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
       const requested = new Set(args[0] as string[])
@@ -606,6 +620,12 @@ export class WebRemoteIpcBridge {
       return Array.isArray(ids) && ids.length > 0 && ids.every(terminalId => typeof terminalId === 'string' && this.terminalAllowed('terminal:output', [{ terminalId }]))
     }
     if (REMOTE_TERMINAL_EVENTS.has(channel)) return this.terminalAllowed(channel, [value])
+    if (channel === PERSONAL_ROUTING_CHANNELS.changed) {
+      if (!value || typeof value !== 'object') return false
+      const event = value as { sessionId?: string; suggestion?: { targetWorkspaceId?: string; newWorkspace?: unknown; createdWorkspace?: unknown } | null }
+      const uncreated = event.suggestion?.newWorkspace && !event.suggestion.createdWorkspace && !event.suggestion.targetWorkspaceId
+      return this.sessionAllowed(event.sessionId) && (!event.suggestion || !!uncreated || this.workspaceAllowed(event.suggestion.targetWorkspaceId))
+    }
     if (channel === 'agent:session-metadata-changed') {
       if (!value || typeof value !== 'object') return false
       const change = value as { epoch?: unknown; sequence?: unknown; action?: unknown; workspaceId?: unknown; previousWorkspaceId?: unknown; session?: unknown }

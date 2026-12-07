@@ -11,6 +11,7 @@ import { getUserProfile } from './user-profile-service'
 import { getAgentWorkspaceBySlug, getProjectFilesPath, getWorkspaceMcpConfig, type WorkspaceMemoryGuidance } from './agent-workspace-manager'
 import { getConfigDir, getConfigDirName } from './config-paths'
 import { resolvePersonalSharedSkillsDir } from './personal-shared-skills'
+import { getPersonalWorkspaceRoutingPrompt } from './personal-workspace-routing-service'
 import { buildGitAttributionPromptSection, isGitAttributionEnabled } from './agent-git-attribution'
 import { getSettings } from './settings-service'
 import { hasRootProjectAgentsInstruction, type ProjectInstructionManifest } from './project-instruction-resolver'
@@ -144,6 +145,7 @@ export function buildSystemPrompt(ctx: SystemPromptContext): string {
     WORKFLOW_PROMPT,
     planningPrompt,
     egoBrowserPrompt,
+    getPersonalWorkspaceRoutingPrompt(ctx.sessionId),
     ctx.collaborationAvailable
       ? '## 协作\n独立并行探索或对抗审查才使用 \`collaboration\`；先建可见进度项，委派说明保持自包含，收敛结果后更新父任务。子会话不得继续委派。'
       : undefined,

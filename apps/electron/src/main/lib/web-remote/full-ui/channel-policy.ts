@@ -1,5 +1,6 @@
 import * as SharedTypes from '@proma/shared'
 import * as ElectronTypes from '../../../../types'
+import { PERSONAL_ROUTING_CHANNELS } from '../../../../types/personal-workspace-routing'
 import { UPDATER_IPC_CHANNELS } from '../../updater/updater-types'
 
 export type WebRemoteChannelLevel = 'read' | 'session' | 'workspace' | 'write' | 'confirm' | 'denied'
@@ -16,12 +17,17 @@ const EXPORTED_CHANNELS = new Set<string>([
   ...Object.entries(SharedTypes).filter(([name]) => name.endsWith('IPC_CHANNELS')).flatMap(([, value]) => channelValues(value)),
   ...Object.entries(ElectronTypes).filter(([name]) => name.endsWith('IPC_CHANNELS')).flatMap(([, value]) => channelValues(value)),
   ...channelValues(UPDATER_IPC_CHANNELS),
+  ...channelValues(PERSONAL_ROUTING_CHANNELS),
 ])
 
 const RUNTIME_LITERAL_CHANNELS = new Set(['agent:open-terminal', 'file:exists-batch', 'file:office-to-html', 'file:prepare-pdf-preview', 'file:read-binary-base64', 'file:resolve-and-read', 'file:resolve-html-preview-path', 'file:resolve-markdown-media', 'file:resolve-path', 'file:write-text', 'migration:open-data-folder', 'web-remote:admin-get', 'web-remote:admin-save', 'web-remote:admin-pair', 'web-remote:admin-revoke', 'web-remote:admin-push-test', 'web-remote:admin-push-delete', 'web-remote:list-session-terminals', 'web-remote:terminal-resync', 'web-remote:get-history-media', 'web-remote:get-session-entry-bindings'])
 
 /** Explicit reviewed table. Do not replace this with runtime regex inference. */
 export const WEB_REMOTE_CHANNEL_POLICY: Readonly<Record<string, WebRemoteChannelPolicyEntry>> = Object.freeze({
+  "agent:personal-workspace-move-create": { level: "confirm", scope: "session", rationale: "用户确认新建建议后复用创建逻辑；本轮手机端明确拒绝执行，须在桌面操作，避免扩大 allowlist。" },
+  "agent:personal-workspace-move-get": { level: "read", scope: "session", rationale: "只读授权会话的建议；目标工作区也须在允许范围内。" },
+  "agent:personal-workspace-move-dismiss": { level: "session", scope: "session", rationale: "仅保存当前授权会话留在原工作区的决定，不搬移文件。" },
+  "agent:personal-workspace-move-changed": { level: "read", scope: "session", rationale: "按会话与建议目标双重过滤，不泄露未授权工作区信息。" },
   "agent:open-terminal": { level: "denied", scope: "none", rationale: "手机不能新建终端。" },
   "web-remote:terminal-resync": { level: "session", scope: "session", rationale: "仅向发生背压的连接通知允许范围内终端 ID，主进程重新核验归属和访问模式；不含输出。" },
   "web-remote:list-session-terminals": { level: "session", scope: "session", rationale: "仅列出授权可写工作区会话的已有终端，不含输出。" },

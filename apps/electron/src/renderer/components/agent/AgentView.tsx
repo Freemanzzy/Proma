@@ -1,3 +1,4 @@
+import { PersonalWorkspaceMoveBanner } from '@/components/personal/PersonalWorkspaceMoveBanner'
 /**
  * AgentView — Agent 模式主视图容器
  *
@@ -3167,6 +3168,8 @@ export function AgentView({ sessionId, embedded = false }: AgentViewProps): Reac
 
         {/* ExitPlanMode 计划审批横幅 */}
         <ExitPlanModeBanner sessionId={sessionId} />
+
+        <PersonalWorkspaceMoveBanner sessionId={sessionId} busy={streaming || queuedMessages.length > 0} />
 
         {/* 输入区域 — 交互横幅显示时隐藏，由横幅替代 */}
         {!hasBannerOverlay && (

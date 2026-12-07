@@ -1355,6 +1355,9 @@ export class AgentOrchestrator {
           return { behavior: 'allow' as const }
         }
 
+        // Personal routing only reads memory or offers a user-confirmed UI suggestion.
+        if (toolName === 'workspace_memory' || toolName === 'suggest_workspace_move') return { behavior: 'allow' as const, updatedInput: input }
+
         // 终端元数据与已缓冲的输出可在计划阶段只读检查；创建、执行、打断或关闭 PTY 都属于可见的本地副作用。
         if (toolName === 'TerminalList' || toolName === 'TerminalRead') return { behavior: 'allow' as const, updatedInput: input }
         if (toolName.startsWith('Terminal') && currentMode === 'plan') {

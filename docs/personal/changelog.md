@@ -2718,3 +2718,26 @@
 - **夜间安装窗口**：maintenance.md §4 补“避开 02:00–02:55”（`daviena-buyer-1` 02:10、`xiong-buyer-1` 02:40，launchd 卸载期间到点的日历作业不补跑），作业数更新为 1 常驻 + 16 可暂停。
 - **backlog**：当前安装改为 `4adef405`；新增 #26（可选：`provider-request` 日志加缓存字段）、#27（委派检查点观察期）。
 - RockMount `com.rockmount.job.xiong-post` 12-07 09:45 `last exit code = 1`（安装前，与 Proma 无关），交 RockMount 侧排查。
+
+## 2026-12-07: 跨工作区只读记忆路由与用户确认搬移建议（功能分支）
+
+- **范围**：新增 `workspaceRouting` 个人设置（默认 false）、会话冻结目录、`workspace_memory` / `suggest_workspace_move` 两项 Pi 工具，以及桌面/手机共用建议横幅。不自动搬移，不改正式配置或用户记忆，不改上游数据格式/应用版本。
+- **缓存设计**：`agent-prompt-builder.ts` 仅增加个人版 hook；目录在首次启用的会话运行中保存为私有快照，后续轮次和重启不因工作区顺序/updatedAt/描述修改而变化。新设置/新增工作区由新会话接纳；用户搬移后重建快照。禁用、删除或 confined/未知模式变化即时过滤，安全优先。记忆正文只作为工具结果，不回填系统提示。
+- **安全**：只接受已授权实际 slug、memory 下单个 Markdown 文件或有效项目根的 context-index；realpath 与非阻塞普通文件检查、符号链接逃逸拒绝、单次 24 KiB 上限。workspace_memory 路径不存在时只报错，不创建目录。当前 confined 不注册工具/注入目录，confined/未知目标拒绝。Automation、委派子会话和飞书来源不出横幅；飞书桌面镜像不误判，离线/停用 Bot 的绑定也检查（不读凭据）。状态损坏 fail closed，异步读取不会复活已关闭横幅。
+- **搬移**：持久化 pending/dismissed/accepted，每会话一次；复用既有 busy 检查和 `moveAgentSessionToWorkspace`，更新会话列表、目标工作区/会话 Tab 与路径。手机新增 get/dismiss/changed 通道分别为 read/session/read（session scope）；读取与事件检查源/目标，既有 confirm 移动进一步核对实际委派子树的全部源工作区。
+- **实现与 hook**：主要逻辑均在 `personal-workspace-routing*.ts`、`adapters/personal-workspace-routing-tools.ts`、`types/personal-workspace-routing.ts`、`renderer/components/personal/PersonalWorkspaceMoveBanner.tsx`。上游 hook 位于 main/index、ipc、agent-prompt-builder、pi-builtin-tools、agent-orchestrator、agent-session-manager、preload、AgentView 与 Web Remote policy/gateway。
+- **验证**：`bun run typecheck` 全部包通过；`env -u PROMA_DEV_DATA_DIR_NAME bun test` **1129 pass / 0 fail / 0 error，160 files，3940 expect**（基线 1108，增加 21 项）；main/preload/web-preload/renderer 构建均通过。静态 IPC 分级 **468/468，100%**，不等同于已启动应用验收。首次新 worktree 的全量测试缺 Electron 二进制；仅补装该 worktree 的测试依赖后重跑通过，未修改 lockfile。
+- **未验收**：真实 provider 的连续 3 轮 cache_read/cacheWrite、实际桌面/手机横幅显示与点击搬移、busy 与重启体验仍由父会话在隔离 fixture 验证；本子任务没有启动开发实例或触碰安装版。Codex 独立审查留给父会话在合并前执行；本子任务未提交、推送或合并。
+- **文档**：新增 `docs/personal/workspace-routing.md`，在 `PERSONAL.md`「与上游的差异」登记。本记录为 append-only；未更新长期记忆（没有新的用户协作偏好/经验需要另立权威来源）。
+
+## 2026-12-07: 跨工作区路由第二轮——保守的新项目建议与确认创建
+
+- **新需求**：`suggest_workspace_move` 扩展互斥的 `workspace` / `newWorkspace: { name, description }`，必须二选一。名称/描述去首尾空白、分别限制 40/120 字；名称按大小写不敏感方式检查冲突，冲突只向模型提示使用已有项目，不弹新建横幅。一次性问答、通用知识、意图不明确都不建议新建，需有明确客户/品牌/项目名和持续推进意图。
+- **缓存**：保守路由指示也以 `instructions` 存入会话快照；第一轮旧快照只补该字段一次，不重算目录。没有其他工作区时，启用状态仍提供新项目建议原则；关闭和 confined 不注入。
+- **确认流程**：新增个人版 create-preparation IPC，桌面点击“新建并移过去”后复用 `createAgentWorkspace({ name })`，只传名称、不继承访问模式或项目根；先持久化真实 ID/slug，再使用既有 `writeTextFileAtomic` 保存描述，最后 renderer 调用原移动 API。默认目标可写，非默认可写目标拒绝移动。未知个人设置、其他工作区、别名均保留。
+- **失败与并发**：每会话创建请求合并，持久化已建引用使重试复用同一工作区。后续写设置或移动失败时可见报错，已建工作区保留、项目列表刷新；不回滚删除。创建前后检查忙碌/来源变化，关闭建议与创建并发时不继续写描述/移动。新项目建议同样遵守 dismissed/accepted 终态。
+- **手机选择**：新 preparation 通道登记 `confirm/session`，现有 `agent:create-workspace` 与 move 的 confirm 策略不变；本轮新建工作流明确仅桌面执行。手机能看建议和留在原处，创建按钮禁用并说明“请在桌面端操作”，gateway 即使收到直接调用也拒绝。原因是新工作区不在原 allowlist，不自动扩大授权。
+- **小修**：将 `getAgentSessionMoveWorkspaceIds` 移到原迁移 JSDoc 之前，保证注释仍附于 `moveSessionToWorkspace`。
+- **文件**：新增 `personal-workspace-routing-settings.ts` 与 `personal-workspace-routing-new-project.test.ts`；其余改动集中于既有个人版路由模块、types、Pi schema、preload、共享横幅与远程策略。更新 `workspace-routing.md`、PERSONAL 差异条目；报告末尾追加第二轮。
+- **验证**：`bun run typecheck` 六包通过；`env -u PROMA_DEV_DATA_DIR_NAME bun test` **1144 pass / 0 fail / 0 error，161 files，4015 expect**（比第一轮 +15；比初始基线 +36）。main/preload/web-preload/renderer 四项构建通过；静态 IPC 分级 **469/469，100%**；`git diff --check` 通过。新测试覆盖互斥参数、长度、大小写冲突、设置保留/失败、真实 slug、默认访问模式、部分完成重试、并发关闭、冻结指示与手机边界。
+- **待验收**：实际桌面新建/设置/搬移、失败恢复、手机展示及模型保守判断、真实 provider cacheRead 仍留给父会话；未启动开发/安装实例。仍无提交、推送、合并或正式数据/设置改动，独立审查由父会话完成。

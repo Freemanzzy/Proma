@@ -902,6 +902,13 @@ function moveSessionWorkspaceDir(session: AgentSessionMeta, targetWorkspaceSlug:
   console.log(`[Agent 会话] 已移动工作目录: ${srcDir} → ${destDir}`)
 }
 
+/** Remote confirmation must authorize the same delegated tree that will actually move. */
+export function getAgentSessionMoveWorkspaceIds(sessionId: string): Array<string | undefined> {
+  const sessions = readIndex().sessions
+  const ids = collectSessionTreeIds(sessions, sessionId)
+  return sessions.filter(session => ids.has(session.id)).map(session => session.workspaceId)
+}
+
 /**
  * 迁移 Agent 会话到另一个工作区
  *

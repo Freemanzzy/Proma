@@ -767,3 +767,115 @@ describe('personal terminal bridge authorization', () => {
     } finally { execute.mockRestore(); ws.emit('close', 1000, Buffer.from('')) }
   })
 })
+
+describe('personal workspace routing remote boundaries', () => {
+  const workspaces = [{ id: 'ws-1', slug: 'one' }, { id: 'ws-2', slug: 'two' }, { id: 'ws-3', slug: 'three' }]
+  const routingResolvers = {
+    getSessionMeta: (id: string) => id === 's-1' ? { workspaceId: 'ws-1' } : id === 's-2' ? { workspaceId: 'ws-2' } : undefined,
+    listWorkspaces: () => workspaces,
+    getSessionMoveWorkspaceIds: () => ['ws-1'],
+  }
+  const suggestion = { sessionId: 's-1', workspace: 'two', reason: 'Topic', status: 'pending', targetWorkspaceId: 'ws-2', targetWorkspaceName: 'Two' }
+  test('all three routing channels declared and classified; move stays confirm', () => {
+    for (const channel of ['agent:personal-workspace-move-get', 'agent:personal-workspace-move-dismiss', 'agent:personal-workspace-move-changed']) expect(getDeclaredWebRemoteChannels()).toContain(channel)
+    expect(getWebRemoteChannelPolicy('agent:personal-workspace-move-get')).toMatchObject({ level: 'read', scope: 'session' })
+    expect(getWebRemoteChannelPolicy('agent:personal-workspace-move-changed')).toMatchObject({ level: 'read', scope: 'session' })
+    expect(getWebRemoteChannelPolicy('agent:personal-workspace-move-dismiss')).toMatchObject({ level: 'session', scope: 'session' })
+    expect(getWebRemoteChannelPolicy('agent:move-session-to-workspace')?.level).toBe('confirm')
+  })
+  test('get/event hide unauthorized target; dismiss scopes to session; allowed mobile sees banner', async () => {
+    const bridge = new WebRemoteIpcBridge({ allowedWorkspaceIds: ['ws-1'] }, routingResolvers)
+    bridge.registerInvoke('agent:personal-workspace-move-get', async () => suggestion)
+    bridge.registerInvoke('agent:personal-workspace-move-dismiss', async () => ({ saved: true }))
+    const ws = client(bridge)
+    expect((await invoke(ws, 'agent:personal-workspace-move-get', [{ sessionId: 's-1' }])).value).toBeNull()
+    expect((await invoke(ws, 'agent:personal-workspace-move-get', [{ sessionId: 's-2' }])).error.denied).toBe(true)
+    expect((await invoke(ws, 'agent:personal-workspace-move-dismiss', [{ sessionId: 's-2' }])).error.denied).toBe(true)
+    expect((await invoke(ws, 'agent:personal-workspace-move-dismiss', [{ sessionId: 's-1' }])).value).toEqual({ saved: true })
+    const before = ws.sent.length
+    ;(bridge as any).broadcast('agent:personal-workspace-move-changed', { sessionId: 's-1', suggestion })
+    ;(bridge as any).broadcast('agent:personal-workspace-move-changed', { sessionId: 's-2', suggestion: null })
+    expect(ws.sent).toHaveLength(before)
+    ;(bridge as any).broadcast('agent:personal-workspace-move-changed', { sessionId: 's-1', suggestion: null })
+    expect(JSON.parse(ws.sent.at(-1)!).value).toEqual({ sessionId: 's-1', suggestion: null })
+    ws.emit('close', 1000, Buffer.from('test complete'))
+    const allowed = new WebRemoteIpcBridge({ allowedWorkspaceIds: ['ws-1', 'ws-2'] }, routingResolvers)
+    allowed.registerInvoke('agent:personal-workspace-move-get', async () => suggestion)
+    const phone = client(allowed)
+    expect((await invoke(phone, 'agent:personal-workspace-move-get', [{ sessionId: 's-1' }])).value).toEqual(suggestion)
+    const offset = phone.sent.length
+    ;(allowed as any).broadcast('agent:personal-workspace-move-changed', { sessionId: 's-1', suggestion })
+    expect(phone.sent.slice(offset).map(v => JSON.parse(v)).filter(v => v.type === 'event')[0].value.suggestion).toEqual(suggestion)
+    phone.emit('close', 1000, Buffer.from('test complete'))
+  })
+  test('existing move requires authorized source, target and all descendants before one-time confirmation', async () => {
+    let children = ['ws-1']
+    let calls = 0
+    const bridge = new WebRemoteIpcBridge({ allowedWorkspaceIds: ['ws-1', 'ws-2'] }, { ...routingResolvers, getSessionMoveWorkspaceIds: () => children })
+    bridge.registerInvoke('agent:move-session-to-workspace', async () => { calls++; return { moved: true } })
+    const ws = client(bridge)
+    expect((await invoke(ws, 'agent:move-session-to-workspace', [{ sessionId: 's-1', targetWorkspaceId: 'ws-3' }])).error.denied).toBe(true)
+    expect((await invoke(ws, 'agent:move-session-to-workspace', [{ sessionId: 'missing', targetWorkspaceId: 'ws-1', workspaceId: 'ws-1' }])).error.denied).toBe(true)
+    children = ['ws-1', 'ws-3']
+    expect((await invoke(ws, 'agent:move-session-to-workspace', [{ sessionId: 's-1', targetWorkspaceId: 'ws-2' }])).error.denied).toBe(true)
+    expect(calls).toBe(0)
+    children = ['ws-1']
+    const args = [{ sessionId: 's-1', targetWorkspaceId: 'ws-2' }]
+    const challenge = await invoke(ws, 'agent:move-session-to-workspace', args)
+    expect(challenge.error.needsConfirm).toBe(true)
+    expect((await invoke(ws, 'agent:move-session-to-workspace', args, { confirmToken: challenge.error.token })).value).toEqual({ moved: true })
+    expect(calls).toBe(1)
+    expect((await invoke(ws, 'agent:move-session-to-workspace', args, { confirmToken: challenge.error.token })).error.needsConfirm).toBe(true)
+    ws.emit('close', 1000, Buffer.from('test complete'))
+  })
+})
+
+test('routing get rechecks source authorization after an asynchronous handler', async () => {
+  let workspaceId = 'ws-1'
+  const bridge = new WebRemoteIpcBridge({ allowedWorkspaceIds: ['ws-1', 'ws-2'] }, {
+    getSessionMeta: () => ({ workspaceId }),
+    listWorkspaces: () => [{ id: 'ws-1', slug: 'one' }, { id: 'ws-2', slug: 'two' }, { id: 'ws-3', slug: 'three' }],
+  })
+  bridge.registerInvoke('agent:personal-workspace-move-get', async () => {
+    workspaceId = 'ws-3'
+    return { sessionId: 's-1', targetWorkspaceId: 'ws-2', reason: 'Do not disclose after move' }
+  })
+  const ws = client(bridge)
+  expect((await invoke(ws, 'agent:personal-workspace-move-get', [{ sessionId: 's-1' }])).value).toBeNull()
+  ws.emit('close', 1000, Buffer.from('test complete'))
+})
+
+describe('new workspace suggestion on mobile', () => {
+  const resolvers = { getSessionMeta: (id: string) => ({ workspaceId: id === 'allowed-session' ? 'source' : 'private' }), listWorkspaces: () => [{ id: 'source', slug: 'source' }, { id: 'private', slug: 'private' }, { id: 'created', slug: 'created' }] }
+  const proposal = { sessionId: 'allowed-session', newWorkspace: { name: 'New Brand', description: 'Long-term project' }, reason: 'ongoing', status: 'pending', targetWorkspaceName: 'New Brand' }
+  test('authorized mobile sees an uncreated proposal; created unauthorized target and other source stay hidden', async () => {
+    const bridge = new WebRemoteIpcBridge({ allowedWorkspaceIds: ['source'] }, resolvers)
+    let value: unknown = proposal
+    bridge.registerInvoke('agent:personal-workspace-move-get', async () => value)
+    const ws = client(bridge)
+    expect((await invoke(ws, 'agent:personal-workspace-move-get', [{ sessionId: 'allowed-session' }])).value).toEqual(proposal)
+    expect((await invoke(ws, 'agent:personal-workspace-move-get', [{ sessionId: 'private-session' }])).error.denied).toBe(true)
+    ;(bridge as any).broadcast('agent:personal-workspace-move-changed', { sessionId: 'allowed-session', suggestion: proposal })
+    expect(JSON.parse(ws.sent.at(-1)!).value.suggestion).toEqual(proposal)
+    const before = ws.sent.length
+    value = { ...proposal, targetWorkspaceId: 'created', createdWorkspace: { id: 'created', slug: 'created', name: 'New Brand' } }
+    ;(bridge as any).broadcast('agent:personal-workspace-move-changed', { sessionId: 'allowed-session', suggestion: value })
+    expect(ws.sent).toHaveLength(before)
+    expect((await invoke(ws, 'agent:personal-workspace-move-get', [{ sessionId: 'allowed-session' }])).value).toBeNull()
+    ws.emit('close', 1000, Buffer.from('test complete'))
+  })
+  test('creation stays confirm-classified but this workflow explicitly requires desktop; generic create policy unchanged', async () => {
+    expect(getDeclaredWebRemoteChannels()).toContain('agent:personal-workspace-move-create')
+    expect(getWebRemoteChannelPolicy('agent:personal-workspace-move-create')).toMatchObject({ level: 'confirm', scope: 'session' })
+    expect(getWebRemoteChannelPolicy('agent:create-workspace')).toMatchObject({ level: 'confirm', scope: 'none' })
+    const bridge = new WebRemoteIpcBridge({ allowedWorkspaceIds: ['source'] }, resolvers)
+    let calls = 0
+    bridge.registerInvoke('agent:personal-workspace-move-create', async () => { calls++; return { id: 'created' } })
+    const ws = client(bridge)
+    const result = await invoke(ws, 'agent:personal-workspace-move-create', [{ sessionId: 'allowed-session' }])
+    expect(result.error.denied).toBe(true)
+    expect(result.error.reason).toContain('请在桌面端操作')
+    expect(calls).toBe(0)
+    ws.emit('close', 1000, Buffer.from('test complete'))
+  })
+})

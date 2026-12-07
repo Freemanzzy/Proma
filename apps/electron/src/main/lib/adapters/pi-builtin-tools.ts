@@ -43,6 +43,8 @@ import { fetchInstallerManifest, findInstallerSource } from '../installer-manife
 import { shouldOfferWindowsShellInstaller } from './windows-shell-installer'
 import { buildPiCollaborationTools } from '../agent-collaboration-tools'
 import { buildEgoBrowserTools } from './pi-ego-browser-tool'
+import { buildPersonalWorkspaceRoutingTools } from './personal-workspace-routing-tools'
+import { getPersonalRoutingDirectory, personalReadWorkspaceMemory, personalRoutingToolsEnabled, suggestPersonalWorkspaceMove } from '../personal-workspace-routing-service'
 import { serializePiToolResultPayload } from './pi-tool-result-json'
 import { configureWorkspaceMcp, listWorkspaceMcpServers } from '../mcp-configuration-service'
 import { getVisionRelayRouteLabel, inspectImageWithVisionRelay, isVisionRelayConfigured, isVisionRelayEligibleForModel } from '../vision-relay-service'
@@ -1211,6 +1213,12 @@ export async function buildPiBuiltinTools(
   ctx: PiBuiltinToolsContext,
 ): Promise<PiBuiltinToolsResult> {
   const tools: ToolDefinition[] = []
+  tools.push(...buildPersonalWorkspaceRoutingTools(sdk, {
+    enabled: () => personalRoutingToolsEnabled(ctx.sessionId),
+    list: () => getPersonalRoutingDirectory(ctx.sessionId),
+    read: (workspace, file) => personalReadWorkspaceMemory(ctx.sessionId, workspace, file),
+    suggest: (request) => suggestPersonalWorkspaceMove(ctx.sessionId, request, ctx.triggeredBy),
+  }))
 
   // MCP 管理通过受控工具写入并验证；不要求 Agent 直接编辑 mcp.json。
   try {
