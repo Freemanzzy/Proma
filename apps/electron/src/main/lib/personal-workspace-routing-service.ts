@@ -47,7 +47,12 @@ function target(sessionId: string, slug: string) {
 export async function personalReadWorkspaceMemory(sessionId: string, slug: string, file?: string): Promise<string> {
   const workspace = target(sessionId, slug)
   const root = join(configRoot(), 'agent-workspaces', workspace.slug)
-  return readWorkspaceMemoryFile({ workspace: root, project: workspace.projectRootPath ?? join(root, 'workspace-files') }, file)
+  return readWorkspaceMemoryFile({
+    workspace: root,
+    workspacesRoot: join(configRoot(), 'agent-workspaces'),
+    currentWorkspaceId: context(sessionId).workspace.id,
+    workspaces: listAgentWorkspaces(),
+  }, file)
 }
 async function eligible(sessionId: string, triggeredBy?: string): Promise<boolean> {
   const { session } = context(sessionId)

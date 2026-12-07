@@ -1,4 +1,4 @@
-export interface RoutingWorkspace { id: string; slug: string; name: string; externalAccess?: string }
+export interface RoutingWorkspace { id: string; slug: string; name: string; externalAccess?: string; projectRootPath?: string }
 export interface RoutingEntry { slug: string; name: string; description?: string; aliases?: string[] }
 export interface WorkspaceRoutingSettings {
   enabled: boolean

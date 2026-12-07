@@ -1,6 +1,6 @@
 /** Isolated service integration: all app identity/manager dependencies are synthetic. */
 import { expect, mock } from 'bun:test'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, realpathSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, realpathSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import * as os from 'node:os'
@@ -57,6 +57,23 @@ try {
   const memory = join(config, 'agent-workspaces', 'moon', 'memory')
   mkdirSync(memory, { recursive: true }); writeFileSync(join(memory, 'MEMORY.md'), 'Memory body: user data only')
   expect(await service.personalReadWorkspaceMemory('s', 'moon')).toBe('Memory body: user data only')
+  // Real service must pass the full live index, not its confined-filtered prompt directory.
+  const managedProject = join(config, 'agent-workspaces', 'moon', 'workspace-files')
+  const privateProject = join(config, 'agent-workspaces', 'client', 'workspace-files')
+  mkdirSync(join(privateProject, '.context'), { recursive: true })
+  writeFileSync(join(privateProject, '.context', 'INDEX.md'), 'PRIVATE CONTEXT')
+  symlinkSync(privateProject, managedProject)
+  await expect(service.personalReadWorkspaceMemory('s', 'moon', 'context-index')).rejects.toThrow('托管项目根')
+  rmSync(managedProject)
+  const localProject = join(home, 'ordinary-local-project')
+  mkdirSync(join(localProject, '.context'), { recursive: true })
+  writeFileSync(join(localProject, '.context', 'INDEX.md'), 'Local Context')
+  spaces.find(w => w.id === 'moon')!.projectRootPath = localProject
+  expect(await service.personalReadWorkspaceMemory('s', 'moon', 'context-index')).toBe('Local Context')
+  spaces.find(w => w.id === 'client')!.projectRootPath = localProject
+  await expect(service.personalReadWorkspaceMemory('s', 'moon', 'context-index')).rejects.toThrow('受限')
+  delete spaces.find(w => w.id === 'moon')!.projectRootPath
+  delete spaces.find(w => w.id === 'client')!.projectRootPath
   expect(existsSync(statePath)).toBe(false)
   const prompt = service.getPersonalWorkspaceRoutingPrompt('s')
   expect(prompt).toContain('Brand GEO')

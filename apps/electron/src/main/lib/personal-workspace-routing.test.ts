@@ -14,7 +14,7 @@ function fixture() {
   writeFileSync(join(workspace, 'memory', 'MEMORY.md'), 'Moon index')
   writeFileSync(join(workspace, 'memory', 'geo.md'), 'GEO detail')
   writeFileSync(join(project, '.context', 'INDEX.md'), 'Context index')
-  return { root, workspace, project }
+  return { root, workspace, project, workspacesRoot: root, currentWorkspaceId: 'default', workspaces: [{ id: 'default', slug: 'default', name: 'Default' }, { id: 'moon', slug: 'moon', name: 'Moon' }] }
 }
 afterEach(() => { for (const path of folders.splice(0)) rmSync(path, { recursive: true, force: true }) })
 const workspaces: RoutingWorkspace[] = [

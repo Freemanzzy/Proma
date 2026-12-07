@@ -1,5 +1,5 @@
 /** Pure routing policy. Never inject recalled file bodies into the system prompt. */
-import { open, realpath, readdir } from 'node:fs/promises'
+import { open, realpath, readdir, lstat, opendir } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { isAbsolute, join, relative, win32 } from 'node:path'
 
@@ -85,27 +85,126 @@ function within(root: string, file: string): boolean {
   const rel = relative(root, file)
   return rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('../') && !rel.startsWith('..\\'))
 }
-/** Strict basename-only memory access; both parent and leaf must remain inside their original trusted roots. */
-export async function readWorkspaceMemoryFile(roots: { workspace: string; project: string }, file = 'MEMORY.md'): Promise<string> {
+export interface RoutingReadRoots {
+  workspace: string
+  workspacesRoot: string
+  currentWorkspaceId: string
+  /** Full live index, including confined/unknown entries, never the filtered prompt directory. */
+  workspaces: RoutingWorkspace[]
+}
+class RoutingPathError extends Error {}
+const deniedPath = () => new RoutingPathError('记忆读取被拒绝：路径位于受限或其他工作区的私有目录。')
+
+async function optionalRealpath(path: string): Promise<string | undefined> {
+  try { return await realpath(path) } catch (error) {
+    // Missing indexed workspaces/projects cannot expose contents. Other failures are fail-closed.
+    if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) return undefined
+    throw error
+  }
+}
+async function isRealDirectory(path: string): Promise<boolean> {
+  try { const info = await lstat(path); return info.isDirectory() && !info.isSymbolicLink() } catch (error) {
+    if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) return false
+    throw error
+  }
+}
+async function routingReadBoundary(roots: RoutingReadRoots, indexRoot: string, context: boolean) {
+  const restricted: string[] = []
+  const privateWorkspaces: Array<{ root: string; project?: string }> = []
+  const privateAliases: string[] = []
+  for (const workspace of roots.workspaces) {
+    if (SLUG.test(workspace.slug)) {
+      const logical = join(indexRoot, workspace.slug)
+      const actual = await optionalRealpath(logical)
+      // Check both names: restricted workspace roots may themselves have been redirected.
+      const directories = [...new Set([logical, ...(actual ? [actual] : [])])]
+      if (!routingWorkspaceAllowed(workspace)) restricted.push(...directories)
+      if (context && workspace.id !== roots.currentWorkspaceId) {
+        for (const root of directories) {
+          const project = join(root, 'workspace-files')
+          privateWorkspaces.push({ root, ...(await isRealDirectory(project) ? { project } : {}) })
+        }
+      }
+      // A top-level private directory may itself be an alias outside the workspace.
+      // Do not let a separately configured local project reclassify that alias as public.
+      if (actual && (!routingWorkspaceAllowed(workspace) || (context && workspace.id !== roots.currentWorkspaceId))) {
+        let directory
+        try { directory = await opendir(actual) } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOTDIR') throw error
+        }
+        if (directory) {
+          let count = 0
+          for await (const entry of directory) {
+            if (++count > 4096) throw new RoutingPathError('记忆读取被拒绝：工作区目录校验超过安全上限。') // No file contents.
+            if (!entry.isSymbolicLink() || (entry.name === 'workspace-files' && routingWorkspaceAllowed(workspace))) continue
+            const destination = await optionalRealpath(join(actual, entry.name))
+            if (!destination) continue
+            if (!routingWorkspaceAllowed(workspace)) restricted.push(destination)
+            else privateAliases.push(destination)
+          }
+        }
+      }
+    }
+    if (!routingWorkspaceAllowed(workspace) && workspace.projectRootPath !== undefined) {
+      if (typeof workspace.projectRootPath !== 'string' || !isAbsolute(workspace.projectRootPath)) throw deniedPath()
+      const project = await optionalRealpath(workspace.projectRootPath)
+      if (project) restricted.push(project)
+    }
+  }
+  return (path: string): void => {
+    if (restricted.some(root => within(root, path))) throw deniedPath()
+    // A local project root is not authority to reinterpret another workspace's memory,
+    // session workbenches, config, etc. as project Context. Its real managed project is public here.
+    if (context && (privateAliases.some(root => within(root, path)) || privateWorkspaces.some(({ root, project }) => within(root, path) && (!project || !within(project, path))))) throw deniedPath()
+  }
+}
+
+/** Strict basename-only access. Root authorization precedes trusting any realpath result. */
+export async function readWorkspaceMemoryFile(roots: RoutingReadRoots, file = 'MEMORY.md'): Promise<string> {
   if (typeof file !== 'string' || !file || file.includes('..') || isAbsolute(file) || win32.isAbsolute(file) || /[/\\\x00-\x1f\x7f]/.test(file) || (file !== 'context-index' && !file.endsWith('.md'))) throw new Error('file 只能是 memory 下的 .md 文件名或 context-index。')
-  const workspaceRoot = await realpath(roots.workspace)
-  // Reject a redirected workspace root, rather than trusting a symlink to another workspace.
-  if (workspaceRoot !== roots.workspace) throw new Error('工作区根目录不能是符号链接。')
-  const context = file === 'context-index'
-  const trustedRoot = context ? await realpath(roots.project) : workspaceRoot
-  const parent = join(context ? roots.project : roots.workspace, context ? '.context' : 'memory')
-  const parentReal = await realpath(parent)
-  const expectedParent = join(trustedRoot, context ? '.context' : 'memory')
-  if (!within(trustedRoot, parentReal) || parentReal !== expectedParent) throw new Error('记忆目录越界或被符号链接重定向。')
-  const target = await realpath(join(parent, context ? 'INDEX.md' : file))
-  if (!within(parentReal, target)) throw new Error('记忆文件符号链接越界。')
-  const handle = await open(target, constants.O_RDONLY | constants.O_NONBLOCK | (constants.O_NOFOLLOW ?? 0))
   try {
-    if (!(await handle.stat()).isFile()) throw new Error('目标不是普通文件。')
-    const buffer = Buffer.alloc(WORKSPACE_MEMORY_MAX_BYTES + 1)
-    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
-    return limitRoutingOutput(buffer.subarray(0, bytesRead).toString('utf8'))
-  } finally { await handle.close() }
+    if (!await isRealDirectory(roots.workspace)) throw new RoutingPathError('工作区根目录不能是符号链接，且必须是真实目录。')
+    const workspaceRoot = await realpath(roots.workspace)
+    if (workspaceRoot !== roots.workspace) throw new RoutingPathError('工作区根目录不能是符号链接。')
+    const indexRoot = await realpath(roots.workspacesRoot)
+    const workspace = roots.workspaces.find(w => SLUG.test(w.slug) && join(indexRoot, w.slug) === workspaceRoot)
+    const current = roots.workspaces.find(w => w.id === roots.currentWorkspaceId)
+    if (!workspace || !current || !routingWorkspaceAllowed(workspace) || !routingWorkspaceAllowed(current)) throw deniedPath()
+    const context = file === 'context-index'
+    const assertBoundary = await routingReadBoundary(roots, indexRoot, context)
+    const localProject = workspace.projectRootPath !== undefined
+    const project = workspace.projectRootPath ?? join(workspaceRoot, 'workspace-files')
+    let trustedRoot = workspaceRoot
+    if (context) {
+      if (localProject) {
+        if (typeof workspace.projectRootPath !== 'string' || !isAbsolute(workspace.projectRootPath)) throw deniedPath()
+      } else if (!await isRealDirectory(project)) {
+        throw new RoutingPathError('托管项目根必须是真实目录，不能是符号链接。')
+      }
+      trustedRoot = await realpath(project)
+      assertBoundary(trustedRoot)
+    }
+    const parent = join(context ? project : workspaceRoot, context ? '.context' : 'memory')
+    if (!await isRealDirectory(parent)) throw new RoutingPathError('记忆目录越界或被符号链接重定向。')
+    const parentReal = await realpath(parent)
+    const expectedParent = join(trustedRoot, context ? '.context' : 'memory')
+    if (!within(trustedRoot, parentReal) || parentReal !== expectedParent) throw new RoutingPathError('记忆目录越界或被符号链接重定向。')
+    assertBoundary(parentReal)
+    const target = await realpath(join(parent, context ? 'INDEX.md' : file))
+    if (!within(parentReal, target)) throw new RoutingPathError('记忆文件符号链接越界。')
+    assertBoundary(target)
+    const handle = await open(target, constants.O_RDONLY | constants.O_NONBLOCK | (constants.O_NOFOLLOW ?? 0))
+    try {
+      if (!(await handle.stat()).isFile()) throw new RoutingPathError('目标不是普通文件。')
+      const buffer = Buffer.alloc(WORKSPACE_MEMORY_MAX_BYTES + 1)
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
+      return limitRoutingOutput(buffer.subarray(0, bytesRead).toString('utf8'))
+    } finally { await handle.close() }
+  } catch (error) {
+    if (error instanceof RoutingPathError) throw error
+    // Native fs errors include absolute paths. Never disclose a rejected root or target.
+    throw new Error('记忆文件无法安全读取：路径不可用或访问被拒绝。')
+  }
 }
 
 /** Settings/list edits affect new sessions, not the cached prefix of an existing one. */

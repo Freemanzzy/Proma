@@ -2741,3 +2741,12 @@
 - **文件**：新增 `personal-workspace-routing-settings.ts` 与 `personal-workspace-routing-new-project.test.ts`；其余改动集中于既有个人版路由模块、types、Pi schema、preload、共享横幅与远程策略。更新 `workspace-routing.md`、PERSONAL 差异条目；报告末尾追加第二轮。
 - **验证**：`bun run typecheck` 六包通过；`env -u PROMA_DEV_DATA_DIR_NAME bun test` **1144 pass / 0 fail / 0 error，161 files，4015 expect**（比第一轮 +15；比初始基线 +36）。main/preload/web-preload/renderer 四项构建通过；静态 IPC 分级 **469/469，100%**；`git diff --check` 通过。新测试覆盖互斥参数、长度、大小写冲突、设置保留/失败、真实 slug、默认访问模式、部分完成重试、并发关闭、冻结指示与手机边界。
 - **待验收**：实际桌面新建/设置/搬移、失败恢复、手机展示及模型保守判断、真实 provider cacheRead 仍留给父会话；未启动开发/安装实例。仍无提交、推送、合并或正式数据/设置改动，独立审查由父会话完成。
+
+## 2026-12-07: 跨工作区路由第三轮——审查修复目录隔离与搬移持久化
+
+- **审查处理**：采纳首轮 Codex 的 P1（context-index 信任重定向项目根）与 P2（导航闭包捕获旧会话列表）两项；在 `88568ed9` 上修复。本轮修复后的独立复审仍由父会话完成，不把以下测试当作复审结论。
+- **P1**：文件读取接收完整实时工作区索引，由目标元数据决定托管/本地项目根，而非把任意 realpath 当可信根。托管 `workspace-files` 必须经 lstat 确认为真实目录；工作区根、memory/.context 同样拒绝链接目录。配置的本地项目根、父目录与最终文件不得落入 confined/未知模式工作区目录或其项目根 realpath；当前会话工作区以外的 memory/工作台/配置等私有范围也拒绝，普通真实 workspace-files 项目区仍可读。顶层私有目录链接的实际目标也纳入隔离；元数据扫描非递归、每工作区最多 4096 项，超限 fail closed。不返回原生 fs 错误中的目标绝对路径。
+- **P2**：`useOpenSession` 执行时从 store 读取最新会话元数据，再按原 settings 更新方式持久化目标 workspaceId；不再依赖渲染时的列表闭包。已有与新建后搬移共用该路径。共享横幅手机分支不变，仍仅更新 atoms，不调用桌面 hook 或 denied 的 settings:update。
+- **测试**：新增 23 项真实文件系统路径用例与 3 项实际 React hook/手机分支回归测试；扩展 service fixture 验证完整实时索引传递。已证明新增 service 回归在被审查的旧 core/service 上失败（本应拒绝的 Context 读取成功），导航测试在旧 hook 上出现“界面目标、持久化源”的 2 项失败，恢复修复后全部通过。
+- **最终验证**：针对测试 **56 pass / 0 fail**；`bun run typecheck` 六包通过；`env -u PROMA_DEV_DATA_DIR_NAME bun test` **1170 pass / 0 fail / 0 error，163 files，4143 expect**（较 `88568ed9` 增加 26）。main/preload/web-preload/renderer 四项构建通过；IPC 静态分级仍 **469/469**；`git diff --check` 通过。仅有原 renderer 大 chunk 提示。
+- **文档与范围**：更新 `workspace-routing.md` 安全边界和桌面持久化说明；本 changelog 仅追加，报告追加“第三轮（审查修复）”。未修改正式数据/配置，未启动或重启实例、未推送/合并。真实 provider 缓存与 UI 验收仍待父会话；中间目录 TOCTOU/非 OS 沙箱的限制不变。
