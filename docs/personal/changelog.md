@@ -2789,3 +2789,14 @@
   - 跨区路由：Codex 首审（P1 项目根符号链接重定向、P2 搬移后持久化旧工作区）→ 复审（P1 超长 slug confined 漏出保护集合、P2 设置读取经备份恢复）→ **第 3 轮增量复审**（安全边界功能，按规则允许）无发现。第五轮（远程确认失败的可见错误 + harness 套件）为小修，未再送审，由父会话读 diff 并以 1185 项全量测试与 desktop/iphone route 套件验证。
 - **实测**：Luna dev E2E——跨区读取、新项目建议、留在这里、confined 拒绝均通过；缓存：启用路由同会话第 2/3 轮命中 98.9%/98.3%，`workspace_memory` 调用后下一请求 98.7%，无 cacheWrite 重建，与关闭路由对照（99.0%/98.4%）一致。
 - **真实数据 dry-run**：整理计划 286 步（建 4 工作区、改名 1、会话迁移 236、任务 4、文件 38、空目录 3），1 条内部符号链接提示，三份索引前后 SHA-256 不变。中文工作区名会派生时间戳 slug，因此计划先以英文名创建，再用第二份计划改显示名。
+
+## 2026-12-08: 安装 9d07519b 并执行工作区整理（Claude Code）
+
+- **时间**：2026-12-07 22:48–23:03（GMT+8），用户在场指示立即执行，未在 01:00–06:00 窗口（当晚日历作业已跑完、下一个 02:10，无冲突）。
+- **安装**：`install-update.sh --pause-launch-agents` EXIT=0；`com.rockmount.ops` 只打印 `launch-agent resident`（未暂停、未手动 bootout，进程不变）；其余 17 个作业 `paused/resumed` 17 对成对，装后均已加载（新增 `com.rockmount.job.daviena-applicants`，13:45）；BACKUP VERIFY PASS（694,849 条目）；启动前 SNAPSHOT MATCH，启动后 `SNAPSHOT MATCH (draft cleanup): removed=1 backups=1`；钥匙串 1 次；`scheduler-start enabledTasks=16` 紧随 `web-remote-start`（+2 ms）；`[FATAL]`/`[ERROR]` 0；定时任务 45 个 ID 一致，`lastSessionId` 45/45 不变；启动环境自检无 WARN；只监听 `127.0.0.1:17888`。
+- **工作区整理**（`workspace-reorg.ts`，计划 `reorg-plan-20261207.json` 与 `-rename.json`）：Proma 退出后主计划 dry-run 与安装前预演一致（create-workspace 4、rename-workspace 1、session 236、automation 4、file 38、remove-empty-dir 3，共 286 步，1 条 12 个内部符号链接提示，无拒绝；仅新工作区 UUID 不同）；apply 286 步全部 completed，专项备份中三份索引与整理前 SHA-256 一致；改名计划 dry-run/apply 各 3 步。
+- **核对**：三份索引可解析；会话 2220 不变；定时任务 45 个 ID 不变，4 个被迁任务（`478c2150`、`00918734` → moonsay；`423aebd7`、`95b759b6` → network）`workspaceId` 已变、`lastSessionId` 不变，其余 41 个两字段全部不变；抽查 `f6822a3c`/`a339a31f`/`76da44b1` 目录已在新工作区下。重启后 `[FATAL]`/`[ERROR]` 0；用户确认左侧出现「Proma 个人版」「Matthew Field」「网络与服务器」「选品调研」，独立站显示「Noirchauffeur」。
+- **版本**：previous 为 `4adef405`；`2c022531` 移入废纸篓；`20261207-101018-27732` 归档外置硬盘，复核 SNAPSHOT MATCH。
+- **未做**（留维护会话）：引用修正、开启 `workspaceRouting`、改定时任务提示词；`95b759b6` 首尔 VPS 备份脚本路径需在下次运行前修正。
+- **以后**：RockMount 独立工作区迁移（用户决定以后做；`RM_ENGINE_ROOT` 与 `/opt/rockmount` 写死 `default/.../proma-feishu`，需新计划并同时改路径）。
+- 详见交接单 `install-result-2026-12-08.md`（含两份 `result.json` 路径）。
