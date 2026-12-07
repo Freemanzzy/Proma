@@ -2711,3 +2711,10 @@
 - **版本**：previous 为 `2c022531`；`9f8297c5` 移入废纸篓；`20261202-130122-95166` 归档外置硬盘，复核 SNAPSHOT MATCH。
 - **遗留**（交 Proma）：委派检查点缓存影响待首次触发后核对；maintenance §4 写明夜间避开 02:00–02:55；可选：`provider-request` 日志带缓存字段。
 - 详见交接单 `install-result-2026-12-07.md`。
+
+## 2026-12-07: 4adef405 安装后续（委派检查点首次触发的缓存核对、夜间安装窗口）
+
+- **委派检查点首次真实触发**：`2026-12-07T03:39:20Z event=delegation-checkpoint session=eb9d90d3 tools=25 edits=1`（default 工作区，Opus 5.5）。从 SDK 会话文件读 assistant `usage`：触发前 4 次请求 `cacheRead` 153,796 → 161,159、`cacheWrite` 367–3,408；触发后下一次请求 `cacheRead` 161,526、`cacheWrite` 1,635，缓存读取继续增长、写入在正常增量范围，**没有整段重建**，与 Sol 的前缀字节不变验证一致。样本只有 1 次触发、1 个后续请求；截至 11:41 该会话仍在运行，主 Agent 尚未给出委派与否的说明，未计入 `-followed`。继续在观察期（backlog #27）抽查。
+- **夜间安装窗口**：maintenance.md §4 补“避开 02:00–02:55”（`daviena-buyer-1` 02:10、`xiong-buyer-1` 02:40，launchd 卸载期间到点的日历作业不补跑），作业数更新为 1 常驻 + 16 可暂停。
+- **backlog**：当前安装改为 `4adef405`；新增 #26（可选：`provider-request` 日志加缓存字段）、#27（委派检查点观察期）。
+- RockMount `com.rockmount.job.xiong-post` 12-07 09:45 `last exit code = 1`（安装前，与 Proma 无关），交 RockMount 侧排查。
