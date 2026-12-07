@@ -10,6 +10,7 @@
 
 ## 与上游的差异
 
+- 离线批量整理工作区：版本化计划 JSON、默认只读预览、退出应用后备份执行，迁移委派会话树/定时任务历史与飞书绑定；实现独立于上游 manager，操作与回滚见 [`workspace-reorg.md`](./docs/personal/workspace-reorg.md)。
 - 桌面输入框会话用量指示器。
 - Skill 全局统一：`~/.proma/shared-skills/` 与 `shared-skills-inactive/` 同时存在时，所有工作区共用这两个目录（路径重定向，新建工作区不再复制模板）。逻辑在 `personal-shared-skills.ts`；涉及上游文件（均为 1–3 行级接入）：`apps/electron/src/main/lib/config-paths.ts`（两个 Skill 路径函数）、`agent-workspace-manager.ts`（`copyDefaultSkills` 早返回）、`workspace-watcher.ts`（启停共享目录监听）、`agent-prompt-builder.ts`（系统提示词 Skills 路径）、`packages/shared/src/utils/skill-usage.ts` 与 `renderer/components/agent/tool-phrase.ts`（识别 `shared-skills/<slug>/SKILL.md`）、`apps/electron/src/main/ipc.ts`（旧预览路径识别；另含 `file:resolve-path` 目录直接返回 null）。
 
