@@ -2823,3 +2823,10 @@
 - **验证**：新增单测 15 个（状态读写、自动展开判定、未发送判定、排队徽标、跨标签同步、贴底计算、触屏焦点守卫放行）；`bun run typecheck` 通过；全量 `bun test` 1249 pass / 0 fail（基线 1234）；main/preload/web-preload/renderer 四项构建通过；`test-personal-scripts.py` 通过。fixture 实跑：`iphone:`/`android:composer-collapse` 11/11（消息区增高 171px、收起栏 44px、收起后仍贴底、展开不弹键盘/点按区聚焦、引用 chip 与附件自动展开不聚焦、运行中停止可用、横幅与排队条收起时可见可点、刷新保持）、`desktop:composer-collapse`（桌面无包裹、存储值不生效）；回归 `desktop:quote`、`iphone:quote`、`android:quote`、`iphone:smoke`、`android:smoke`、`iphone:route`、`iphone:layout`、`iphone:interactions`、`iphone:terminal`、`iphone:mobile-polish` 全部通过。
 - **fixture 注意**：开工时 `~/.proma-dev-fixture` 里 `Fixture A / 置顶会话` 已被先前套件追加真实对话、`settings.json` 的 `agentWorkspaceId` 指向旧 route 套件新建的工作区，导致 `quote`/`smoke` 与本改动无关地失败；用 `mobile-preview.sh fixture` 重建（旧目录改名保留为 `.prev-20261208-003400`）后恢复。路由横幅与 `route` 需要 fixture 的 `personal-settings.json` 开启路由，套件临时创建并在结束时删除。
 - **未做**：Codex 独立审查与父会话合并/打包（由父会话执行）；真机 iOS Safari/Android 键盘实测（headless Chromium 无软键盘，只验证了“无可编辑元素获得焦点”与“触摸放行后聚焦”）。
+
+## 2026-12-08: 手机端输入框收起/展开——Codex 首审两项 P2 修复（第二轮）
+
+- **审查**：Codex 首审提出两项 P2，父会话核实成立。
+- **P2-1 贴底锁定丢失**：内容略超一屏、收起后恰好容得下时，容器变高使 `scrollTop` 被夹到 0，`use-stick-to-bottom` 判为上滑并解除锁定；原“退 2px 再回底部”在目标为 0 时不执行，之后流式回复超过一屏不再跟随（复现底部间隙 251px，与 Codex 的 247px 一致）。修复：`AgentMessages.tsx` 经 `usePersonalStickBridge` 把库的恢复入口按滚动容器注册；收起/展开过渡结束后等 50ms（库在 scroll 事件后 1ms 内才结算脱离状态）再清除 `state.escapedFromLock` 并 `scrollToBottom`。删除了“退 2px”逻辑。harness 的内容增长探针从 120px 改为 400px（须超过收起后的整屏才有区分度），在收起后与展开后各测一次；修复前该探针在收起后失败，修复后收起/展开后间隙均为 1px。
+- **P2-2 单例值陈旧**：所有订阅者卸载期间监听被摘除，其他标签页的修改重新订阅时不会读取。修复：恢复监听时补读 localStorage，变化则通知订阅者。新增 2 个单测（卸载期间被改为收起/展开、无变化不通知）。
+- **验证**：单测 16 个（本文件）；`bun run typecheck`、`build:renderer`、`build:web-preload` 通过；全量 `bun test` 1251 pass / 0 fail；fixture 上 `iphone:`/`android:composer-collapse` 11/11 通过，另回归 `desktop:composer-collapse`、`iphone:quote`、`iphone:smoke`、`iphone:interactions`、`iphone:layout` 通过；dev 实例已 stop。

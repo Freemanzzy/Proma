@@ -124,15 +124,21 @@ export function createComposerCollapseStore(
   const listeners = new Set<() => void>()
   const emit = (): void => { for (const listener of [...listeners]) listener() }
   let detach: (() => void) | null = null
+  const syncFromStorage = (): void => {
+    const next = readCollapsedFlag(storage)
+    if (next === value) return
+    value = next
+    emit()
+  }
   const attach = (): void => {
     if (detach || !onStorageEvent) return
     detach = onStorageEvent((event) => {
       if (event.key !== null && event.key !== COMPOSER_COLLAPSE_STORAGE_KEY) return
-      const next = readCollapsedFlag(storage)
-      if (next === value) return
-      value = next
-      emit()
+      syncFromStorage()
     })
+    // 所有订阅者卸载期间（如切到 Vault/规划页）监听已摘除，其他标签页的修改不会送达；
+    // 恢复监听时补读一次持久化值，避免单例值陈旧。
+    syncFromStorage()
   }
   return {
     get: () => value,

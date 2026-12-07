@@ -97,8 +97,8 @@ Android 等触屏设备切换会话时，程序触发的输入框 autofocus 不�
 - **自动展开（不聚焦、不弹键盘）**：选区“为 Agent 引用”插入 chip、文件/会话引用插入、重新编辑/撤回到输入框、附件数量或引用增加。手机视图下文件/会话引用插入也不再聚焦编辑器。
 - **横幅**：权限、提问、计划审批、工作区搬移建议本来就在输入框之外，收起时仍显示可点；提问/计划审批横幅出现时本来就替代整个输入区。排队消息条原本在输入框内部，收起时移到收起栏上方（最高 34vh，可滚动），发送/撤回/删除仍可点。
 - **只是隐藏**：编辑器不卸载，草稿、chip、附件、模型/权限选择保持；收起时先 blur 并对隐藏区域设 `inert`/`aria-hidden`。
-- **状态**：每台设备一个全局开关，存在本机 `localStorage`（键 `proma-personal-composer-collapsed`，值 `1` 为收起），不调用 `settings:update`；刷新、重连保持，缺失或损坏按展开。同一设备多个标签页通过 `storage` 事件同步。
-- **消息区**：高度随之变化；原本在底部则整个过渡期内保持贴底（`use-stick-to-bottom` 只观察内容高度，需要组件主动贴底，并在结束时让它解除因容器变高被误判的“上滑脱离”）。动画 150ms，`prefers-reduced-motion` 下无动画。
+- **状态**：每台设备一个全局开关，存在本机 `localStorage`（键 `proma-personal-composer-collapsed`，值 `1` 为收起），不调用 `settings:update`；刷新、重连保持，缺失或损坏按展开。同一设备多个标签页通过 `storage` 事件同步；所有订阅者卸载期间（切到 Vault/规划页）错过的修改，在重新订阅时补读。
+- **消息区**：高度随之变化；原本在底部则整个过渡期内保持贴底。`use-stick-to-bottom` 只观察内容高度，且容器变高时浏览器夹取 `scrollTop` 会被它当成“用户上滑”而解除锁定；内容恰好容得下时无法靠向下滚动恢复，所以过渡结束后经 `AgentMessages` 注册的桥（`usePersonalStickBridge`）调用库的 `scrollToBottom` 并清除 `escapedFromLock`，之后增长的内容继续跟随。动画 150ms，`prefers-reduced-motion` 下无动画。
 - **键盘**：页面的触屏焦点守卫会 blur 非用户触摸触发的编辑器聚焦；“输入消息…”的触摸被守卫放行（`mobile-js.ts` 的 `data-personal-composer-open`），其他程序聚焦仍被拦截。
 - **已知限制**：宽度跨过 767px（如 iPad 分屏、折叠屏展开）时输入框会重新挂载一次，草稿因保存在状态中不丢；排队消息条在 harness 中用页面内桩替换队列快照模拟，不向主进程真实排队；其“发送/撤回/删除”只做命中测试，未点击。
 - 实现：`renderer/lib/personal-composer-collapse.ts`（状态与判定）、`renderer/components/personal/PersonalComposerCollapse.tsx`（视图）；上游接入：`AgentView.tsx`（包裹输入框 + 三行 hook）、`rich-text-input.tsx`（插入入口展开、`focus()` 句柄）。回归：`mobile-preview.sh test iphone:composer-collapse android:composer-collapse desktop:composer-collapse`（fixture 默认包含；不调用模型，运行状态由页面内伪造事件与 `stopAgent` 桩模拟，横幅用 fixture 内临时路由设置，结束时清理；fixture 里 `Fixture A / 置顶会话` 被其他套件追加过真实对话时 `quote` 套件会找不到 fixture 文本，须用 `mobile-preview.sh fixture` 重建）。

@@ -166,6 +166,42 @@ describe('collapse store', () => {
   })
 })
 
+describe('collapse store resubscribe', () => {
+  test('a change made while no subscriber was attached is picked up and notified on resubscribe', () => {
+    const storage = memoryStorage()
+    let attached = 0
+    const store = createComposerCollapseStore(storage, () => { attached += 1; return () => { attached -= 1 } })
+    const first = store.subscribe(() => {})
+    expect(attached).toBe(1)
+    first()
+    expect(attached).toBe(0)
+    // another tab collapses while every subscriber is unmounted (e.g. Vault/planning page)
+    storage.setItem(COMPOSER_COLLAPSE_STORAGE_KEY, '1')
+    expect(store.get()).toBe(false)
+    const seen: boolean[] = []
+    const second = store.subscribe(() => { seen.push(store.get()) })
+    expect(store.get()).toBe(true)
+    expect(seen).toEqual([true])
+    // and back: expanded elsewhere during another gap
+    second()
+    storage.removeItem(COMPOSER_COLLAPSE_STORAGE_KEY)
+    const third = store.subscribe(() => { seen.push(store.get()) })
+    expect(store.get()).toBe(false)
+    expect(seen).toEqual([true, false])
+    third()
+  })
+
+  test('resubscribing without any external change does not notify', () => {
+    const storage = memoryStorage({ [COMPOSER_COLLAPSE_STORAGE_KEY]: '1' })
+    const store = createComposerCollapseStore(storage, () => () => {})
+    let notified = 0
+    store.subscribe(() => { notified += 1 })()
+    store.subscribe(() => { notified += 1 })
+    expect(store.get()).toBe(true)
+    expect(notified).toBe(0)
+  })
+})
+
 describe('keeping the message list pinned to the bottom', () => {
   test('bottom detection tolerates 4px sub-pixel error', () => {
     expect(isScrolledToBottom({ scrollHeight: 604, scrollTop: 18, clientHeight: 586 })).toBe(true)

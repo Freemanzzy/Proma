@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { flushSync } from 'react-dom'
 import { ChevronDown, ChevronUp, Square } from 'lucide-react'
+import type { StickToBottomContext } from 'use-stick-to-bottom'
 import { cn } from '@/lib/utils'
 import {
   COMPOSER_COLLAPSE_ANIMATION_MS,
@@ -42,6 +43,29 @@ export function usePersonalComposerExpandOnGrowth(sessionId: string, count: numb
   }, [sessionId, count])
 }
 
+/** 消息滚动容器 → use-stick-to-bottom 的恢复锁定入口（由 AgentMessages 注册）。 */
+const stickControllers = new WeakMap<HTMLElement, () => void>()
+
+/**
+ * 在 StickToBottom 上下文内注册「恢复贴底锁定」。
+ * 容器变高时浏览器夹取 scrollTop 会被库当成「用户上滑」而解除锁定；内容恰好容得下时
+ * 无法再靠向下滚动恢复，必须用库自己的 API：清除 escapedFromLock 并 scrollToBottom（置 isAtBottom）。
+ */
+export function usePersonalStickBridge(context: StickToBottomContext): void {
+  const contextRef = React.useRef(context)
+  contextRef.current = context
+  React.useLayoutEffect(() => {
+    const element = context.scrollRef.current
+    if (!element) return
+    stickControllers.set(element, () => {
+      const current = contextRef.current
+      current.state.escapedFromLock = false
+      void current.scrollToBottom({ animation: 'instant' })
+    })
+    return () => { stickControllers.delete(element) }
+  })
+}
+
 /** 本输入区所在会话视图中的消息滚动容器（有消息时才能定位）。 */
 function findMessagesScroller(from: HTMLElement | null): HTMLElement | null {
   const message = from?.closest('[data-input-mode]')?.parentElement?.querySelector<HTMLElement>('[data-message-id]')
@@ -50,6 +74,9 @@ function findMessagesScroller(from: HTMLElement | null): HTMLElement | null {
   }
   return null
 }
+
+/** 库在 scroll 事件后 1ms 内才结算脱离状态；留出一帧以上再恢复。 */
+const STICK_RESTORE_DELAY_MS = 50
 
 function prefersReducedMotion(): boolean {
   return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
@@ -118,11 +145,12 @@ export function PersonalComposerCollapse({
     pinToBottomRef.current = false
     const animated = !prefersReducedMotion()
     if (animated) setAnimating(true)
-    // 原本在底部则整个过渡期内逐帧贴底；结束时先退 2px 再回到底部，产生一次「向下」滚动，
-    // 让 use-stick-to-bottom 解除因容器变高时 scrollTop 夹取而误判的「用户上滑」脱离状态。
+    // 原本在底部则整个过渡期内逐帧贴底；过渡结束后（等库处理完夹取产生的滚动事件）
+    // 通过库的 API 恢复贴底锁定，使之后增长的内容继续跟随。
     const started = performance.now()
     const duration = animated ? COMPOSER_COLLAPSE_ANIMATION_MS + 40 : 0
     let frame = 0
+    let restoreTimer = 0
     const step = (): void => {
       const scroller = pin ? findMessagesScroller(bodyRef.current) : null
       const pinned = scroller ? nextPinnedScrollTop(scroller) : null
@@ -132,11 +160,7 @@ export function PersonalComposerCollapse({
         return
       }
       if (scroller) {
-        const target = Math.max(0, scroller.scrollHeight - scroller.clientHeight)
-        if (target >= 2) {
-          scroller.scrollTop = target - 2
-          frame = requestAnimationFrame(() => { scroller.scrollTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight) })
-        }
+        restoreTimer = window.setTimeout(() => stickControllers.get(scroller)?.(), STICK_RESTORE_DELAY_MS)
       }
     }
     frame = requestAnimationFrame(step)
@@ -144,7 +168,7 @@ export function PersonalComposerCollapse({
       setAnimating(false)
       if (innerRef.current) innerRef.current.scrollTop = 0
     }, COMPOSER_COLLAPSE_ANIMATION_MS + 20)
-    return () => { window.clearTimeout(timer); cancelAnimationFrame(frame) }
+    return () => { window.clearTimeout(timer); window.clearTimeout(restoreTimer); cancelAnimationFrame(frame) }
   }, [collapsed])
 
   if (!enabled) return <>{children}</>

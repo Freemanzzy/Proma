@@ -80,16 +80,16 @@ export async function runComposerCollapse(harness, options, result, { delay, wai
   }
   // After a toggle the message list must still follow new content (use-stick-to-bottom lock not lost):
   // grow the content wrapper like a streaming reply would and measure the distance from the bottom.
-  const followProbe = async (label) => {
+  const followProbe = async (label, growth = 400) => {
     await client.evaluate(`(() => {
       const m=[...document.querySelectorAll('[data-message-role]')].at(-1); let s=m.parentElement
       while(s&&!/(auto|scroll)/.test(getComputedStyle(s).overflowY)) s=s.parentElement
-      const probe=document.createElement('div'); probe.dataset.ccGrowth='true'; probe.style.height='120px'; s.firstElementChild.appendChild(probe); return true
+      const probe=document.createElement('div'); probe.dataset.ccGrowth='true'; probe.style.height='${growth}px'; s.firstElementChild.appendChild(probe); return true
     })()`)
     await delay(500)
     const gap = await client.evaluate(`(() => { const m=[...document.querySelectorAll('[data-message-role]')].at(-1); let s=m.parentElement; while(s&&!/(auto|scroll)/.test(getComputedStyle(s).overflowY)) s=s.parentElement; const g=s.scrollHeight-s.scrollTop-s.clientHeight; document.querySelector('[data-cc-growth]')?.remove(); return g })()`)
     await delay(200)
-    if (gap > 4) fail(`message list stopped following new content after ${label}`, { gap })
+    if (gap > 4) fail(`message list stopped following new content after ${label}`, { gap, growth })
     return gap
   }
   const clearDraft = async () => {
