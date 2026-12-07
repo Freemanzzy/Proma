@@ -17,6 +17,7 @@ import { homedir, tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import WebSocket from 'ws'
 import { runQuote } from './mobile-quote-suite.mjs'
+import { runComposerCollapse } from './mobile-composer-collapse-suite.mjs'
 import { runRoute, runRouteRestart } from './personal-route-suite.mjs'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
@@ -2279,6 +2280,7 @@ async function main() {
     if (options.suite === 'route-restart') await runRouteRestart(harness, options, result, { delay, waitUntil, touchAt })
     else if (options.suite === 'route') await runRoute(harness, options, result, { delay, waitUntil, touchAt })
     else if (options.suite === 'quote') await runQuote(harness, options, result, { delay, waitUntil, touchAt })
+    else if (options.suite === 'composer-collapse') await runComposerCollapse(harness, options, result, { delay, waitUntil, touchAt })
     else if (options.suite === 'terminal') await runTerminal(harness, options, result)
     else if (options.suite === 'usage-badge') await runUsageBadge(harness, options, result)
     else if (options.suite === 'image-budget') await runImageBudget(harness, options, result)

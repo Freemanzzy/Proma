@@ -2808,3 +2808,30 @@
 - **收尾（维护会话，数据目录内，不属于仓库）**：7 份 MEMORY.md 增删条目与指针；默认工作区与项目根 AGENTS.md 中 Reddit 养号路径（用户同意）；两份 `.context/INDEX.md` 共 64 条路径改为新位置；`index-maintenance.py` 工作区清单扩到 10 个；迁移目录内 4 个文件的旧绝对路径；5 个定时任务提示词路径；`seoul-vps-backup` notes 随任务迁到 network。校验 `missing=0 memory_broken=0`，两份 check-index `missing=0`。
 - **路由开启**：`~/.proma/personal-settings.json` 写入 `workspaceRouting`（11 个工作区描述），用打包代码同一函数校验目录 10 项（confined 自动排除）。
 - **每周扫描**：定时任务 `003738f9`（周一 09:30），只出建议。
+
+## 2026-12-08: 手机端输入框收起/展开（`feat/mobile-composer-collapse-20261208`，实现与自测）
+
+- **需求**：用户 2026-12-07 23:59 反馈手机输入框长期展开占屏。规格见父会话计划 `mobile-composer-collapse-20261208.md`。
+- **实现**：手机视图（Web Remote 且 ≤767px）输入框顶部加向下箭头收起按钮（44×44）；收起后只剩 44px 的紧凑栏——展开箭头（不弹键盘）、“输入消息…”（展开并聚焦）、未发送圆点、排队数、运行中停止。引用 chip、文件/会话引用、重新编辑、附件数量增加时自动展开且不聚焦。收起只隐藏（`inert` + `aria-hidden`，编辑器不卸载），收起前 blur。状态存本机 `localStorage`（`proma-personal-composer-collapsed`）。排队消息条原在输入框内部，收起时移到收起栏上方继续可操作。桌面与大视口 DOM 不变（组件在非手机视图直接返回 children）。
+- **新文件**：`renderer/lib/personal-composer-collapse.ts`（状态存储、自动展开判定、未发送判定、贴底计算）、`renderer/components/personal/PersonalComposerCollapse.tsx`、`scripts/personal/mobile-composer-collapse-suite.mjs`。**上游接入**：`AgentView.tsx`（包裹输入框，排队条抽成节点，3 个 hook，约 +40/-12）、`rich-text-input.tsx`（4 个插入方法调用 `requestComposerExpand()`，文件/会话引用在手机视图不再聚焦，新增 `focus()` 句柄，约 +15）、`mobile-js.ts`（触屏焦点守卫放行 `data-personal-composer-open` 的触摸，+6）、`mobile-harness.mjs`（+2）、`mobile-preview.sh`（fixture 默认套件与结果摘要）。
+- **取舍与踩坑**：
+  1. 不用 `visibility` 做隐藏：其过渡会让展开后首帧仍为 `hidden`，同一手势内 `focus()` 失败（实测 vis=hidden 持续至少 13ms）；改用 `inert` + 高度 0，`inert` 在提交时同步解除。
+  2. 页面的触屏焦点守卫（`mobile-js.ts`）会 blur 任何不是“触摸该编辑器后 900ms 内”的聚焦，因此“输入消息…”必须由守卫放行，否则永远弹不出键盘；harness 里打字也必须先用真实触摸聚焦编辑器。
+  3. `use-stick-to-bottom` 只观察内容高度；容器高度变化不会贴底，浏览器在容器变高时的 `scrollTop` 夹取还会被当成“用户上滑”而脱离锁定。组件在状态变更（DOM 提交前）量取是否在底部，过渡期逐帧贴底，结束时退 2px 再回底部以解除脱离；关闭该逻辑时 `layout not restored after expand` 复现（短会话 scrollTop 18→0）。
+  4. 手机视图下文件/会话引用插入也不再聚焦编辑器（规格“不误弹键盘”）；桌面行为不变。
+  5. 跨过 767px 时输入框会重新挂载一次（桌面不包裹以保证 DOM 不变）；草稿在 atom 中不丢。
+- **验证**：新增单测 15 个（状态读写、自动展开判定、未发送判定、排队徽标、跨标签同步、贴底计算、触屏焦点守卫放行）；`bun run typecheck` 通过；全量 `bun test` 1249 pass / 0 fail（基线 1234）；main/preload/web-preload/renderer 四项构建通过；`test-personal-scripts.py` 通过。fixture 实跑：`iphone:`/`android:composer-collapse` 11/11（消息区增高 171px、收起栏 44px、收起后仍贴底、展开不弹键盘/点按区聚焦、引用 chip 与附件自动展开不聚焦、运行中停止可用、横幅与排队条收起时可见可点、刷新保持）、`desktop:composer-collapse`（桌面无包裹、存储值不生效）；回归 `desktop:quote`、`iphone:quote`、`android:quote`、`iphone:smoke`、`android:smoke`、`iphone:route`、`iphone:layout`、`iphone:interactions`、`iphone:terminal`、`iphone:mobile-polish` 全部通过。
+- **fixture 注意**：开工时 `~/.proma-dev-fixture` 里 `Fixture A / 置顶会话` 已被先前套件追加真实对话、`settings.json` 的 `agentWorkspaceId` 指向旧 route 套件新建的工作区，导致 `quote`/`smoke` 与本改动无关地失败；用 `mobile-preview.sh fixture` 重建（旧目录改名保留为 `.prev-20261208-003400`）后恢复。路由横幅与 `route` 需要 fixture 的 `personal-settings.json` 开启路由，套件临时创建并在结束时删除。
+- **未做**：Codex 独立审查与父会话合并/打包（由父会话执行）；真机 iOS Safari/Android 键盘实测（headless Chromium 无软键盘，只验证了“无可编辑元素获得焦点”与“触摸放行后聚焦”）。
+
+## 2026-12-08: 手机端输入框收起/展开——Codex 首审两项 P2 修复（第二轮）
+
+- **审查**：Codex 首审提出两项 P2，父会话核实成立。
+- **P2-1 贴底锁定丢失**：内容略超一屏、收起后恰好容得下时，容器变高使 `scrollTop` 被夹到 0，`use-stick-to-bottom` 判为上滑并解除锁定；原“退 2px 再回底部”在目标为 0 时不执行，之后流式回复超过一屏不再跟随（复现底部间隙 251px，与 Codex 的 247px 一致）。修复：`AgentMessages.tsx` 经 `usePersonalStickBridge` 把库的恢复入口按滚动容器注册；收起/展开过渡结束后等 50ms（库在 scroll 事件后 1ms 内才结算脱离状态）再清除 `state.escapedFromLock` 并 `scrollToBottom`。删除了“退 2px”逻辑。harness 的内容增长探针从 120px 改为 400px（须超过收起后的整屏才有区分度），在收起后与展开后各测一次；修复前该探针在收起后失败，修复后收起/展开后间隙均为 1px。
+- **P2-2 单例值陈旧**：所有订阅者卸载期间监听被摘除，其他标签页的修改重新订阅时不会读取。修复：恢复监听时补读 localStorage，变化则通知订阅者。新增 2 个单测（卸载期间被改为收起/展开、无变化不通知）。
+- **验证**：单测 16 个（本文件）；`bun run typecheck`、`build:renderer`、`build:web-preload` 通过；全量 `bun test` 1251 pass / 0 fail；fixture 上 `iphone:`/`android:composer-collapse` 11/11 通过，另回归 `desktop:composer-collapse`、`iphone:quote`、`iphone:smoke`、`iphone:interactions`、`iphone:layout` 通过；dev 实例已 stop。
+
+## 2026-12-08: 手机端输入框收起/展开 · 父会话审查记录
+
+- Codex 首审 2×P2（收起后内容不足一屏失去贴底锁定；所有订阅者卸载期间跨标签状态陈旧）由实现者修复（1c3b6a3d）；复审 1×P2：重新订阅补读会用旧存储值覆盖写入失败后的内存状态。
+- 已达两轮审查上限，最后一项由父会话小修并以测试验证，不再送审：新增 `tryReadCollapsedFlag` 区分“读取失败”与“有效展开值”；最近一次写入失败时重新订阅不补读，收到其他标签页的 storage 事件后恢复以存储为准。新增 3 项单测（旧代码 2 项失败），相关单测 19 pass；全量 1254 pass / 0 fail；typecheck、build:renderer、build:web-preload 通过。

@@ -18,6 +18,12 @@ export const MOBILE_JS = String.raw`(function(){
     document.addEventListener('touchstart',function(event){
       var target=event.target;
       recentlyTouchedEditor=target instanceof Element?target.closest('input,textarea,[contenteditable="true"]'):null;
+      if(!recentlyTouchedEditor&&target instanceof Element){
+        // 输入框收起栏的“输入消息…”是用户触摸，其后同一手势内的编辑器聚焦应放行（弹出键盘）。
+        var opener=target.closest('[data-personal-composer-open]');
+        var composer=opener&&opener.closest('[data-input-mode]');
+        recentlyTouchedEditor=composer?composer.querySelector('[contenteditable="true"]'):null;
+      }
       recentEditorTouchAt=recentlyTouchedEditor?Date.now():0;
     },true);
     document.addEventListener('focusin',function(event){

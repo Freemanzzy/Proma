@@ -1,4 +1,6 @@
 import { PersonalWorkspaceMoveBanner } from '@/components/personal/PersonalWorkspaceMoveBanner'
+import { PersonalComposerCollapse, usePersonalComposerCollapse, usePersonalComposerExpandOnGrowth } from '@/components/personal/PersonalComposerCollapse'
+import { hasUnsentComposerContent, requestComposerExpand } from '@/lib/personal-composer-collapse'
 /**
  * AgentView — Agent 模式主视图容器
  *
@@ -656,6 +658,7 @@ export function AgentView({ sessionId, embedded = false }: AgentViewProps): Reac
   const setDraftSyncVersions = useSetAtom(agentSessionDraftSyncVersionsAtom)
   const setDraftHtmlMap = useSetAtom(agentSessionDraftHtmlAtom)
   const setInputContent = React.useCallback((value: string) => {
+    if (value.trim() !== '') requestComposerExpand() // 重新编辑/撤回等写入草稿时，手机输入框自动展开
     setDraftSyncVersions((previous) => {
       const next = new Map(previous)
       next.set(sessionId, (next.get(sessionId) ?? 0) + 1)
@@ -2944,6 +2947,8 @@ export function AgentView({ sessionId, embedded = false }: AgentViewProps): Reac
     setInputHasContent(hasContent)
   }, [])
   const hasTextInput = inputHasContent
+  const composerCollapse = usePersonalComposerCollapse()
+  usePersonalComposerExpandOnGrowth(sessionId, pendingFiles.length + (currentQuotedSelection ? 1 : 0))
   const canSend = !isStopping && messagesLoaded && (streaming || !messagesRefreshing) && (hasTextInput || pendingFiles.length > 0 || !!suggestion) && agentChannelId !== null && hasAvailableModel && (!streaming || hasTextInput)
 
   const inputToolbarItems = React.useMemo<ToolbarItem[]>(() => [
@@ -3119,6 +3124,19 @@ export function AgentView({ sessionId, embedded = false }: AgentViewProps): Reac
     [pendingImageFiles, handleAttachmentEditComplete]
   )
 
+  // 收起输入框时排队消息条移到收起栏上方继续可操作（见 PersonalComposerCollapse）。
+  const messageQueueNode = (
+    <AgentMessageQueue
+      items={queuedMessages}
+      canSendNow={canSendQueuedNow}
+      interruptsCurrentTurn={streaming}
+      onSendNow={handleSendQueuedNow}
+      onRecall={handleRecallQueuedMessage}
+      onRemove={handleRemoveQueuedMessage}
+      onMove={handleMoveQueuedMessage}
+    />
+  )
+
   return (
     <SkillMentionNamesProvider workspaceSlug={workspaceSlug}>
       <div
@@ -3174,6 +3192,17 @@ export function AgentView({ sessionId, embedded = false }: AgentViewProps): Reac
         {/* 输入区域 — 交互横幅显示时隐藏，由横幅替代 */}
         {!hasBannerOverlay && (
         <div className="px-2.5 pb-2.5 md:px-[18px] md:pb-[18px]" data-input-mode="agent">
+          <PersonalComposerCollapse
+            enabled={composerCollapse.enabled}
+            collapsed={composerCollapse.collapsed}
+            streaming={streaming}
+            isStopping={isStopping}
+            onStop={handleStop}
+            hasUnsentContent={hasUnsentComposerContent({ hasText: hasTextInput, attachmentCount: pendingFiles.length, hasQuote: Boolean(currentQuotedSelection) })}
+            queuedCount={queuedMessages.length}
+            collapsedQueue={composerCollapse.collapsed ? messageQueueNode : null}
+            onFocusEditor={() => richTextInputRef.current?.focus()}
+          >
           <div
             className={cn(
               'rounded-[17px] border-[0.5px] border-border bg-background/70 backdrop-blur-sm transition-all duration-200',
@@ -3236,15 +3265,7 @@ export function AgentView({ sessionId, embedded = false }: AgentViewProps): Reac
               </div>
             )}
 
-            <AgentMessageQueue
-              items={queuedMessages}
-              canSendNow={canSendQueuedNow}
-              interruptsCurrentTurn={streaming}
-              onSendNow={handleSendQueuedNow}
-              onRecall={handleRecallQueuedMessage}
-              onRemove={handleRemoveQueuedMessage}
-              onMove={handleMoveQueuedMessage}
-            />
+            {!composerCollapse.collapsed && messageQueueNode}
 
             {/* Agent 建议提示 */}
             {suggestion && !streaming && (
@@ -3303,6 +3324,7 @@ export function AgentView({ sessionId, embedded = false }: AgentViewProps): Reac
             {/* Footer 工具栏 — 容器变窄时尾部按钮自动折叠进「更多」Popover */}
             <InputToolbarOverflow items={inputToolbarItems} trailing={inputTrailingNode} />
           </div>
+          </PersonalComposerCollapse>
         </div>
         )}
         </div>

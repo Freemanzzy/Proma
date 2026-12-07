@@ -22,6 +22,7 @@ import {
 import { ScrollMinimap } from '@/components/ai-elements/scroll-minimap'
 import type { MinimapItem } from '@/components/ai-elements/scroll-minimap'
 import { useStickToBottomContext } from 'use-stick-to-bottom'
+import { usePersonalStickBridge } from '@/components/personal/PersonalComposerCollapse'
 import { formatMessageTime } from '@/components/chat/ChatMessageItem'
 import { resolveModelDisplayName } from '@/lib/model-logo'
 import { userProfileAtom } from '@/atoms/user-profile'
@@ -762,7 +763,9 @@ const AgentTranscriptHistory = React.forwardRef<AgentTranscriptHistoryHandle, Ag
   onRestoreProjectRoot,
   onCompact,
 }, ref): React.ReactElement {
-  const { scrollRef, isAtBottom, stopScroll } = useStickToBottomContext()
+  const stickContext = useStickToBottomContext()
+  usePersonalStickBridge(stickContext) // 手机输入框收起/展开后恢复贴底锁定
+  const { scrollRef, isAtBottom, stopScroll } = stickContext
   const previousLayoutRef = React.useRef<{
     count: number
     firstGroupId: string | undefined

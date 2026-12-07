@@ -356,6 +356,39 @@ describe('renderWebRemoteMobilePatch DOM write convergence', () => {
     expect(document.documentElement.dataset.webRemoteFocusGuard).toBe('installed')
   })
 
+  test('输入框收起栏“输入消息…”的触摸放行其后的编辑器聚焦，其他触摸仍 blur', () => {
+    const { window, document } = createMobilePatchHarness({ maxTouchPoints: 5, userAgent: 'iPhone' })
+    const composer = document.createElement('div')
+    composer.dataset.inputMode = 'agent'
+    const opener = document.createElement('button')
+    opener.dataset.personalComposerOpen = 'true'
+    const label = document.createElement('span')
+    opener.appendChild(label)
+    const editor = document.createElement('div')
+    editor.setAttribute('contenteditable', 'true')
+    const otherEditor = document.createElement('div')
+    otherEditor.setAttribute('contenteditable', 'true')
+    let blurCount = 0
+    let otherBlurCount = 0
+    Object.defineProperty(editor, 'blur', { configurable: true, value: () => { blurCount++ } })
+    Object.defineProperty(otherEditor, 'blur', { configurable: true, value: () => { otherBlurCount++ } })
+    composer.append(opener, editor)
+    const other = document.createElement('button')
+    document.body.append(composer, otherEditor, other)
+
+    label.dispatchEvent(new window.Event('touchstart', { bubbles: true }))
+    editor.dispatchEvent(new window.Event('focusin', { bubbles: true }))
+    expect(blurCount).toBe(0)
+    // 同一手势只放行该输入区内的编辑器，不放行别处的编辑器。
+    label.dispatchEvent(new window.Event('touchstart', { bubbles: true }))
+    otherEditor.dispatchEvent(new window.Event('focusin', { bubbles: true }))
+    expect(otherBlurCount).toBe(1)
+    // 非收起栏的触摸不放行程序焦点。
+    other.dispatchEvent(new window.Event('touchstart', { bubbles: true }))
+    editor.dispatchEvent(new window.Event('focusin', { bubbles: true }))
+    expect(blurCount).toBe(1)
+  })
+
   test('presence fallback只查 active 列表，5秒心跳复用同一标题/当前会话的解析结果', () => {
     const source = renderWebRemoteMobilePatch()
     expect(source).toContain('var presenceSession=null; var presenceLookup=null; var presenceResolved=false; var presenceResolvedKey=\'\'; var presenceLookupKey=\'\';')
