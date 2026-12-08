@@ -2841,3 +2841,7 @@
 - 用户在场要求立即安装（12:38–13:00 GMT+8，不在 01:00–06:00 窗口；距 13:10 日历作业有余量）。`install-update.sh --pause-launch-agents` EXIT=0；`com.rockmount.ops` resident 未停，其余 17 个作业 paused/resumed 成对。BACKUP VERIFY PASS 704,910 条目；两次 SNAPSHOT MATCH；钥匙串 1 次。
 - 健康检查：启动标记、`config-dir name=.proma`、`scheduler-start enabledTasks=19` 紧随 `web-remote-start`、`[FATAL]`/`[ERROR]` 0；定时任务 48 个 ID 不变、`lastSessionId` 48/48 一致；只监听 127.0.0.1:17888；`workspaceRouting.enabled` 仍为 true。
 - 第 5 步 iPhone 真机验收：待验收。previous 现为 `9d07519b`；旧备份 `20261207-224826-60026` 已归档外置硬盘并复核 SNAPSHOT MATCH。详见 handoff `install-result-2026-12-08-2.md`。
+
+## 2026-12-08: 手机端输入框收起/展开真机验收通过
+
+- 用户 13:40 在 iPhone 主屏幕 Web Remote 确认：收起/展开、点箭头不弹键盘、点“输入消息…”弹键盘、收起态引用自动展开、刷新后保持均通过；已补记到 install-result-2026-12-08-2。
