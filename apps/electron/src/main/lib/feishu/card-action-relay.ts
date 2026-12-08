@@ -173,7 +173,8 @@ function currentUid(): number | null {
 function ownerOrModeProblem(st: Stats): string | null {
   const uid = currentUid()
   if (uid !== null && st.uid !== uid) return '属主不是当前用户'
-  if ((st.mode & 0o022) !== 0) return '组或其他用户可写'
+  // Windows 上权限位是合成值（常见 0o777），无法据此判断他人可写；个人版只发 macOS，此处仅避免误拒
+  if (process.platform !== 'win32' && (st.mode & 0o022) !== 0) return '组或其他用户可写'
   return null
 }
 

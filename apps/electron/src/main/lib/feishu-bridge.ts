@@ -1121,10 +1121,14 @@ class FeishuBridge {
     this.scopeCancelGeneration.set(scope, (this.scopeCancelGeneration.get(scope) ?? 0) + 1)
   }
 
-  /** 绑定的 sessionId + workspaceId；无绑定返回 null */
+  /**
+   * 绑定的 sessionId；无绑定返回 null。
+   * 不含 workspaceId：首组运行时 handleUserMessage 可能把绑定的 workspaceId 自动校准为会话实际项目，
+   * 那不是外部切换，不应让后续分组被丢弃。/switch、/workspace、/stop 等切换另由 scopeCancelGeneration 覆盖。
+   */
   private bindingKeyForBatch(chatId: string): string | null {
     const binding = this.getScopedBinding(chatId)
-    return binding ? JSON.stringify([binding.sessionId, binding.workspaceId]) : null
+    return binding ? binding.sessionId : null
   }
 
   private async runMergedGroup(scope: string, batch: QueuedFeishuMessage[]): Promise<void> {

@@ -135,6 +135,9 @@ function runScenario(scenario: string): ScenarioResult {
         await sleep(300);
       } else if (scenario === 'split-binding') {
         bridge.updateBinding({ chatId: 'oc_bound', sessionId: 'sess-2' });
+      } else if (scenario === 'split-calibrate') {
+        // 模拟首组运行时把绑定的 workspaceId 自动校准为会话实际项目（会话不变）
+        bridge.updateBinding({ chatId: 'oc_bound', workspaceId: 'ws-calibrated' });
       }
       releaseFirst();
       await sleep(1000);
@@ -202,6 +205,12 @@ describe('FeishuBridge cardAction 转发', () => {
     expect(r.agentInputs).toHaveLength(1)
     expect(r.agentInputs[0]!.sessionId).toBe('sess-1')
     expect(r.records).toHaveLength(1)
+  })
+
+  test('首组运行期间仅 workspaceId 被自动校准（会话不变）：剩余分组照常运行', () => {
+    const r = runScenario('split-calibrate')
+    expect(r.agentInputs).toHaveLength(2)
+    expect(r.agentInputs[1]!.userMessage).toContain('<user_message>\nhello\n</user_message>')
   })
 
   test('单聊合法点击：记录一次（0600）、以点击人身份进入 Agent，bridge_context 标明卡片来源', () => {

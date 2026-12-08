@@ -2872,3 +2872,11 @@
 - **P2-5 FIFO 阻塞主进程**：读、追加写两条路径都以 `O_NOFOLLOW|O_NONBLOCK` 打开后立即 fstat；FIFO/符号链接/套接字/目录在打开或 fstat 阶段判为不可信（记录文件随即隔离，索引按空处理并被 rename 替换）。
 - **测试**：`card-action-relay.test.ts` 58 项（新增 18 项：0666/0620/多硬链接/符号链接记录文件隔离且伪造内容不进新文件、0644 保留并收紧、目录 777/770/702 拒绝且不改权限、索引 0666/多硬链接/符号链接/损坏不判重、符号链接目录与可写目录返回 record-failed 而非 duplicate、写入超过 256KB 后重启仍判重、49 小时后仍判重且 73 小时后清理、索引 0600 无临时文件残留、FIFO 两条路径在带 10 秒超时的子进程中不阻塞）；`feishu-bridge.card-action.test.ts` 8 项（新增拆组对照、首组运行中 `/stop`、首组运行中切换绑定会话 3 项；临时去掉守卫时后两项失败）。`bun run typecheck` 通过；全量 `bun test` 1320 pass / 0 fail。
 - **未覆盖**：“属主不是当前用户”的分支需要 root 构造文件，未写单测；Windows 下不做 uid 检查。仍未连接真实飞书应用。
+
+## 2026-12-08: 飞书卡片按钮转发——Codex 复审（第 2 轮）处置
+
+- **审查**：`--commit aa9c0459`，3 项，父会话逐条核实。
+- **P1 Windows 权限位误判 → 降级处理并顺手修**：个人版只打包安装 mac-arm64，Windows 不在使用范围，不构成实际故障；仍在 `ownerOrModeProblem` 中对 win32 跳过权限位判断，避免将来误拒。
+- **P2 旧日志迁移 → 反驳**：父提交从未打包安装，生产环境不存在旧 `<appId>.jsonl`，没有需要迁移的升级路径。
+- **P2 绑定自动校准被误判为切换 → 采纳**：`bindingKeyForBatch` 只比较 sessionId，不再包含 workspaceId（首组 `handleUserMessage` 可能把 workspaceId 校准为会话实际项目）；`/switch`、`/workspace`、`/stop` 等由取消代次覆盖。新增端到端测试“首组运行期间仅 workspaceId 被校准：剩余分组照常运行”（改前失败、改后通过）。
+- **测试**：feishu 相关 93 项全过；`bun run typecheck` 通过。复审达到 2 轮上限，不再送审。
