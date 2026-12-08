@@ -2835,3 +2835,9 @@
 
 - Codex 首审 2×P2（收起后内容不足一屏失去贴底锁定；所有订阅者卸载期间跨标签状态陈旧）由实现者修复（1c3b6a3d）；复审 1×P2：重新订阅补读会用旧存储值覆盖写入失败后的内存状态。
 - 已达两轮审查上限，最后一项由父会话小修并以测试验证，不再送审：新增 `tryReadCollapsedFlag` 区分“读取失败”与“有效展开值”；最近一次写入失败时重新订阅不补读，收到其他标签页的 storage 事件后恢复以存储为准。新增 3 项单测（旧代码 2 项失败），相关单测 19 pass；全量 1254 pass / 0 fail；typecheck、build:renderer、build:web-preload 通过。
+
+## 2026-12-08: 安装 cbb00d29（手机端输入框收起/展开，Claude Code）
+
+- 用户在场要求立即安装（12:38–13:00 GMT+8，不在 01:00–06:00 窗口；距 13:10 日历作业有余量）。`install-update.sh --pause-launch-agents` EXIT=0；`com.rockmount.ops` resident 未停，其余 17 个作业 paused/resumed 成对。BACKUP VERIFY PASS 704,910 条目；两次 SNAPSHOT MATCH；钥匙串 1 次。
+- 健康检查：启动标记、`config-dir name=.proma`、`scheduler-start enabledTasks=19` 紧随 `web-remote-start`、`[FATAL]`/`[ERROR]` 0；定时任务 48 个 ID 不变、`lastSessionId` 48/48 一致；只监听 127.0.0.1:17888；`workspaceRouting.enabled` 仍为 true。
+- 第 5 步 iPhone 真机验收：待验收。previous 现为 `9d07519b`；旧备份 `20261207-224826-60026` 已归档外置硬盘并复核 SNAPSHOT MATCH。详见 handoff `install-result-2026-12-08-2.md`。
