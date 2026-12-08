@@ -105,6 +105,10 @@ export interface BridgeContext {
   senderName?: string
   /** 话题群的 thread_id；普通群/p2p 留空 */
   threadId?: string
+  /** 个人版：消息来源为卡片按钮点击时为 card_action；普通消息留空 */
+  messageSource?: 'card_action'
+  /** 个人版：卡片按钮点击时，被点击卡片的消息 ID */
+  cardMessageId?: string
 }
 
 export interface BuildOptions {
@@ -192,6 +196,8 @@ function buildBridgeContextBlock(ctx: BridgeContext): string {
   ]
   if (ctx.senderName) lines.push(`sender_name: ${ctx.senderName}`)
   if (ctx.threadId) lines.push(`thread_id: ${ctx.threadId}`)
+  if (ctx.messageSource) lines.push(`message_source: ${ctx.messageSource}`)
+  if (ctx.cardMessageId) lines.push(`card_message_id: ${ctx.cardMessageId}`)
   return `<bridge_context>\n${lines.join('\n')}\n</bridge_context>`
 }
 
