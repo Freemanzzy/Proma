@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, mkdirSync } from 'node:fs'
+import { chmodSync, existsSync, linkSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync, mkdirSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -70,6 +71,21 @@ function click(overrides: Partial<CardActionRelayInput> = {}): CardActionRelayIn
 
 function recordFile(dir: string): string {
   return join(dir, `${APP_ID}.jsonl`)
+}
+
+function quarantinedFiles(dir: string): string[] {
+  return readdirSync(dir).filter((name) => name.startsWith(`${APP_ID}.jsonl.untrusted-`))
+}
+
+function indexFile(dir: string): string {
+  return join(dir, `${APP_ID}.events.json`)
+}
+
+function writeIndex(dir: string, events: Record<string, number>, mode = 0o600): void {
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  chmodSync(dir, 0o700)
+  writeFileSync(indexFile(dir), JSON.stringify({ version: 1, events }), { mode })
+  chmodSync(indexFile(dir), mode)
 }
 
 function readRecords(dir: string): Array<Record<string, unknown>> {
@@ -192,7 +208,7 @@ describe('合法点击：先记录再转发', () => {
     expect(statSync(recordFile(dir)).mode & 0o777).toBe(0o600)
   })
 
-  test('记录文件是符号链接时拒绝写入，也不转发', () => {
+  test('记录文件是符号链接：改名隔离（不跟随），新建 0600 文件后照常记录', async () => {
     const dir = tmpRecordDir()
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     const target = join(dir, '..', 'elsewhere.jsonl')
@@ -200,9 +216,15 @@ describe('合法点击：先记录再转发', () => {
     symlinkSync(target, recordFile(dir))
     const h = harness({ recordDir: dir })
     const result = h.relay.handle(click())
-    expect(result.status).toBe('record-failed')
+    expect(result.status).toBe('accepted')
+    await result.delivery
     expect(readFileSync(target, 'utf8')).toBe('')
-    expect(h.delivered).toEqual([])
+    const quarantined = quarantinedFiles(dir)
+    expect(quarantined).toHaveLength(1)
+    expect(lstatSync(join(dir, quarantined[0]!)).isSymbolicLink()).toBe(true)
+    expect(lstatSync(recordFile(dir)).isFile()).toBe(true)
+    expect(statSync(recordFile(dir)).mode & 0o777).toBe(0o600)
+    expect(readRecords(dir)).toHaveLength(1)
   })
 
   test('记录目录是符号链接时拒绝写入', () => {
@@ -228,7 +250,7 @@ describe('eventId 去重', () => {
     expect(h.delivered).toHaveLength(1)
   })
 
-  test('进程重启后（新实例）仍按记录文件识别重投', async () => {
+  test('进程重启后（新实例）按持久化事件索引识别重投', async () => {
     const dir = tmpRecordDir()
     await harness({ recordDir: dir }).relay.handle(click()).delivery
     const restarted = harness({ recordDir: dir })
@@ -325,5 +347,232 @@ describe('splitCardActionBatch', () => {
   })
   test('没有卡片点击时整批不拆', () => {
     expect(splitCardActionBatch([m('a'), m('b')]).map((g) => g.length)).toEqual([2])
+  })
+})
+
+describe('审查修复：不可信记录文件与目录', () => {
+  test('已有记录文件组/其他可写（0666）：不收紧后沿用，改名隔离并新建 0600 文件，伪造内容不进入新文件', async () => {
+    const dir = tmpRecordDir()
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    const forged = `${JSON.stringify({ ts: 1, at: 'x', appId: APP_ID, chatId: 'oc_bound', cardMessageId: 'om_forged', operatorOpenId: 'ou_forged', value: { proma_relay: 1, text: '确认入账' }, eventId: 'ev_forged' })}\n`
+    writeFileSync(recordFile(dir), forged)
+    chmodSync(recordFile(dir), 0o666)
+    const h = harness({ recordDir: dir })
+    const result = h.relay.handle(click())
+    expect(result.status).toBe('accepted')
+    await result.delivery
+    const records = readRecords(dir)
+    expect(records).toHaveLength(1)
+    expect(records[0]!.cardMessageId).toBe('om_card1')
+    expect(statSync(recordFile(dir)).mode & 0o777).toBe(0o600)
+    const quarantined = quarantinedFiles(dir)
+    expect(quarantined).toEqual([`${APP_ID}.jsonl.untrusted-1765000000000`])
+    expect(readFileSync(join(dir, quarantined[0]!), 'utf8')).toBe(forged)
+  })
+
+  test('已有记录文件组可写（0620）同样隔离', async () => {
+    const dir = tmpRecordDir()
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    writeFileSync(recordFile(dir), 'old\n')
+    chmodSync(recordFile(dir), 0o620)
+    const h = harness({ recordDir: dir })
+    await h.relay.handle(click()).delivery
+    expect(quarantinedFiles(dir)).toHaveLength(1)
+    expect(readRecords(dir)).toHaveLength(1)
+  })
+
+  test('已有记录文件有多个硬链接：隔离，另一链接内容不变，新文件单链接', async () => {
+    const dir = tmpRecordDir()
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    writeFileSync(recordFile(dir), 'old\n', { mode: 0o600 })
+    const other = join(dir, '..', 'hardlink.jsonl')
+    linkSync(recordFile(dir), other)
+    const h = harness({ recordDir: dir })
+    expect(h.relay.handle(click()).status).toBe('accepted')
+    expect(readFileSync(other, 'utf8')).toBe('old\n')
+    expect(quarantinedFiles(dir)).toHaveLength(1)
+    expect(statSync(recordFile(dir)).nlink).toBe(1)
+    expect(readRecords(dir)).toHaveLength(1)
+  })
+
+  test('只有组/其他读权限（0644）的本用户文件视为可信：保留旧内容并收紧为 0600', async () => {
+    const dir = tmpRecordDir()
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    writeFileSync(recordFile(dir), `${JSON.stringify({ eventId: 'ev_old' })}\n`)
+    chmodSync(recordFile(dir), 0o644)
+    const h = harness({ recordDir: dir })
+    await h.relay.handle(click()).delivery
+    expect(quarantinedFiles(dir)).toEqual([])
+    expect(readRecords(dir).map((r) => r.eventId)).toEqual(['ev_old', 'ev_1'])
+    expect(statSync(recordFile(dir)).mode & 0o777).toBe(0o600)
+  })
+
+  for (const mode of [0o777, 0o770, 0o702]) {
+    test(`记录目录组/其他可写（${mode.toString(8)}）：拒绝记录、不转发、不改目录权限`, () => {
+      const dir = tmpRecordDir()
+      mkdirSync(dir, { recursive: true })
+      chmodSync(dir, mode)
+      const h = harness({ recordDir: dir })
+      const result = h.relay.handle(click())
+      expect(result.status).toBe('record-failed')
+      expect(result.delivery).toBeUndefined()
+      expect(existsSync(recordFile(dir))).toBe(false)
+      expect(existsSync(indexFile(dir))).toBe(false)
+      expect(statSync(dir).mode & 0o777).toBe(mode)
+      expect(h.delivered).toEqual([])
+    })
+  }
+})
+
+describe('审查修复：去重读取前校验可信性', () => {
+  test('事件索引组/其他可写时不判重（照常记录转发），并以新的 0600 索引替换', async () => {
+    const dir = tmpRecordDir()
+    writeIndex(dir, { ev_1: 1_765_000_000_000 }, 0o666)
+    const h = harness({ recordDir: dir })
+    const result = h.relay.handle(click())
+    expect(result.status).toBe('accepted')
+    await result.delivery
+    expect(h.delivered).toHaveLength(1)
+    expect(statSync(indexFile(dir)).mode & 0o777).toBe(0o600)
+    expect(JSON.parse(readFileSync(indexFile(dir), 'utf8')).events).toEqual({ ev_1: 1_765_000_000_000 })
+  })
+
+  test('事件索引有多个硬链接时不判重，另一链接内容不被改写', async () => {
+    const dir = tmpRecordDir()
+    writeIndex(dir, { ev_1: 1 })
+    const other = join(dir, '..', 'index-link.json')
+    linkSync(indexFile(dir), other)
+    const h = harness({ recordDir: dir })
+    expect(h.relay.handle(click()).status).toBe('accepted')
+    expect(JSON.parse(readFileSync(other, 'utf8')).events).toEqual({ ev_1: 1 })
+    expect(statSync(indexFile(dir)).nlink).toBe(1)
+  })
+
+  test('事件索引是符号链接时不判重', () => {
+    const dir = tmpRecordDir()
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    const target = join(dir, '..', 'index-target.json')
+    writeFileSync(target, JSON.stringify({ version: 1, events: { ev_1: 1 } }), { mode: 0o600 })
+    symlinkSync(target, indexFile(dir))
+    const h = harness({ recordDir: dir })
+    expect(h.relay.handle(click()).status).toBe('accepted')
+    expect(JSON.parse(readFileSync(target, 'utf8')).events).toEqual({ ev_1: 1 })
+  })
+
+  test('记录目录是符号链接且其中索引含该 eventId：返回 record-failed，不是 duplicate', () => {
+    const base = mkdtempSync(join(tmpdir(), 'card-relay-test-'))
+    dirs.push(base)
+    writeIndex(join(base, 'real'), { ev_1: 1 })
+    symlinkSync(join(base, 'real'), join(base, 'feishu-card-actions'))
+    const h = harness({ recordDir: join(base, 'feishu-card-actions') })
+    expect(h.relay.handle(click()).status).toBe('record-failed')
+    expect(h.delivered).toEqual([])
+  })
+
+  test('记录目录组可写且索引含该 eventId：返回 record-failed，不是 duplicate', () => {
+    const dir = tmpRecordDir()
+    writeIndex(dir, { ev_1: 1 })
+    chmodSync(dir, 0o777)
+    const h = harness({ recordDir: dir })
+    expect(h.relay.handle(click()).status).toBe('record-failed')
+  })
+
+  test('事件索引损坏时不判重', () => {
+    const dir = tmpRecordDir()
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    writeFileSync(indexFile(dir), '{not json', { mode: 0o600 })
+    expect(harness({ recordDir: dir }).relay.handle(click()).status).toBe('accepted')
+  })
+})
+
+describe('审查修复：持久化事件索引', () => {
+  test('记录超过 256KB 后重启，最早的 eventId 仍被识别为重投', async () => {
+    const dir = tmpRecordDir()
+    const first = harness({ recordDir: dir })
+    for (let i = 0; i < 200; i++) {
+      const r = first.relay.handle(click({ eventId: `ev_${i}`, value: { proma_relay: 1, text: '确认入账', pad: 'p'.repeat(1800) } }))
+      expect(r.status).toBe('accepted')
+      await r.delivery
+    }
+    expect(statSync(recordFile(dir)).size).toBeGreaterThan(256 * 1024)
+    const restarted = harness({ recordDir: dir })
+    expect(restarted.relay.handle(click({ eventId: 'ev_0' })).status).toBe('duplicate')
+    expect(restarted.relay.handle(click({ eventId: 'ev_199' })).status).toBe('duplicate')
+    expect(readRecords(dir)).toHaveLength(200)
+    expect(restarted.delivered).toEqual([])
+  })
+
+  test('索引文件 0600、原子写无临时文件残留，内容为 eventId → 记录时间', async () => {
+    const h = harness()
+    await h.relay.handle(click({ eventId: 'ev_a' })).delivery
+    expect(statSync(indexFile(h.dir)).mode & 0o777).toBe(0o600)
+    expect(JSON.parse(readFileSync(indexFile(h.dir), 'utf8'))).toEqual({ version: 1, events: { ev_a: 1_765_000_000_000 } })
+    expect(readdirSync(h.dir).filter((n) => n.endsWith('.tmp'))).toEqual([])
+  })
+
+  test('48 小时后重启仍去重；超过 72 小时保留期的条目在下次写入时清理', async () => {
+    const dir = tmpRecordDir()
+    const t0 = 1_765_000_000_000
+    const first = harness({ recordDir: dir, now: () => t0 })
+    await first.relay.handle(click({ eventId: 'ev_old' })).delivery
+
+    const after49h = harness({ recordDir: dir, now: () => t0 + 49 * 3600_000 })
+    expect(after49h.relay.handle(click({ eventId: 'ev_old' })).status).toBe('duplicate')
+
+    const after73h = harness({ recordDir: dir, now: () => t0 + 73 * 3600_000 })
+    await after73h.relay.handle(click({ eventId: 'ev_new' })).delivery
+    expect(JSON.parse(readFileSync(indexFile(dir), 'utf8')).events).toEqual({ ev_new: t0 + 73 * 3600_000 })
+  })
+})
+
+describe('审查修复：FIFO 不阻塞主进程', () => {
+  // 在子进程中运行：若实现仍会阻塞，子进程被 timeout 杀掉，测试失败而不是卡住整个测试进程
+  function runFifoScenario(target: 'record' | 'index'): { status: string; quarantined: string[]; recordIsFile: boolean; indexIsFile: boolean; fifoStillFifo: boolean } {
+    const dir = tmpRecordDir()
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    const fifoPath = target === 'record' ? recordFile(dir) : indexFile(dir)
+    execFileSync('mkfifo', ['-m', '600', fifoPath])
+    const modulePath = new URL('./card-action-relay.ts', import.meta.url).pathname
+    const out = execFileSync(process.execPath, ['--eval', `
+      const { CardActionRelay } = await import(${JSON.stringify(modulePath)});
+      const { readdirSync, lstatSync, existsSync } = await import('node:fs');
+      const dir = ${JSON.stringify(dir)};
+      const relay = new CardActionRelay({
+        appId: ${JSON.stringify(APP_ID)}, recordDir: dir, hasBinding: () => true, isBusy: () => false,
+        deliver: async () => 'delivered', notify: async () => {}, now: () => 1765000000000,
+      });
+      const r = relay.handle({ messageId: 'om_card1', chatId: 'oc_bound', operatorOpenId: 'ou_operator1',
+        value: { proma_relay: 1, text: 'ok' }, eventId: 'ev_1', eventAppId: ${JSON.stringify(APP_ID)} });
+      await r.delivery;
+      const quarantined = readdirSync(dir).filter((n) => n.includes('.untrusted-'));
+      const rec = dir + '/' + ${JSON.stringify(`${APP_ID}.jsonl`)};
+      const fifo = ${JSON.stringify(fifoPath)};
+      const q = quarantined[0] ? dir + '/' + quarantined[0] : fifo;
+      console.log('FIFO_RESULT=' + JSON.stringify({ status: r.status, quarantined,
+        recordIsFile: existsSync(rec) && lstatSync(rec).isFile(),
+        indexIsFile: existsSync(dir + '/' + ${JSON.stringify(`${APP_ID}.events.json`)}) && lstatSync(dir + '/' + ${JSON.stringify(`${APP_ID}.events.json`)}).isFile(),
+        fifoStillFifo: existsSync(q) && lstatSync(q).isFIFO() }));
+      process.exit(0);
+    `], { encoding: 'utf8', timeout: 10_000, stdio: ['ignore', 'pipe', 'pipe'] })
+    const line = out.split('\n').find((l) => l.startsWith('FIFO_RESULT='))
+    if (!line) throw new Error(`missing FIFO result: ${out}`)
+    return JSON.parse(line.slice('FIFO_RESULT='.length))
+  }
+
+  test('记录路径是 FIFO：不阻塞，隔离 FIFO 后新建普通文件并记录', () => {
+    const r = runFifoScenario('record')
+    expect(r.status).toBe('accepted')
+    expect(r.quarantined).toEqual([`${APP_ID}.jsonl.untrusted-1765000000000`])
+    expect(r.fifoStillFifo).toBe(true)
+    expect(r.recordIsFile).toBe(true)
+    expect(r.indexIsFile).toBe(true)
+  })
+
+  test('事件索引路径是 FIFO：不阻塞、不判重，索引被原子替换为普通文件', () => {
+    const r = runFifoScenario('index')
+    expect(r.status).toBe('accepted')
+    expect(r.recordIsFile).toBe(true)
+    expect(r.indexIsFile).toBe(true)
+    expect(r.quarantined).toEqual([])
   })
 })

@@ -44,6 +44,7 @@ function runScenario(scenario: string): ScenarioResult {
     const sent = [];
     const agentInputs = [];
     let handlers = {};
+    let releaseFirst = null;
     const confined = scenario === 'confined-command';
     const chatType = scenario.startsWith('group') ? 'group' : 'p2p';
 
@@ -58,14 +59,18 @@ function runScenario(scenario: string): ScenarioResult {
     mock.module(${JSON.stringify(mod('./feishu-config.ts'))}, () => ({ getDecryptedBotAppSecret: () => 'test-secret' }));
     mock.module(${JSON.stringify(mod('./agent-service.ts'))}, () => ({
       agentEventBus: { on: () => () => {} },
-      runAgentHeadless: async (input) => { agentInputs.push({ sessionId: input.sessionId, userMessage: input.userMessage }); },
+      runAgentHeadless: async (input) => {
+        agentInputs.push({ sessionId: input.sessionId, userMessage: input.userMessage });
+        // split-* 场景：首组运行挂起，直到测试在运行期间发出取消/切换后放行
+        if (scenario.startsWith('split') && agentInputs.length === 1) await new Promise((r) => { releaseFirst = r; });
+      },
       stopAgent: () => {},
     }));
     const session = { id: 'sess-1', workspaceId: 'ws-1', confinedOrigin: confined ? true : undefined, title: 't', createdAt: 1, updatedAt: 1 };
     mock.module(${JSON.stringify(mod('./agent-session-manager.ts'))}, () => ({
       createAgentSession: async () => session,
       listAgentSessions: () => [session],
-      getAgentSessionMeta: (id) => (id === 'sess-1' ? session : undefined),
+      getAgentSessionMeta: (id) => (id === 'sess-1' ? session : id === 'sess-2' ? { ...session, id: 'sess-2' } : undefined),
       updateAgentSessionMeta: () => {},
     }));
     const workspace = { id: 'ws-1', slug: 'ws-one', name: 'WS', externalAccess: confined ? 'confined' : undefined, createdAt: 1, updatedAt: 1 };
@@ -112,7 +117,28 @@ function runScenario(scenario: string): ScenarioResult {
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const processing = Reflect.get(bridge, 'processingChats');
 
-    if (scenario === 'p2p-valid' || scenario === 'group-valid') {
+    const textMsg = (text, id) => ({ raw: {
+      event_id: 'evm_' + id,
+      message: { message_id: 'om_msg_' + id, chat_id: 'oc_bound', chat_type: 'p2p', message_type: 'text', content: JSON.stringify({ text }) },
+      sender: { sender_type: 'user', sender_id: { open_id: 'ou_operator' } },
+    } });
+
+    if (scenario.startsWith('split')) {
+      // 卡片点击与紧随其后的手打消息落入同一防抖批次，拆成两组依次运行
+      handlers.cardAction(evt({ proma_relay: 1, text: '确认入账' }));
+      await sleep(100);
+      handlers.message(textMsg('hello', 1));
+      for (let i = 0; i < 60 && agentInputs.length < 1; i++) await sleep(50);
+      if (agentInputs.length !== 1) throw new Error('first group did not start');
+      if (scenario === 'split-stop') {
+        handlers.message(textMsg('/stop', 2));
+        await sleep(300);
+      } else if (scenario === 'split-binding') {
+        bridge.updateBinding({ chatId: 'oc_bound', sessionId: 'sess-2' });
+      }
+      releaseFirst();
+      await sleep(1000);
+    } else if (scenario === 'p2p-valid' || scenario === 'group-valid') {
       const r = handlers.cardAction(evt({ proma_relay: 1, text: '确认入账', ref: 'r1' }));
       if (r instanceof Promise) throw new Error('cardAction handler must not return a pending promise');
       handlers.cardAction(evt({ proma_relay: 1, text: '确认入账', ref: 'r1' })); // 同一 eventId 重投
@@ -154,6 +180,30 @@ function runScenario(scenario: string): ScenarioResult {
 }
 
 describe('FeishuBridge cardAction 转发', () => {
+  test('同批次的卡片点击与手打消息拆成两次运行，各自独立（对照组）', () => {
+    const r = runScenario('split-control')
+    expect(r.agentInputs).toHaveLength(2)
+    expect(r.agentInputs[0]!.userMessage).toContain('message_source: card_action')
+    expect(r.agentInputs[0]!.userMessage).toContain('<user_message>\n确认入账\n</user_message>')
+    expect(r.agentInputs[1]!.userMessage).toContain('<user_message>\nhello\n</user_message>')
+    expect(r.agentInputs[1]!.userMessage).not.toContain('message_source')
+  })
+
+  test('首组运行期间收到 /stop：剩余分组被丢弃，不再启动 Agent', () => {
+    const r = runScenario('split-stop')
+    expect(r.agentInputs).toHaveLength(1)
+    expect(r.agentInputs[0]!.userMessage).toContain('message_source: card_action')
+    expect(r.sent.some((s) => s.text === '已停止 Agent')).toBe(true)
+    expect(r.records).toHaveLength(1)
+  })
+
+  test('首组运行期间绑定会话被切换：剩余分组被丢弃，不会交给新会话', () => {
+    const r = runScenario('split-binding')
+    expect(r.agentInputs).toHaveLength(1)
+    expect(r.agentInputs[0]!.sessionId).toBe('sess-1')
+    expect(r.records).toHaveLength(1)
+  })
+
   test('单聊合法点击：记录一次（0600）、以点击人身份进入 Agent，bridge_context 标明卡片来源', () => {
     const r = runScenario('p2p-valid')
     expect(r.records).toHaveLength(1)

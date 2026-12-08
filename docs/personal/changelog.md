@@ -2861,3 +2861,14 @@
 - **改动**：新增 `apps/electron/src/main/lib/feishu/card-action-relay.ts`（校验、记录、去重、等待投递、batch 拆分）；上游接入 `feishu-bridge.ts`（`cardAction` 注册、`handleCardAction`/`deliverCardActionClick`、`runMergedBatch` 改为整批持有槽位并按组运行、两处“cardAction 不通过长连接推送”注释按实际更新）、`feishu/prompt-builder.ts`（`BridgeContext` 两个可选字段，+6 行）。记录目录由 Bridge 取 `getConfigDir()`，未改 `config-paths.ts`。
 - **验证**：新增 `feishu/card-action-relay.test.ts` 40 项（各类非法 value/事件 → 无记录无转发；合法点击记录字段与顺序、0700/0600、发送人为点击人；追加写与权限收紧；符号链接文件/目录拒绝；eventId 重投与“重启后”重投只记一次；value 内伪造 eventId 不误判；忙碌后投递、投递方返回 busy 重试、超时提示）；`feishu-bridge.card-action.test.ts` 5 项在子进程加载真实 `FeishuBridge`（只替换 SDK、Agent 入口与会话元数据），验证单聊/群聊转发、bridge_context、群聊回复锚点为卡片 ID、未绑定与非法点击无副作用、忙碌后投递、受限工作区下 `/model` 被拒。`bun run typecheck` 通过；全量 `bun test` 1299 pass / 0 fail（personal 基线 1254 + 新增 45）。
 - **未验证**：未连接真实飞书应用（同一应用只能有一个长连接客户端，开发实例会抢走生产消息）。以下待生产实测：飞书在“长连接接收回调”模式下以 `event` 帧投递 `card.action.trigger`（SDK 的 WSClient 只处理 `event` 帧）；事件 header 的 `event_id`/`app_id` 经 SDK 合并后出现在 `evt.raw` 顶层（按 SDK 源码推断）；空应答在客户端的表现（无 toast）；群聊中按钮点击触发的回复卡挂在原卡片下。未做 Codex 独立审查与合并（由父会话执行）。
+
+## 2026-12-08: 飞书卡片按钮转发——Codex 首审 5 项修复
+
+- **审查**：Codex 独立审查（`--base personal`）提出 2×P1、3×P2，父会话核实后全部采纳。
+- **P1-1 拆组后取消无效**：`runMergedBatch` 拆组后，首组运行期间的 `/stop`、`/switch`、`/workspace` 等命令只清空 ScopedQueue，管不到本批剩余分组，切换后旧消息还会交给新绑定。修复：命令清空累积消息时统一走 `cancelQueuedMessages`，递增 scope 的取消代次；每组运行前检查代次、Bridge 是否已停止、绑定的 sessionId/workspaceId 是否变化（首组自动建会话时以首组结束后的绑定为基准），任一变化即丢弃剩余分组并打日志。点击记录已写，不重写。与原有语义一致：任何命令（含 `/help`）都会丢弃此前累积的普通消息。
+- **P1-2 不可信记录文件被“收紧后沿用”**：已存在的记录文件若非普通文件、多硬链接、属主不是当前用户、组或其他可写，改名隔离为 `<appId>.jsonl.untrusted-<ts>` 后以 `O_EXCL` 新建 0600 文件；只有组/其他读权限的本用户文件视为可信，仅收紧为 0600。记录目录须为本用户、非符号链接、组/其他不可写的普通目录，否则拒绝记录并告警、不转发（不改目录权限）。
+- **P2-3 去重读取未校验可信性**：去重读取前同样校验目录与文件；目录或索引不可信、损坏时按空索引处理，绝不返回 duplicate（目录不可信时随后写入失败，返回 record-failed）。
+- **P2-4 去重依赖文件尾部 256KB**：改为持久化事件索引 `<appId>.events.json`（`{"version":1,"events":{eventId: 首次记录毫秒}}`，0600，随机名 `O_EXCL` 临时文件 + fsync + rename 原子替换），保留 72 小时（契约要求至少 48 小时），写入时清理过期条目。顺序为“先写记录、再写索引”；索引写失败只记错误日志，本进程内仍去重，重启后可能识别不到该事件的重投。不再回读 jsonl。
+- **P2-5 FIFO 阻塞主进程**：读、追加写两条路径都以 `O_NOFOLLOW|O_NONBLOCK` 打开后立即 fstat；FIFO/符号链接/套接字/目录在打开或 fstat 阶段判为不可信（记录文件随即隔离，索引按空处理并被 rename 替换）。
+- **测试**：`card-action-relay.test.ts` 58 项（新增 18 项：0666/0620/多硬链接/符号链接记录文件隔离且伪造内容不进新文件、0644 保留并收紧、目录 777/770/702 拒绝且不改权限、索引 0666/多硬链接/符号链接/损坏不判重、符号链接目录与可写目录返回 record-failed 而非 duplicate、写入超过 256KB 后重启仍判重、49 小时后仍判重且 73 小时后清理、索引 0600 无临时文件残留、FIFO 两条路径在带 10 秒超时的子进程中不阻塞）；`feishu-bridge.card-action.test.ts` 8 项（新增拆组对照、首组运行中 `/stop`、首组运行中切换绑定会话 3 项；临时去掉守卫时后两项失败）。`bun run typecheck` 通过；全量 `bun test` 1320 pass / 0 fail。
+- **未覆盖**：“属主不是当前用户”的分支需要 root 构造文件，未写单测；Windows 下不做 uid 检查。仍未连接真实飞书应用。

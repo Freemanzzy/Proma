@@ -9,15 +9,19 @@
  * 处理顺序：
  * 1. 校验 value、chatId（oc_）、卡片 messageId（om_）、点击人 openId（ou_）、事件 app_id，
  *    以及该聊天是否已有本 Bot 的绑定会话；任何一项不符即忽略（不记录、不转发）。
- * 2. 按 eventId 去重（内存 + 记录文件尾部），重投只记一次。
- * 3. 先追加一行可信点击记录到 `<recordDir>/<appId>.jsonl`（目录 0700、文件 0600、
- *    O_APPEND|O_NOFOLLOW）；写入失败则不转发。
+ * 2. 按 eventId 去重：持久化事件索引 `<recordDir>/<appId>.events.json`（保留 72 小时、
+ *    原子写），重投与进程重启后的重投都只记一次。索引或目录不可信时不判重。
+ * 3. 先追加一行可信点击记录到 `<recordDir>/<appId>.jsonl`：目录须为本用户、组/其他不可写的
+ *    普通目录（否则不记录、不转发）；文件以 O_APPEND|O_NOFOLLOW|O_NONBLOCK 打开并立即
+ *    fstat，不可信（非普通文件、多硬链接、非本用户、组/其他可写）时改名隔离后新建 0600 文件。
+ *    写入失败则不转发。
  * 4. 异步转发：聊天正在处理其他消息时等待空闲（默认最多 120 秒），超时给聊天发一条
  *    可见提示。`handle()` 本身只做同步校验与记录，立即返回，不阻塞飞书回调应答。
  *
  * 通用能力：不包含任何具体业务（按钮文案、下游流程）的假设。
  */
 
+import { randomBytes } from 'node:crypto'
 import {
   chmodSync,
   closeSync,
@@ -29,17 +33,21 @@ import {
   mkdirSync,
   openSync,
   readSync,
+  renameSync,
+  unlinkSync,
   writeSync,
+  type Stats,
 } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
 export const CARD_RELAY_MAX_TEXT_CHARS = 100
 export const CARD_RELAY_MAX_VALUE_BYTES = 2048
 export const CARD_RELAY_DEFAULT_WAIT_MS = 120_000
 export const CARD_RELAY_DEFAULT_POLL_MS = 250
-/** 去重时回读记录文件尾部的最大字节数 */
-const RECORD_TAIL_SCAN_BYTES = 256 * 1024
-const SEEN_EVENT_MAX = 1000
+/** 事件索引保留期：72 小时（契约要求至少 48 小时，覆盖飞书重投窗口） */
+export const CARD_RELAY_EVENT_RETENTION_MS = 72 * 3600_000
+/** 事件索引文件读取上限，超过视为不可信 */
+const EVENT_INDEX_MAX_BYTES = 8 * 1024 * 1024
 
 const OPEN_ID_RE = /^ou_[A-Za-z0-9_-]+$/
 const CHAT_ID_RE = /^oc_[A-Za-z0-9_-]+$/
@@ -152,75 +160,212 @@ export function cardActionRecordPath(recordDir: string, appId: string): string {
   return join(recordDir, `${appId}.jsonl`)
 }
 
-/** 确保记录目录存在、不是符号链接且权限为 0700 */
-function ensureRecordDir(recordDir: string): void {
-  mkdirSync(recordDir, { recursive: true, mode: 0o700 })
-  const st = lstatSync(recordDir)
-  if (st.isSymbolicLink() || !st.isDirectory()) {
-    throw new Error('卡片点击记录目录不是普通目录')
-  }
-  if ((st.mode & 0o777) !== 0o700) chmodSync(recordDir, 0o700)
+export function cardActionEventIndexPath(recordDir: string, appId: string): string {
+  if (!isValidCardRelayAppId(appId)) throw new Error('appId 不适合作为文件名')
+  return join(recordDir, `${appId}.events.json`)
 }
 
-/** 追加一行记录：O_APPEND|O_CREAT|O_NOFOLLOW，文件 0600，单链接普通文件 */
-export function appendCardActionRecord(recordDir: string, record: CardActionRecord): void {
-  ensureRecordDir(recordDir)
-  const file = cardActionRecordPath(recordDir, record.appId)
-  const fd = openSync(
-    file,
-    fsConstants.O_WRONLY | fsConstants.O_APPEND | fsConstants.O_CREAT | fsConstants.O_NOFOLLOW,
-    0o600,
-  )
+function currentUid(): number | null {
+  return typeof process.getuid === 'function' ? process.getuid() : null
+}
+
+/** 属主与写权限检查：返回不可信原因，可信返回 null */
+function ownerOrModeProblem(st: Stats): string | null {
+  const uid = currentUid()
+  if (uid !== null && st.uid !== uid) return '属主不是当前用户'
+  if ((st.mode & 0o022) !== 0) return '组或其他用户可写'
+  return null
+}
+
+/**
+ * 校验记录目录：必须是本用户的普通目录（非符号链接）且组/其他不可写。
+ * 可信时把权限收紧到 0700（此时只会去掉读/执行位）。
+ * @returns 目录存在且可信返回 true；不存在且 create=false 返回 false；不可信抛出
+ */
+export function verifyRecordDir(recordDir: string, create: boolean): boolean {
+  let st: Stats
   try {
-    const st = fstatSync(fd)
-    if (!st.isFile() || st.nlink !== 1) throw new Error('卡片点击记录文件不是单链接普通文件')
-    if ((st.mode & 0o777) !== 0o600) fchmodSync(fd, 0o600)
-    const buf = Buffer.from(`${JSON.stringify(record)}\n`, 'utf8')
-    let offset = 0
-    while (offset < buf.length) {
-      offset += writeSync(fd, buf, offset, buf.length - offset)
+    st = lstatSync(recordDir)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    if (!create) return false
+    mkdirSync(recordDir, { recursive: true, mode: 0o700 })
+    st = lstatSync(recordDir)
+  }
+  if (st.isSymbolicLink() || !st.isDirectory()) throw new Error('卡片点击记录目录不是普通目录')
+  const problem = ownerOrModeProblem(st)
+  if (problem) throw new Error(`卡片点击记录目录不可信：${problem}`)
+  if ((st.mode & 0o777) !== 0o700) chmodSync(recordDir, 0o700)
+  return true
+}
+
+type OpenedFile = { fd: number; st: Stats } | { untrusted: string }
+
+/**
+ * 以 O_NOFOLLOW|O_NONBLOCK 打开并立即 fstat：必须是单链接、本用户、组/其他不可写的普通文件。
+ * FIFO、符号链接、套接字、目录等在打开阶段或 fstat 阶段被判为不可信，不会阻塞主进程。
+ * ENOENT 等其他错误原样抛出。
+ */
+function openTrustedRegularFile(path: string, flags: number, mode?: number): OpenedFile {
+  let fd: number
+  try {
+    fd = openSync(path, flags | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK, mode)
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ELOOP' || code === 'ENXIO' || code === 'EISDIR' || code === 'EOPNOTSUPP' || code === 'ENOTSUP') {
+      return { untrusted: `无法作为普通文件打开（${code}）` }
     }
+    throw error
+  }
+  let st: Stats
+  try {
+    st = fstatSync(fd)
+  } catch (error) {
+    closeSync(fd)
+    throw error
+  }
+  const problem = !st.isFile() ? '不是普通文件' : st.nlink !== 1 ? '存在多个硬链接' : ownerOrModeProblem(st)
+  if (problem) {
+    closeSync(fd)
+    return { untrusted: problem }
+  }
+  return { fd, st }
+}
+
+/** 把不可信的文件（或符号链接/FIFO 本身）改名为 `<name>.untrusted-<ts>`，返回新路径 */
+function quarantineFile(path: string, ts: number): string {
+  for (let i = 0; i < 100; i++) {
+    const target = `${path}.untrusted-${ts}${i === 0 ? '' : `-${i}`}`
+    try {
+      lstatSync(target)
+      continue
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+    renameSync(path, target)
+    return target
+  }
+  throw new Error('无法为不可信记录文件找到隔离文件名')
+}
+
+function writeAll(fd: number, buf: Buffer): void {
+  let offset = 0
+  while (offset < buf.length) {
+    offset += writeSync(fd, buf, offset, buf.length - offset)
+  }
+}
+
+/**
+ * 追加一行记录。目录不可信时抛出（不记录、不转发）；已存在的记录文件不可信时
+ * 改名隔离，再以 O_EXCL 新建 0600 文件，绝不在不可信文件上继续追加。
+ */
+export function appendCardActionRecord(recordDir: string, record: CardActionRecord): void {
+  verifyRecordDir(recordDir, true)
+  const file = cardActionRecordPath(recordDir, record.appId)
+  const appendFlags = fsConstants.O_WRONLY | fsConstants.O_APPEND | fsConstants.O_CREAT
+  let opened = openTrustedRegularFile(file, appendFlags, 0o600)
+  if ('untrusted' in opened) {
+    const moved = quarantineFile(file, record.ts)
+    console.warn(`[飞书 Bridge] 卡片点击记录文件不可信（${opened.untrusted}），已隔离为 ${basename(moved)} 并新建`)
+    opened = openTrustedRegularFile(file, appendFlags | fsConstants.O_EXCL, 0o600)
+    if ('untrusted' in opened) throw new Error(`新建卡片点击记录文件仍不可信：${opened.untrusted}`)
+  }
+  const { fd, st } = opened
+  try {
+    if ((st.mode & 0o777) !== 0o600) fchmodSync(fd, 0o600)
+    writeAll(fd, Buffer.from(`${JSON.stringify(record)}\n`, 'utf8'))
     fsyncSync(fd)
   } finally {
     closeSync(fd)
   }
 }
 
-/** 在记录文件尾部（最多 256KB）查找 eventId；文件不存在返回 false */
-export function hasRecordedEventId(recordDir: string, appId: string, eventId: string): boolean {
-  let fd: number
+interface EventIndexFile {
+  version: 1
+  /** eventId → 首次记录时间（毫秒） */
+  events: Record<string, number>
+}
+
+export interface EventIndexReadResult {
+  events: Map<string, number>
+  /** 目录或索引文件不可信、超限或损坏时为 false（此时 events 为空，不能据此判重） */
+  trusted: boolean
+}
+
+/** 读取事件索引。不存在视为空；不可信或损坏返回空且 trusted=false，从不判为重复 */
+export function readCardActionEventIndex(recordDir: string, appId: string): EventIndexReadResult {
+  const empty = (trusted: boolean): EventIndexReadResult => ({ events: new Map(), trusted })
   try {
-    fd = openSync(cardActionRecordPath(recordDir, appId), fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
-    throw error
+    if (!verifyRecordDir(recordDir, false)) return empty(true)
+  } catch {
+    return empty(false)
   }
+  let opened: OpenedFile
   try {
-    const st = fstatSync(fd)
-    if (!st.isFile()) return false
-    const length = Math.min(st.size, RECORD_TAIL_SCAN_BYTES)
-    if (length === 0) return false
-    const buf = Buffer.alloc(length)
+    opened = openTrustedRegularFile(cardActionEventIndexPath(recordDir, appId), fsConstants.O_RDONLY)
+  } catch (error) {
+    return empty((error as NodeJS.ErrnoException).code === 'ENOENT')
+  }
+  if ('untrusted' in opened) return empty(false)
+  const { fd, st } = opened
+  try {
+    if (st.size > EVENT_INDEX_MAX_BYTES) return empty(false)
+    const buf = Buffer.alloc(st.size)
     let read = 0
-    while (read < length) {
-      const n = readSync(fd, buf, read, length - read, st.size - length + read)
+    while (read < st.size) {
+      const n = readSync(fd, buf, read, st.size - read, read)
       if (n === 0) break
       read += n
     }
-    const lines = buf.subarray(0, read).toString('utf8').split('\n')
-    // 从中间开始读取时第一行可能不完整，解析失败直接跳过
-    for (const line of lines) {
-      if (!line) continue
-      try {
-        const parsed = JSON.parse(line) as { eventId?: unknown }
-        if (parsed.eventId === eventId) return true
-      } catch {
-        // 忽略不完整或损坏的行
-      }
+    const parsed = JSON.parse(buf.subarray(0, read).toString('utf8')) as Partial<EventIndexFile>
+    if (parsed?.version !== 1 || typeof parsed.events !== 'object' || parsed.events === null || Array.isArray(parsed.events)) {
+      return empty(false)
     }
-    return false
+    const events = new Map<string, number>()
+    for (const [id, ts] of Object.entries(parsed.events)) {
+      if (typeof ts === 'number' && Number.isFinite(ts)) events.set(id, ts)
+    }
+    return { events, trusted: true }
+  } catch {
+    return empty(false)
   } finally {
     closeSync(fd)
+  }
+}
+
+/** 删除超过保留期的事件（原地修改） */
+export function pruneCardActionEvents(events: Map<string, number>, now: number): void {
+  for (const [id, ts] of events) {
+    if (now - ts > CARD_RELAY_EVENT_RETENTION_MS) events.delete(id)
+  }
+}
+
+/** 原子写事件索引：O_EXCL 新建随机临时文件（0600），fsync 后 rename 覆盖目标名 */
+export function writeCardActionEventIndex(recordDir: string, appId: string, events: Map<string, number>): void {
+  verifyRecordDir(recordDir, true)
+  const target = cardActionEventIndexPath(recordDir, appId)
+  const content: EventIndexFile = { version: 1, events: Object.fromEntries(events) }
+  const tmp = join(recordDir, `.${appId}.events.json.${randomBytes(12).toString('hex')}.tmp`)
+  const fd = openSync(
+    tmp,
+    fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK,
+    0o600,
+  )
+  let renamed = false
+  try {
+    try {
+      fchmodSync(fd, 0o600)
+      writeAll(fd, Buffer.from(JSON.stringify(content), 'utf8'))
+      fsyncSync(fd)
+    } finally {
+      closeSync(fd)
+    }
+    renameSync(tmp, target)
+    renamed = true
+  } finally {
+    if (!renamed) {
+      try { unlinkSync(tmp) } catch { /* 尽力清理 */ }
+    }
   }
 }
 
@@ -229,7 +374,8 @@ export function buildCardActionTimeoutNotice(text: string): string {
 }
 
 export class CardActionRelay {
-  private readonly seenEventIds = new Set<string>()
+  /** eventId → 首次记录时间；首次使用时从持久化事件索引加载 */
+  private events: Map<string, number> | null = null
 
   constructor(private readonly deps: CardActionRelayDeps) {}
 
@@ -246,20 +392,10 @@ export class CardActionRelay {
     const eventId = typeof input.eventId === 'string' && input.eventId ? input.eventId : null
     if (!this.deps.hasBinding(input.chatId)) return { status: 'ignored' }
 
-    if (eventId) {
-      if (this.seenEventIds.has(eventId)) return { status: 'duplicate' }
-      try {
-        if (hasRecordedEventId(this.deps.recordDir, appId, eventId)) {
-          this.rememberEvent(eventId)
-          return { status: 'duplicate' }
-        }
-      } catch (error) {
-        console.error('[飞书 Bridge] 读取卡片点击记录失败，本次不转发:', (error as Error).message)
-        return { status: 'record-failed' }
-      }
-    }
-
     const ts = (this.deps.now ?? Date.now)()
+    const events = this.loadEvents()
+    if (eventId && events.has(eventId)) return { status: 'duplicate' }
+
     const record: CardActionRecord = {
       ts,
       at: new Date(ts).toISOString(),
@@ -276,7 +412,7 @@ export class CardActionRelay {
       console.error('[飞书 Bridge] 写入卡片点击记录失败，本次不转发:', (error as Error).message)
       return { status: 'record-failed' }
     }
-    if (eventId) this.rememberEvent(eventId)
+    if (eventId) this.rememberEvent(eventId, ts)
 
     const click: RelayedCardClick = {
       chatId: input.chatId,
@@ -288,11 +424,26 @@ export class CardActionRelay {
     return { status: 'accepted', delivery: this.deliverWhenIdle(click) }
   }
 
-  private rememberEvent(eventId: string): void {
-    this.seenEventIds.add(eventId)
-    if (this.seenEventIds.size > SEEN_EVENT_MAX) {
-      const oldest = this.seenEventIds.values().next().value
-      if (oldest !== undefined) this.seenEventIds.delete(oldest)
+  private loadEvents(): Map<string, number> {
+    if (this.events) return this.events
+    const result = readCardActionEventIndex(this.deps.recordDir, this.deps.appId)
+    if (!result.trusted) {
+      // 不可信或损坏的索引不能用来判重；下次写入会以新文件原子替换
+      console.warn('[飞书 Bridge] 卡片点击事件索引不可信或损坏，按空索引处理')
+    }
+    this.events = result.events
+    return this.events
+  }
+
+  /** 记录已写入后登记 eventId 并持久化索引；索引写失败只影响重启后的去重 */
+  private rememberEvent(eventId: string, ts: number): void {
+    const events = this.loadEvents()
+    events.set(eventId, ts)
+    pruneCardActionEvents(events, ts)
+    try {
+      writeCardActionEventIndex(this.deps.recordDir, this.deps.appId, events)
+    } catch (error) {
+      console.error('[飞书 Bridge] 写入卡片点击事件索引失败（本进程内仍去重）:', (error as Error).message)
     }
   }
 

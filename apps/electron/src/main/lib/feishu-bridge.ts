@@ -226,6 +226,8 @@ class FeishuBridge {
   private eventBusUnsubscribe: (() => void) | null = null
   /** 个人版：卡片按钮点击转发（start 时按当前 appId 创建） */
   private cardActionRelay: CardActionRelay | null = null
+  /** 个人版：scope → 取消代次。命令取消累积消息时递增，运行中的批次据此放弃剩余分组 */
+  private readonly scopeCancelGeneration = new Map<string, number>()
 
   constructor(botConfig: FeishuBotConfig) {
     this.botConfig = botConfig
@@ -365,6 +367,9 @@ class FeishuBridge {
     this.sessionBuffers.clear()
     // 清空防抖队列与 run 协调状态
     this.messageQueue.cancelAll()
+    for (const scope of this.scopeCancelGeneration.keys()) {
+      this.scopeCancelGeneration.set(scope, (this.scopeCancelGeneration.get(scope) ?? 0) + 1)
+    }
     this.runCoordinator.abortAll()
     // 关闭所有正在跑的流式卡（不等返回，避免阻塞 stop）
     for (const stream of this.streamingCards.values()) {
@@ -1025,7 +1030,7 @@ class FeishuBridge {
     try {
       // 命令路由：命令跳过防抖立即执行；同时取消该 scope 累积的普通消息
       if (text.startsWith('/')) {
-        this.messageQueue.cancel(this.resolveScope(chatId))
+        this.cancelQueuedMessages(this.resolveScope(chatId))
         await this.handleCommand(msgCtx, text)
         return
       }
@@ -1077,16 +1082,49 @@ class FeishuBridge {
 
   private async runMergedBatch(scope: string, fullBatch: QueuedFeishuMessage[]): Promise<void> {
     // 个人版：卡片按钮点击单独运行一次，不与普通消息合并；整批共用一次槽位与 block，顺序不变
-    const release = await this.runCoordinator.acquire(scope, fullBatch[0]!.msgCtx.chatId)
+    const chatId = fullBatch[0]!.msgCtx.chatId
+    const release = await this.runCoordinator.acquire(scope, chatId)
     this.messageQueue.block(scope)
     try {
-      for (const batch of splitCardActionBatch(fullBatch)) {
-        await this.runMergedGroup(scope, batch)
+      const groups = splitCardActionBatch(fullBatch)
+      // 剩余分组只在“未被命令取消、绑定会话/工作区未变”时继续运行（卡片点击记录已写，不重写）
+      const generation = this.scopeCancelGeneration.get(scope) ?? 0
+      let bindingKey = this.bindingKeyForBatch(chatId)
+      for (let i = 0; i < groups.length; i++) {
+        if (i > 0) {
+          const reason = !this.client
+            ? 'bridge-stopped'
+            : (this.scopeCancelGeneration.get(scope) ?? 0) !== generation
+              ? 'cancelled-by-command'
+              : bindingKey !== null && this.bindingKeyForBatch(chatId) !== bindingKey
+                ? 'binding-changed'
+                : null
+          if (reason) {
+            const dropped = groups.slice(i).reduce((n, g) => n + g.length, 0)
+            console.log(`[飞书 Bridge] 丢弃剩余分组: scope=${scope}, reason=${reason}, 消息数=${dropped}`)
+            break
+          }
+        }
+        await this.runMergedGroup(scope, groups[i]!)
+        // 首组可能自动新建会话：以首组结束时的绑定作为后续比较基准
+        bindingKey ??= this.bindingKeyForBatch(chatId)
       }
     } finally {
       release()
       this.messageQueue.unblock(scope)
     }
+  }
+
+  /** 取消 scope 内累积的普通消息，并让正在运行的批次放弃剩余分组 */
+  private cancelQueuedMessages(scope: string): void {
+    this.messageQueue.cancel(scope)
+    this.scopeCancelGeneration.set(scope, (this.scopeCancelGeneration.get(scope) ?? 0) + 1)
+  }
+
+  /** 绑定的 sessionId + workspaceId；无绑定返回 null */
+  private bindingKeyForBatch(chatId: string): string | null {
+    const binding = this.getScopedBinding(chatId)
+    return binding ? JSON.stringify([binding.sessionId, binding.workspaceId]) : null
   }
 
   private async runMergedGroup(scope: string, batch: QueuedFeishuMessage[]): Promise<void> {
@@ -1190,7 +1228,7 @@ class FeishuBridge {
       const scope = this.resolveScope(chatId)
       console.log(`[飞书 Bridge] 卡片按钮点击已转发: scope=${scope}, eventId=${click.eventId ?? 'null'}`)
       if (click.text.startsWith('/')) {
-        this.messageQueue.cancel(scope)
+        this.cancelQueuedMessages(scope)
         await this.handleCommand(msgCtx, click.text)
         return 'delivered'
       }
