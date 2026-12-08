@@ -41,8 +41,9 @@ import {
   getWorkspaceCapabilities,
 } from './agent-workspace-manager'
 import { confinedBridgeWorkspaceId, isConfinedBridgeCommandAllowed, CONFINED_BRIDGE_DENIED, CONFINED_HELP, isConfinedGroupHistoryAllowed } from './personal-confined-workspace'
-import { getFeishuBotBindingsPath, getFeishuBotMetadataPath, getAgentWorkspacePath } from './config-paths'
+import { getFeishuBotBindingsPath, getFeishuBotMetadataPath, getAgentWorkspacePath, getConfigDir } from './config-paths'
 import { readFileSync, existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { readJsonFileSafe, writeJsonFileAtomic } from './safe-file'
 import {
   inferImageMediaType as inferImageMediaTypeShared,
@@ -90,6 +91,12 @@ import { resolveGroupMessageAccess } from './feishu/group-message-policy'
 import { canToggleDesktopMirror } from './feishu/desktop-mirror'
 import { ScopedQueue } from './feishu/scoped-queue'
 import { RunCoordinator } from './feishu/run-coordinator'
+import {
+  CardActionRelay,
+  splitCardActionBatch,
+  type CardClickDeliveryResult,
+  type RelayedCardClick,
+} from './feishu/card-action-relay'
 import { extractFinalAssistantText, isPartialSDKMessage } from './bridge-agent-message-utils'
 import {
   buildAgentUserMessage,
@@ -132,9 +139,12 @@ interface SessionBuffer {
   startedAt: number
 }
 
+/** 消息上下文；个人版用 messageSource 标记卡片按钮点击转来的消息 */
+type BridgeMessageContext = FeishuMessageContext & { messageSource?: 'card_action' }
+
 /** 进入 ScopedQueue 防抖队列的飞书消息载荷 */
 interface QueuedFeishuMessage {
-  msgCtx: FeishuMessageContext
+  msgCtx: BridgeMessageContext
   text: string
   imageAttachments: FeishuImageAttachment[]
   fileAttachments: FeishuFileAttachment[]
@@ -214,6 +224,8 @@ class FeishuBridge {
 
   /** EventBus 监听器取消函数 */
   private eventBusUnsubscribe: (() => void) | null = null
+  /** 个人版：卡片按钮点击转发（start 时按当前 appId 创建） */
+  private cardActionRelay: CardActionRelay | null = null
 
   constructor(botConfig: FeishuBotConfig) {
     this.botConfig = botConfig
@@ -283,10 +295,25 @@ class FeishuBridge {
         console.warn('[飞书 Bridge] 获取 Bot info 失败（非致命）:', redactSensitiveLogValue(error))
       }
 
-      // 注册消息接收（cardAction 暂时不接：飞书 cardAction 不通过长连接推送，
-      // 需要单独配置 HTTP 回调 URL；本期保留 LarkChannel 抽象但卡片改用文本
-      // 命令 /stop 终止，未来 Phase 3 权限审批做差异化时再评估）
+      // 个人版：卡片按钮点击转发。飞书后台需开启「长连接接收回调」并订阅
+      // card.action.trigger，回调才会经长连接到达；未开启时仍走 HTTP 回调地址，
+      // 这里收不到。只处理 value.proma_relay === 1 的按钮，其余点击忽略。
+      this.cardActionRelay = new CardActionRelay({
+        appId,
+        recordDir: join(getConfigDir(), 'feishu-card-actions'),
+        hasBinding: (chatId) => !!this.client && !!this.getScopedBinding(chatId),
+        isBusy: (chatId) => this.processingChats.has(chatId),
+        deliver: (click) => this.deliverCardActionClick(click),
+        notify: (chatId, text) => this.sendMessage(chatId, text),
+      })
+
+      // 注册消息接收与卡片按钮回调。
+      // cardAction 处理函数只做同步校验与记录后立即返回：SDK 在处理函数结束后才向
+      // 飞书回应答（3 秒内），且 LarkChannel 丢弃处理函数返回值，无法返回 toast。
       this.channel.on({
+        cardAction: (evt) => {
+          this.handleCardAction(evt)
+        },
         message: (msg) => {
           // 把 NormalizedMessage 反构成旧 handleFeishuMessage 期望的 raw 形态，
           // 这样 700 行业务逻辑一行不动；msg.raw 含原始 RawMessageEvent 全字段
@@ -350,6 +377,7 @@ class FeishuBridge {
     this.recentMessageIds.clear()
     this.recentEventIds.clear()
     this.processingChats.clear()
+    this.cardActionRelay = null
     this.lastUserMessageId.clear()
     this.groupInfoCache.clear()
     this.userNameCache.clear()
@@ -1047,8 +1075,21 @@ class FeishuBridge {
     })
   }
 
-  private async runMergedBatch(scope: string, batch: QueuedFeishuMessage[]): Promise<void> {
-    const first = batch[0]!
+  private async runMergedBatch(scope: string, fullBatch: QueuedFeishuMessage[]): Promise<void> {
+    // 个人版：卡片按钮点击单独运行一次，不与普通消息合并；整批共用一次槽位与 block，顺序不变
+    const release = await this.runCoordinator.acquire(scope, fullBatch[0]!.msgCtx.chatId)
+    this.messageQueue.block(scope)
+    try {
+      for (const batch of splitCardActionBatch(fullBatch)) {
+        await this.runMergedGroup(scope, batch)
+      }
+    } finally {
+      release()
+      this.messageQueue.unblock(scope)
+    }
+  }
+
+  private async runMergedGroup(scope: string, batch: QueuedFeishuMessage[]): Promise<void> {
     const last = batch[batch.length - 1]!
 
     // 合并：text 用空行拼接；attachments 数组连接；parentMessageId 取最新一条
@@ -1063,22 +1104,100 @@ class FeishuBridge {
     const quotedParentIds = [...new Set(batch.map((m) => m.parentMessageId).filter((id): id is string => !!id))]
 
     // batch 内的 msgCtx 取最新一条（messageId 用于 thread reply，senderName 等也用最新值）
-    const msgCtx: FeishuMessageContext = { ...last.msgCtx }
+    const msgCtx: BridgeMessageContext = { ...last.msgCtx }
 
     if (batch.length > 1) {
       console.log(`[飞书 Bridge] 合并 batch: scope=${scope}, 消息数=${batch.length}, textChars=${mergedText.length}`)
     }
 
-    // 全局并发槽位（跨 chat）+ per-scope 串行（block/unblock）
-    // RunCoordinator.acquire() 内部已基于 waiters 队列保证 per-scope 串行：
-    // 同一 scope 第二次 acquire 必须等第一次 release 后才返回。
-    const release = await this.runCoordinator.acquire(scope, first.msgCtx.chatId)
-    this.messageQueue.block(scope)
+    // 全局并发槽位（跨 chat）+ per-scope 串行（block/unblock）由 runMergedBatch 持有
+    await this.handleUserMessage(msgCtx, mergedText, mergedImages, mergedFiles, parentMessageId, quotedParentIds)
+  }
+
+  // ===== 个人版：卡片按钮点击转发 =====
+
+  /** cardAction 回调入口：同步校验 + 记录后立即返回，投递在后台进行 */
+  private handleCardAction(evt: import('@larksuiteoapi/node-sdk').CardActionEvent): void {
+    const relay = this.cardActionRelay
+    if (!relay) return
     try {
-      await this.handleUserMessage(msgCtx, mergedText, mergedImages, mergedFiles, parentMessageId, quotedParentIds)
+      const raw = (evt.raw && typeof evt.raw === 'object' ? evt.raw : {}) as { event_id?: unknown; app_id?: unknown }
+      relay.handle({
+        messageId: evt.messageId,
+        chatId: evt.chatId,
+        operatorOpenId: evt.operator?.openId ?? '',
+        value: evt.action?.value,
+        eventId: typeof raw.event_id === 'string' ? raw.event_id : null,
+        eventAppId: typeof raw.app_id === 'string' ? raw.app_id : null,
+      })
+    } catch (error) {
+      console.error('[飞书 Bridge] 处理卡片按钮点击异常:', redactSensitiveLogValue(error))
+    }
+  }
+
+  /**
+   * 把一次可信点击当作「点击人在该会话里发了一条文本」送入普通消息链路。
+   * 群聊视为已 @Bot，仍经 resolveGroupMessageAccess；`/` 开头走 handleCommand（含受限工作区白名单）。
+   * 聊天仍被占用时返回 busy，由 CardActionRelay 继续等待。
+   */
+  private async deliverCardActionClick(click: RelayedCardClick): Promise<CardClickDeliveryResult> {
+    if (!this.client) return 'delivered'
+    const { chatId, operatorOpenId: userId } = click
+    const binding = this.getScopedBinding(chatId)
+    if (!binding) return 'delivered'
+    // 旧绑定可能没有 chatType，按群聊处理（更严格）
+    const chatType: 'p2p' | 'group' = binding.chatType === 'p2p' ? 'p2p' : 'group'
+
+    let groupName: string | undefined
+    let senderName: string | undefined
+    if (chatType === 'group') {
+      const access = resolveGroupMessageAccess({
+        isSessionMirrorGroup: binding.source === 'session-mirror',
+        isBotMentioned: true,
+        groupInfo: null,
+        senderOpenId: userId,
+        botOpenId: this.botOpenId,
+        binding,
+      })
+      if (!access.accepted) return 'delivered'
+      const [groupInfo, userName] = await Promise.all([
+        this.getGroupInfo(chatId),
+        this.getUserName(userId),
+      ])
+      groupName = groupInfo?.name
+      senderName = userName
+    }
+
+    // 与普通消息共用 chatId 锁；异步查询之后重新检查，被占用则交回等待而不是丢弃
+    if (this.processingChats.has(chatId)) return 'busy'
+    if (!this.client) return 'delivered'
+    this.processingChats.add(chatId)
+    try {
+      // 回复锚点使用卡片的真实 messageId
+      if (chatType === 'group') this.lastUserMessageId.set(chatId, click.cardMessageId)
+      this.setLastInteractedUserOpenId(userId)
+      this.markBindingUsed(chatId)
+
+      const msgCtx: BridgeMessageContext = {
+        chatId,
+        senderOpenId: userId,
+        senderName,
+        messageId: click.cardMessageId,
+        chatType,
+        groupName,
+        messageSource: 'card_action',
+      }
+      const scope = this.resolveScope(chatId)
+      console.log(`[飞书 Bridge] 卡片按钮点击已转发: scope=${scope}, eventId=${click.eventId ?? 'null'}`)
+      if (click.text.startsWith('/')) {
+        this.messageQueue.cancel(scope)
+        await this.handleCommand(msgCtx, click.text)
+        return 'delivered'
+      }
+      this.messageQueue.push(scope, { msgCtx, text: click.text, imageAttachments: [], fileAttachments: [] })
+      return 'delivered'
     } finally {
-      release()
-      this.messageQueue.unblock(scope)
+      this.processingChats.delete(chatId)
     }
   }
 
@@ -1693,7 +1812,7 @@ class FeishuBridge {
   // ===== 用户消息处理 =====
 
   private async handleUserMessage(
-    msgCtx: FeishuMessageContext,
+    msgCtx: BridgeMessageContext,
     text: string,
     imageAttachments: FeishuImageAttachment[] = [],
     fileAttachments: FeishuFileAttachment[] = [],
@@ -1842,8 +1961,8 @@ class FeishuBridge {
         chatId,
         renderRunCard(initialState, {
           header: headerTitle,
-          // 飞书 cardAction 不通过长连接推送，按钮点击会报 200340；
-          // 改为文本提示用户用 /stop 命令终止
+          // 终止按钮未实现：cardAction 仅在飞书后台开启「长连接接收回调」后经长连接到达，
+          // 且只转发 value.proma_relay === 1 的按钮；这里仍用文本提示用户用 /stop 命令终止
           stopHint: '发送 `/stop` 可终止当前任务',
         }),
         {
@@ -1891,6 +2010,9 @@ class FeishuBridge {
       chatType: msgCtx.chatType,
       senderOpenId: msgCtx.senderOpenId,
       senderName: msgCtx.senderName,
+      ...(msgCtx.messageSource === 'card_action'
+        ? { messageSource: 'card_action' as const, cardMessageId: msgCtx.messageId }
+        : {}),
     }
 
     const agentMessage = buildAgentUserMessage({

@@ -2845,3 +2845,19 @@
 ## 2026-12-08: 手机端输入框收起/展开真机验收通过
 
 - 用户 13:40 在 iPhone 主屏幕 Web Remote 确认：收起/展开、点箭头不弹键盘、点“输入消息…”弹键盘、收起态引用自动展开、刷新后保持均通过；已补记到 install-result-2026-12-08-2。
+
+## 2026-12-08: 飞书卡片按钮点击转发（cardAction，功能分支 feat/feishu-card-relay-20261208）
+
+- **用途**：通用能力。下游可以发带按钮的卡片，用户点击按钮即等同于“点击人在该会话里发了一条文本”，同时留下一份只来自飞书事件的点击记录供下游核验。代码中没有任何具体业务的按钮文案或流程。
+- **契约**（下游按此对接）：
+  1. 只处理 `action.value` 为普通对象、`proma_relay === 1`、`text` 为 1–100 字（按码点计）且不含控制字符（C0/C1、U+2028/2029）、去首尾空白后非空、`JSON.stringify(value)` 不超过 2KB 的点击；另要求 chatId 为 `oc_`、卡片 messageId 为 `om_`、`operator.openId` 符合 `^ou_[A-Za-z0-9_-]+$`、事件 `app_id`（如有）等于本 Bot；且该聊天有本 Bot 的绑定会话（`getScopedBinding`，与普通消息相同的受限工作区规则）。不符合的一律忽略：不记录、不转发、不回消息。
+  2. 先向 `<配置目录>/feishu-card-actions/<appId>.jsonl` 追加一行（正式版即 `~/.proma/…`）：`{"ts","at","appId","chatId","cardMessageId","operatorOpenId","value","eventId"}`，字段与顺序固定，`value` 原样、`eventId` 取事件 header，缺失为 `null`。目录 0700（已存在则收紧）、文件 `O_APPEND|O_CREAT|O_NOFOLLOW` 0600、拒绝符号链接目录/文件与多链接文件，写后 fsync。写入失败则不转发。
+  3. 同一 `eventId` 只记录、只转发一次：内存集合（1000 条）＋回读记录文件尾部 256KB（覆盖进程重启）。
+  4. 转发：发送人为 `operator.openId`；群聊视为已 @Bot 后仍调用 `resolveGroupMessageAccess`；回复锚点（`lastUserMessageId`、流式卡 reply）用卡片真实 messageId；`text` 以 `/` 开头走 `handleCommand`（受限工作区命令白名单照常生效）；否则进入防抖队列，但卡片点击在 batch 中单独运行一次、不与手打消息合并。`<bridge_context>` 追加 `message_source: card_action` 与 `card_message_id: om_…`。绑定缺少 `chatType` 的旧数据按群聊处理。
+  5. 忙碌：聊天被 `processingChats` 占用时不丢弃，记录照常先写，后台每 250ms 检查一次，最多等 120 秒后投递；超时则向该聊天发一条可见文字提示（请稍后直接发送同样文字），不转发。
+- **toast 与应答时限**：SDK 1.73 的 `LarkChannel` 在 `cardAction` 处理函数返回后才向飞书回应答，且丢弃处理函数的返回值，因此**无法返回 toast**；本实现的处理函数只做同步校验与记录后立即返回，等待与投递在后台进行，不阻塞 3 秒应答。
+- **SDK 去重注意**：SDK 对卡片回调另有一层去重，键为“卡片 messageId + 点击人 + 按钮 tag/value”，默认保留 12 小时。即同一人在 12 小时内重复点同一张卡片的同一个按钮，第二次在 SDK 内被丢弃，不会到达本模块，也不会记录。若下游需要“同一按钮可重复点击”，需每次发新卡片或让 value 带不同字段。超时提示因此让用户改发文字，而不是重新点按钮。
+- **飞书后台前置条件**：开发者后台“事件与回调 → 回调配置”选择“使用长连接接收回调”并订阅 `card.action.trigger`，发布新版本后生效。未开启时按钮点击走 HTTP 回调地址，本功能收不到。
+- **改动**：新增 `apps/electron/src/main/lib/feishu/card-action-relay.ts`（校验、记录、去重、等待投递、batch 拆分）；上游接入 `feishu-bridge.ts`（`cardAction` 注册、`handleCardAction`/`deliverCardActionClick`、`runMergedBatch` 改为整批持有槽位并按组运行、两处“cardAction 不通过长连接推送”注释按实际更新）、`feishu/prompt-builder.ts`（`BridgeContext` 两个可选字段，+6 行）。记录目录由 Bridge 取 `getConfigDir()`，未改 `config-paths.ts`。
+- **验证**：新增 `feishu/card-action-relay.test.ts` 40 项（各类非法 value/事件 → 无记录无转发；合法点击记录字段与顺序、0700/0600、发送人为点击人；追加写与权限收紧；符号链接文件/目录拒绝；eventId 重投与“重启后”重投只记一次；value 内伪造 eventId 不误判；忙碌后投递、投递方返回 busy 重试、超时提示）；`feishu-bridge.card-action.test.ts` 5 项在子进程加载真实 `FeishuBridge`（只替换 SDK、Agent 入口与会话元数据），验证单聊/群聊转发、bridge_context、群聊回复锚点为卡片 ID、未绑定与非法点击无副作用、忙碌后投递、受限工作区下 `/model` 被拒。`bun run typecheck` 通过；全量 `bun test` 1299 pass / 0 fail（personal 基线 1254 + 新增 45）。
+- **未验证**：未连接真实飞书应用（同一应用只能有一个长连接客户端，开发实例会抢走生产消息）。以下待生产实测：飞书在“长连接接收回调”模式下以 `event` 帧投递 `card.action.trigger`（SDK 的 WSClient 只处理 `event` 帧）；事件 header 的 `event_id`/`app_id` 经 SDK 合并后出现在 `evt.raw` 顶层（按 SDK 源码推断）；空应答在客户端的表现（无 toast）；群聊中按钮点击触发的回复卡挂在原卡片下。未做 Codex 独立审查与合并（由父会话执行）。
