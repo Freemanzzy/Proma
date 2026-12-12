@@ -2887,5 +2887,6 @@
 - **执行**：16:25 先从管理台导出策略文件全文（100 行，SHA-256 `b3037c02…`），备份到会话工作台和外置硬盘 `proma 自建中继/policy-backups/`；重新抓取 `derpmap/default`，与交接片段比对，除 Latitude/Longitude 外完全一致。写入编辑器后保存，管理台返回 `Error: invalid region ID 21; must be in range [900,999]`。
 - **结论**：策略文件只允许 900–999 作为自定义区域号；官方区域不能被重新声明或修改属性（只能整体保留/省略，或按号置 `null`）。用 9xx 号重新声明官方服务器也无效，因为对端 Home DERP 按区域号匹配。该方案不可行。
 - **回退与核对**：点 Discard changes，重新加载后线上策略与备份逐字一致；本机 `debug derp-map` 仍只有 900，`Self.Relay` 为 `gz`。手机路径未变化，未安排蜂窝实测。
-- 已更新 `web-remote.md` 蜂窝一节和 `fallback-runbook.md`，避免以后重复尝试。替代方案待用户决定（见会话汇报）。
+- 已更新 `web-remote.md` 蜂窝一节和 `fallback-runbook.md`，避免以后重复尝试。
+- 16:34 用户决定：维持现状，只靠直连；现状与可选方案已开 PR jimmer-code/rockmount#185 交 Jimmy 判断。
 
