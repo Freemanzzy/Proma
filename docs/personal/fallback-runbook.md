@@ -168,6 +168,7 @@ sqlite3 ~/.proma/planning.db "PRAGMA integrity_check;"
 ### 手机蜂窝访问异常（自建中继 / pf 规则）
 
 - 现象：手机蜂窝下打不开或极慢，Wi-Fi 正常。先 `tailscale ping <手机节点>` 看路径；当前 `OmitDefaultRegions: true`，仅有自建区域，**不会自动回落官方中继**。中继宕机时依赖中继的访问会中断；恢复步骤及备份边界见 `web-remote.md` 蜂窝一节。
+- 共享节点 dev-mini（Rockmount）与本 tailnet 没有共同可用的中继，直连失效时维护通道会断。不要尝试在 `derpMap` 里给官方区域加 `Avoid`：管理台只接受 900–999 的自定义区域号，保存会被拒（2026-12-12 实测，见 `web-remote.md` 蜂窝一节）。策略文件修改前的全文备份在外置硬盘 `proma 自建中继/policy-backups/`。
 - 需要恢复直连（例如更换 Tailscale 端口导致规则失效、或中继长期不可用）：执行 `docs/personal/web-remote.md`“蜂窝网络”一节的回退命令，删除 pf 规则即可，不影响应用与数据。
 
 ## 6. 从源码重建已知可用版本

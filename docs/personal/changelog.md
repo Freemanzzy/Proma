@@ -2880,3 +2880,12 @@
 - **P2 旧日志迁移 → 反驳**：父提交从未打包安装，生产环境不存在旧 `<appId>.jsonl`，没有需要迁移的升级路径。
 - **P2 绑定自动校准被误判为切换 → 采纳**：`bindingKeyForBatch` 只比较 sessionId，不再包含 workspaceId（首组 `handleUserMessage` 可能把 workspaceId 校准为会话实际项目）；`/switch`、`/workspace`、`/stop` 等由取消代次覆盖。新增端到端测试“首组运行期间仅 workspaceId 被校准：剩余分组照常运行”（改前失败、改后通过）。
 - **测试**：feishu 相关 93 项全过；`bun run typecheck` 通过。复审达到 2 轮上限，不再送审。
+
+## 2026-12-12: 尝试为 derpMap 追加官方区域（Avoid）——管理台拒绝，未生效
+
+- **目的**（交接 `handoff/2026-12-12-derp-official-avoid-regions.md`，来自默认工作区）：本 tailnet 与共享节点 dev-mini 之间没有共同可用的中继，2026-12-12 因直连失效导致维护通道中断约 10 小时。计划保留 900 与 `OmitDefaultRegions: true`，追加 27 个官方区域并全部设 `"Avoid": true`，作为中继兜底。
+- **执行**：16:25 先从管理台导出策略文件全文（100 行，SHA-256 `b3037c02…`），备份到会话工作台和外置硬盘 `proma 自建中继/policy-backups/`；重新抓取 `derpmap/default`，与交接片段比对，除 Latitude/Longitude 外完全一致。写入编辑器后保存，管理台返回 `Error: invalid region ID 21; must be in range [900,999]`。
+- **结论**：策略文件只允许 900–999 作为自定义区域号；官方区域不能被重新声明或修改属性（只能整体保留/省略，或按号置 `null`）。用 9xx 号重新声明官方服务器也无效，因为对端 Home DERP 按区域号匹配。该方案不可行。
+- **回退与核对**：点 Discard changes，重新加载后线上策略与备份逐字一致；本机 `debug derp-map` 仍只有 900，`Self.Relay` 为 `gz`。手机路径未变化，未安排蜂窝实测。
+- 已更新 `web-remote.md` 蜂窝一节和 `fallback-runbook.md`，避免以后重复尝试。替代方案待用户决定（见会话汇报）。
+
