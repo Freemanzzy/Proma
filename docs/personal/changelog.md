@@ -2907,3 +2907,9 @@
 - **P2-1 代码块切换配色后停在旧主题**：`CodeBlock` 的 80ms 节流定时器回调捕获安排时的 `codeTheme`/语言，待执行期间切换配色/明暗后新 effect 因已有定时器不再安排，结果停在旧主题。修复：节流逻辑抽成 `packages/ui/src/code-block/throttled-latest.ts`（`createThrottledLatest`，定时器触发时应用**最新**推入的请求，含主题与语言），`CodeBlock` 经 `requestRef` 推入；新增 5 项假时钟单测（含“待执行期间切换配色只应用最新主题且无残留定时器”回归）。
 - **P2-2 `--stop-hover-bg` 输出为裸三元组**：该变量被 `input-toolbar-styles.ts` 以 `background-color: var(--stop-hover-bg)` 直接消费，需要完整颜色值。映射条目新增 `format: 'triplet' | 'color'`，`--stop-hover-bg` 输出 `hsla(h, s%, l%, 1)`（保持不透明：`errorSurface` 已是浅色实心底色，按默认浅色的 0.12 透明度在米色上几乎不可见；默认深色同样不透明）。核对了 `globals.css` `:root`/`.dark` 全部变量，值不是裸三元组的只有它；新增单测逐个核对 `:root`/`.dark` 值形态与映射的 `format`/`alpha` 一致（含 `--sidebar-control-stroke`、`--dashed-border*` 的 ` / α` 三元组），并断言输出格式。产物已重新生成，`--check` 通过。
 - **文档**：`theme-palettes.md` §4 补值契约说明与 `--stop-hover-bg` 行。
+
+## 2026-12-13: 配色功能合并（父会话审查记录）
+
+- 合并 `feat/theme-palette-nier-20261213`（4ab4017d、8b7546f6、2e0f0dc4），Sonnet 5.5 实现。
+- Codex 首审 2×P2（代码块节流回调停在旧主题；`--stop-hover-bg` 输出裸三元组）已修；复审无发现。父会话核对截图（桌面浅色、设置页深色）与 `index.html` 首帧脚本（palette id 正则 `^[a-z][a-z0-9-]{0,31}$`，不能注入任意 class）。
+- 用户待决定：深色 `--destructive` 文字在卡片上 4.33、深色查找高亮 4.48（略低于 4.5）；终端 ANSI 16 色未随配色（浅色米底上多色 <3:1），可后续给格式加可选 `ansi`。
