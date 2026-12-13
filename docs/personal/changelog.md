@@ -2890,3 +2890,13 @@
 - 已更新 `web-remote.md` 蜂窝一节和 `fallback-runbook.md`，避免以后重复尝试。
 - 16:34 用户决定：维持现状，只靠直连；现状与可选方案已开 PR jimmer-code/rockmount#185 交 Jimmy 判断。
 
+## 2026-12-13: 配色功能（NieR: Automata）——功能分支 `feat/theme-palette-nier-20261213`
+
+- **需求**（用户 2026-12-13）：配色与明暗模式分开；通用 JSON 格式，以后加配色 = 放 JSON 进仓库重打包；本次不做运行时导入；内置终端也跟随配色。规格见父会话计划 `theme-palette-nier-20261213.md`。
+- **实现**：新增设置 `themePalette`（默认不落盘、未知 id 回退 default，与 `themeMode` 正交，不恢复旧 `themeStyle`）；JSON v1 校验器与 oklch→HSL 转换（`renderer/themes/personal-palette-format.ts`，只接受 oklch/hex/rgb 严格语法、id 为安全 slug）；`scripts/personal/generate-theme-palettes.ts` 生成 `html.palette-<id>`/`.dark` CSS 变量与 TS 注册表并提交产物（不改构建配置，单测兜底漂移）；渲染层 `lib/personal-theme-palette.ts`（atom、DOM 应用、首帧缓存、终端主题）；设置页配色选择（`PersonalThemePalettePicker`）；桌面/手机终端实时跟随；聊天代码块按配色选 Shiki 主题。上游文件接入点与行数见 `theme-palettes.md` §10。
+- **决策**：① `--destructive` 映射到 `errorForeground` 而不是 `error`（`error` 作文字 3.35/3.76:1、危险按钮 3.93/3.76:1，`errorForeground` 为 5.21/5.15:1 与 6.12/5.15:1）；② 聊天代码块在浅色代码底上用 `github-light-high-contrast`（`github-light` 在 NieR 米色底上 46/126 个 token <3:1，high-contrast 仅 2/126）；③ 用生成脚本 + 提交产物而非构建期插件；④ 手机端 `settings:update` 仍 denied，选择控件只读。
+- **文档**：新增 `docs/personal/theme-palettes.md`（格式、映射表、未使用 token、对比度表、新增方法、上游接入点、限制）；`PERSONAL.md`“与上游的差异”加一行。
+- **验证**：`bun run typecheck` 6 个包全过；全量 `bun test` 1403 pass / 0 fail（本分支基线 `8964dc91` 实测 1321 pass，新增 82 项）；`build:main`/`build:preload`/`build:web-preload`/`build:renderer` 通过。harness（fixture 开发实例，`mobile-preview.sh test`）：`desktop:palette` 与 `iphone:palette`（浅/深 × 默认/NieR 的计算样式、刷新保持、未知 id 回退、`settings:update` 仍 denied、设置页只读、实时更新、手机终端实时更新）、`iphone:smoke`、`android:smoke`、`desktop:quote`、`iphone:composer-collapse`、`iphone:terminal` 全部 PASS，0 新增异常。真实桌面窗口经临时 CDP 验证设置页点击切换并写入 `settings.json`、快速任务窗口同步、代码块与桌面终端随配色/明暗实时更新（脚手架未提交），结束后 fixture 设置与改动前一致（`themeMode: dark`，无 `themePalette`）。
+- **对比度**（不擅自改色，交用户决定）：深色 `--destructive` 文字在卡片上 4.33、深色查找高亮 4.48（<4.5）；其余正文/次要/占位符/侧栏/按钮/tooltip/终端前景均达标；Shiki 注释色 <3；浅色 `searchMatchBackground` 超出 sRGB 色域已裁剪。
+- **限制**：终端 ANSI 16 色沿用 xterm 默认（NieR 浅色米色底上 11 个色 <3:1，建议后续给格式加可选 `ansi` 字段）；Diff/预览/Markdown 编辑器/Mermaid 的代码高亮不跟随配色；桌面改动不推送给手机，需刷新。
+- **审查**：未做 Codex 独立审查与合并（由父会话执行）；未打包。
