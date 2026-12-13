@@ -26,6 +26,13 @@
           }
         }
         // mode === 'light' 时不添加 dark 类
+
+        // 个人版配色：首帧即带上 palette 类，避免先闪默认配色（未知 id 无对应样式，随后由 React 归一化）
+        var palette = localStorage.getItem('proma-theme-palette')
+        if (palette && palette !== 'default' && /^[a-z][a-z0-9-]{0,31}$/.test(palette)) {
+          html.classList.add('palette-' + palette)
+          html.setAttribute('data-theme-palette', palette)
+        }
       })()
     </script>
   </head>

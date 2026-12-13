@@ -84,8 +84,10 @@ import { PromaLogo } from './lib/model-logo'
 import { initShortcutRegistry, updateShortcutOverrides } from './lib/shortcut-registry'
 import { triggerLegacyScratchPadMigration } from './lib/legacy-scratch-pad-migration'
 import { initializePerformanceMonitor } from './lib/performance-monitor'
+import { usePersonalThemePalette } from './lib/personal-theme-palette'
 import { createUpdateReminderScheduler, type UpdateReminderScheduler } from './lib/update-reminder-scheduler'
 import './styles/globals.css'
+import './styles/personal-palettes.css'
 import 'katex/dist/katex.min.css'
 
 // ===== 窗口类型检测 =====
@@ -139,6 +141,9 @@ function ThemeInitializer(): null {
   useEffect(() => {
     applyThemeToDOM(themeMode, 'default', systemIsDark)
   }, [themeMode, systemIsDark])
+
+  // 个人版配色（与明暗模式正交）
+  usePersonalThemePalette()
 
   return null
 }

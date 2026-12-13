@@ -320,6 +320,8 @@ export interface AppSettings {
   themeMode: ThemeMode
   /** 特殊风格主题 */
   themeStyle?: ThemeStyle
+  /** 个人版配色 id（与明暗模式正交，缺省/未知为 default），见 types/personal-theme-palette.ts */
+  themePalette?: string
   /** Agent 默认渠道 ID（由当前 Agent Core 解释） — 当前选中的渠道 */
   agentChannelId?: string
   /** Agent 默认模型 ID */

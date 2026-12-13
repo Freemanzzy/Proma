@@ -5,6 +5,7 @@ import type { TerminalOutputEvent } from '@proma/shared'
 import '@xterm/xterm/css/xterm.css'
 import { detectIsWindows } from '@/lib/platform'
 import { getWindowsPtyOptions } from '@/lib/terminal-windows-pty'
+import { usePersonalTerminalAppearance } from '@/lib/personal-theme-palette'
 
 // 保持系统等宽字体的字形度量；仅在 Powerline 私有区字符缺字时回退到 Nerd Font。
 const TERMINAL_FONT_FALLBACKS = [
@@ -20,6 +21,14 @@ const TERMINAL_FONT_FALLBACKS = [
   '"Fira Code Nerd Font"',
   'monospace',
 ].join(', ')
+
+/** 默认配色下的终端主题（个人版配色不改变它，只在非默认配色时覆盖）。 */
+const DEFAULT_TERMINAL_THEME = {
+  background: '#111113',
+  foreground: '#e6e6e9',
+  cursor: '#e6e6e9',
+  selectionBackground: '#3f3f46',
+}
 
 export interface TerminalTabContentProps {
   terminalId: string
@@ -40,6 +49,13 @@ export function TerminalTabContent({ terminalId, sessionId, cwd, terminateOnUnmo
   const lastPtyDimensionsRef = React.useRef<{ cols: number; rows: number }>()
   // StrictMode 会模拟一次卸载再挂载；用单调 generation 区分真实关闭与这次重挂载。
   const lifecycleGenerationRef = React.useRef(0)
+  // 个人版配色：xterm 主题随配色/明暗实时更新，创建时读取最新值（不进入创建 effect 依赖）。
+  const { theme: terminalTheme, containerStyle } = usePersonalTerminalAppearance(DEFAULT_TERMINAL_THEME)
+  const terminalThemeRef = React.useRef(terminalTheme)
+  terminalThemeRef.current = terminalTheme
+  React.useEffect(() => {
+    if (terminalRef.current) terminalRef.current.options.theme = terminalTheme
+  }, [terminalTheme])
 
   React.useEffect(() => {
     const host = hostRef.current
@@ -56,12 +72,7 @@ export function TerminalTabContent({ terminalId, sessionId, cwd, terminateOnUnmo
       lineHeight: 1.25,
       scrollback: 5_000,
       windowsPty: detectIsWindows() ? getWindowsPtyOptions() : undefined,
-      theme: {
-        background: '#111113',
-        foreground: '#e6e6e9',
-        cursor: '#e6e6e9',
-        selectionBackground: '#3f3f46',
-      },
+      theme: terminalThemeRef.current,
     })
     const fitAddon = new FitAddon()
     terminal.loadAddon(fitAddon)
@@ -185,7 +196,7 @@ export function TerminalTabContent({ terminalId, sessionId, cwd, terminateOnUnmo
   }, [cwd, sessionId, terminalId, terminateOnUnmount])
 
   return (
-    <div className="h-full w-full overflow-hidden bg-[#111113] p-2">
+    <div className="h-full w-full overflow-hidden bg-[#111113] p-2" style={containerStyle}>
       <div ref={hostRef} className="h-full min-h-0 w-full min-w-0" />
     </div>
   )

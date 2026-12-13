@@ -20,8 +20,12 @@
  */
 
 import * as React from 'react'
-import { getDisplayName, highlightToTokens, onHighlighterReady } from '@proma/core'
+import { getDisplayName, highlightToTokens, isHighlighterReady, onHighlighterReady } from '@proma/core'
 import type { HighlightToken, HighlightTokensResult } from '@proma/core'
+import { usePersonalCodeTheme } from './personal-code-theme'
+import type { PersonalCodeTheme } from './personal-code-theme'
+import { createThrottledLatest } from './throttled-latest'
+import type { ThrottledLatest } from './throttled-latest'
 
 /** react-markdown 传入的 <code> 元素 props */
 interface CodeElementProps {
@@ -143,56 +147,45 @@ export function CodeBlock({ children, onCopy }: CodeBlockProps): React.ReactElem
   const langOrText = language || 'text'
   const rawLines = React.useMemo(() => trimmedCode.split('\n'), [trimmedCode])
 
+  // 个人版配色可指定代码块 Shiki 主题；默认配色为 undefined（沿用 github-dark）
+  const codeTheme = usePersonalCodeTheme()
+
   // ---- 节流 token 高亮 ----
   const [tokenResult, setTokenResult] = React.useState<HighlightTokensResult | null>(
-    () => highlightToTokens({ code: trimmedCode, language: langOrText })
+    () => highlightToTokens({ code: trimmedCode, language: langOrText, theme: codeTheme })
   )
-  const pendingCodeRef = React.useRef(trimmedCode)
-  const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
-  const lastUpdateRef = React.useRef(Date.now())
+  // 最新高亮请求：定时器触发时读取最新值，切换配色/明暗/语言后不会应用旧主题
+  const requestRef = React.useRef({ code: trimmedCode, language: langOrText, theme: codeTheme })
+  requestRef.current = { code: trimmedCode, language: langOrText, theme: codeTheme }
 
-  pendingCodeRef.current = trimmedCode
+  const schedulerRef = React.useRef<ThrottledLatest<{ code: string; language: string; theme: PersonalCodeTheme | undefined }> | null>(null)
+  if (!schedulerRef.current) {
+    schedulerRef.current = createThrottledLatest(
+      THROTTLE_MS,
+      (request) => {
+        const result = highlightToTokens(request)
+        if (result) setTokenResult(result)
+      },
+      { now: Date.now, setTimer: (callback, delayMs) => setTimeout(callback, delayMs), clearTimer: clearTimeout },
+    )
+  }
 
   React.useEffect(() => {
-    const now = Date.now()
-    const elapsed = now - lastUpdateRef.current
-
-    const doHighlight = () => {
-      const currentCode = pendingCodeRef.current
-      const result = highlightToTokens({ code: currentCode, language: langOrText })
-      if (result) {
-        lastUpdateRef.current = Date.now()
-        setTokenResult(result)
-      }
-    }
-
-    // 同步路径可用时
-    const syncResult = highlightToTokens({ code: trimmedCode, language: langOrText })
-    if (syncResult) {
-      if (elapsed >= THROTTLE_MS) {
-        // 距上次更新已超过节流间隔，立即执行
-        lastUpdateRef.current = now
-        setTokenResult(syncResult)
-      } else if (!timerRef.current) {
-        // 安排延迟执行，确保最终状态正确
-        timerRef.current = setTimeout(() => {
-          timerRef.current = null
-          doHighlight()
-        }, THROTTLE_MS - elapsed)
-      }
+    const scheduler = schedulerRef.current
+    if (!scheduler) return
+    // 同步路径可用时：节流调度（超过间隔立即执行，否则到点应用最新请求）
+    if (isHighlighterReady()) {
+      scheduler.push(requestRef.current)
       return
     }
-
     // 兜底：高亮器尚未初始化，订阅就绪事件，初始化完成后用同步路径上色
-    const unsubscribe = onHighlighterReady(() => doHighlight())
+    const unsubscribe = onHighlighterReady(() => scheduler.push(requestRef.current))
     return () => unsubscribe()
-  }, [trimmedCode, langOrText])
+  }, [trimmedCode, langOrText, codeTheme])
 
   // 清理节流定时器
   React.useEffect(() => {
-    return () => {
-      if (timerRef.current) clearTimeout(timerRef.current)
-    }
+    return () => schedulerRef.current?.cancel()
   }, [])
 
   // 复制到剪贴板
