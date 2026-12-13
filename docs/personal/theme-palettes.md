@@ -57,6 +57,8 @@
 
 ## 4. 映射表（JSON token → CSS 变量）
 
+映射条目有两种值契约（`format`）：`triplet`（默认，裸 HSL 三元组，由 `hsl(var(--x))` 消费，可带 ` / α`）和 `color`（完整颜色值 `hsla(...)`，由 `var(--x)` 直接消费）。`globals.css` 里值不是裸三元组的变量目前只有 `--stop-hover-bg`；单测逐个核对 `:root`/`.dark` 的值形态与映射的 `format`/`alpha` 一致，上游以后新增此类变量时会失败。
+
 代码里的权威表是 `CSS_VARIABLE_MAP`（`personal-palette-format.ts`）；单测断言它覆盖 `globals.css` 中 `:root`/`.dark` 的**全部**颜色变量（几何、阴影、字号与跟随 `--primary` 的 `--tab-indicator` 除外），上游以后新增变量时该测试会失败，提醒补映射。
 
 | CSS 变量 | JSON token | 说明 |
@@ -73,7 +75,7 @@
 | `--accent` / `--accent-foreground` | `accentSurface` / `accentSurfaceForeground` | Proma 的 accent 是悬停/强调底色，对应 JSON 的 `accentSurface` |
 | `--destructive` | `errorForeground` | **有意用 `errorForeground` 而非 `error`**：`--destructive` 同时作文字色和按钮填充，`error` 作文字只有 3.35/3.76:1（浅/深），`errorForeground` 为 5.21/5.15:1；想改回 `error` 只需改映射表一行并重新生成 |
 | `--destructive-foreground` | `accentForeground` | 危险按钮上的文字 |
-| `--stop-hover-bg` | `errorSurface` | |
+| `--stop-hover-bg` | `errorSurface` | **完整颜色值契约**：消费者直接 `background-color: var(--stop-hover-bg)`，所以输出 `hsla(h, s%, l%, 1)` 而不是裸三元组。默认浅色是半透明红 `hsla(0,80%,60%,0.12)`，但 `errorSurface` 本身已是浅色实心底色，乘 0.12 在米色上几乎看不见，故保持不透明（与默认深色 `hsl(0,40%,18%)` 的不透明做法一致） |
 | `--card` / `--card-foreground` | `surfaceRaised` / `text` | |
 | `--popover` / `--popover-foreground`、`--dialog` / `--dialog-foreground` | `surfaceOverlay` / `text` | 弹出层与弹窗同用 `surfaceOverlay` |
 | `--content-area`、`--tab-surface` | `canvas` | 主内容区与选中标签 |

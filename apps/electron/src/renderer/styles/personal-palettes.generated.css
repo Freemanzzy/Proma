@@ -18,7 +18,7 @@ html.palette-nier-automata {
   --accent-foreground: 40 10% 11.76%;
   --destructive: 9.07 52.44% 32.16%;
   --destructive-foreground: 50.77 27.08% 81.18%;
-  --stop-hover-bg: 28 31.91% 72.35%;
+  --stop-hover-bg: hsla(28, 31.91%, 72.35%, 1);
   --card: 50.77 22.03% 76.86%;
   --card-foreground: 40 10% 11.76%;
   --popover: 50 23.08% 79.61%;
@@ -63,7 +63,7 @@ html.palette-nier-automata.dark {
   --accent-foreground: 50.77 22.03% 76.86%;
   --destructive: 11.63 56.32% 65.88%;
   --destructive-foreground: 46.67 10.59% 16.67%;
-  --stop-hover-bg: 13.33 24.32% 21.76%;
+  --stop-hover-bg: hsla(13.33, 24.32%, 21.76%, 1);
   --card: 49.09 10.28% 20.98%;
   --card-foreground: 50.77 22.03% 76.86%;
   --popover: 49.09 9.4% 22.94%;

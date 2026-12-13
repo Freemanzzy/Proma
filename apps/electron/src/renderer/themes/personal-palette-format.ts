@@ -47,7 +47,13 @@ const ALL_TOKENS: ReadonlySet<string> = new Set<string>([...REQUIRED_PALETTE_TOK
 export interface PaletteVariableMapping {
   cssVar: string
   token: PaletteToken
-  /** 仅用于现有变量本身就带 alpha 的情形（如 --dashed-border）。 */
+  /**
+   * 现有变量的值契约：`triplet`（默认）= 裸 HSL 三元组，由 `hsl(var(--x))` 消费；
+   * `color` = 完整颜色值 `hsla(h, s%, l%, a)`，由 `background-color: var(--x)` 直接消费
+   * （globals.css 里值不是裸三元组的变量，目前只有 --stop-hover-bg）。
+   */
+  format?: 'triplet' | 'color'
+  /** triplet：输出 ` / a` 后缀（如 --dashed-border）；color：hsla 的透明度（默认 1）。 */
   alpha?: number
 }
 
@@ -70,7 +76,10 @@ export const CSS_VARIABLE_MAP: readonly PaletteVariableMapping[] = [
   // 一个 --destructive 同时用作文字色与按钮填充：取文字安全的 errorForeground（error 作文字仅 3.2–3.8:1）。
   { cssVar: '--destructive', token: 'errorForeground' },
   { cssVar: '--destructive-foreground', token: 'accentForeground' },
-  { cssVar: '--stop-hover-bg', token: 'errorSurface' },
+  // 完整颜色值契约（消费者 input-toolbar-styles.ts 直接 background-color: var(--stop-hover-bg)）。
+  // 默认配色是半透明红（浅色 hsla(0,80%,60%,0.12)）/ 不透明暗红（深色）；errorSurface 本身已是浅色实心底色，
+  // 再乘 0.12 在米色上几乎看不见，所以保持不透明（alpha 1），与默认深色的不透明做法一致。
+  { cssVar: '--stop-hover-bg', token: 'errorSurface', format: 'color', alpha: 1 },
   { cssVar: '--card', token: 'surfaceRaised' },
   { cssVar: '--card-foreground', token: 'text' },
   { cssVar: '--popover', token: 'surfaceOverlay' },
@@ -250,6 +259,12 @@ export function colorToHslTriplet(input: string, alpha?: number): string {
   return alpha === undefined ? base : `${base} / ${formatNumber(alpha)}`
 }
 
+/** 颜色 → 完整 CSS 颜色值 `hsla(h, s%, l%, a)`（供按完整颜色消费的变量使用）。 */
+export function colorToHslaValue(input: string, alpha = 1): string {
+  const { h, s, l } = srgbToHsl(parseColor(input).rgb)
+  return `hsla(${formatNumber(h)}, ${formatNumber(s)}%, ${formatNumber(l)}%, ${formatNumber(alpha)})`
+}
+
 /** 颜色 → #rrggbb（供 xterm 主题与色块预览使用）。 */
 export function colorToHex(input: string): string {
   const { rgb } = parseColor(input)
@@ -424,10 +439,10 @@ export function buildPaletteMeta(definition: PaletteDefinition): PersonalThemePa
 
 /** 某个变量集在映射表下的 CSS 声明（顺序与映射表一致）。 */
 export function buildVariableDeclarations(colors: PaletteColors): Array<[string, string]> {
-  return CSS_VARIABLE_MAP.map(({ cssVar, token, alpha }) => {
+  return CSS_VARIABLE_MAP.map(({ cssVar, token, alpha, format }) => {
     const value = colors[token]
     if (value === undefined) throw new Error(`缺少 token ${token}（${cssVar}）`)
-    return [cssVar, colorToHslTriplet(value, alpha)]
+    return [cssVar, format === 'color' ? colorToHslaValue(value, alpha) : colorToHslTriplet(value, alpha)]
   })
 }
 

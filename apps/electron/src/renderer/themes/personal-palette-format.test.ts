@@ -10,6 +10,7 @@ import {
   buildPaletteMeta,
   buildVariableDeclarations,
   colorToHex,
+  colorToHslaValue,
   colorToHslTriplet,
   contrastRatio,
   isValidPaletteId,
@@ -233,12 +234,68 @@ describe('映射完整性', () => {
     expect(declared.size).toBeGreaterThan(30)
   })
 
+  test('值契约：globals.css 里不是裸三元组的变量，映射必须输出完整颜色值（其余输出裸三元组，带 / 的必须有 alpha）', () => {
+    const css = readFileSync(GLOBALS_CSS, 'utf-8')
+    const values = new Map<string, string[]>()
+    for (const block of css.matchAll(/^\s*(?::root|\.dark)\s*\{([\s\S]*?)^\s*\}/gm)) {
+      for (const match of (block[1] ?? '').matchAll(/^\s*(--[a-z0-9-]+)\s*:\s*([^;]+);/gm)) {
+        values.set(match[1] as string, [...(values.get(match[1] as string) ?? []), (match[2] as string).replace(/\/\*.*?\*\//g, '').trim()])
+      }
+    }
+    const triplet = /^-?[\d.]+ [\d.]+% [\d.]+%( \/ [\d.]+)?$/
+    const excluded = /^--(radius|shadow-|md-preview-font-size|tab-indicator)/
+    const colorVars: string[] = []
+    for (const entry of CSS_VARIABLE_MAP) {
+      const declared = values.get(entry.cssVar)
+      if (!declared) continue // 配色专用变量（--palette-*）不在 globals.css
+      const kinds = new Set(declared.map((value) => (triplet.test(value) ? (value.includes('/') ? 'triplet-alpha' : 'triplet') : /^hsla?\(/.test(value) ? 'color' : `other:${value}`)))
+      expect(kinds.size).toBe(1) // :root 与 .dark 的值形态一致
+      const [kind] = [...kinds] as string[]
+      if (kind === 'color') {
+        colorVars.push(entry.cssVar)
+        expect(entry.format).toBe('color')
+      } else if (kind === 'triplet-alpha') {
+        expect(entry.format ?? 'triplet').toBe('triplet')
+        expect(entry.alpha).toBeDefined()
+      } else {
+        expect(kind).toBe('triplet')
+        expect(entry.format ?? 'triplet').toBe('triplet')
+        expect(entry.alpha).toBeUndefined()
+      }
+    }
+    // 目前唯一的完整颜色值变量；上游以后新增此类变量时这里会失败，提醒补 format。
+    expect(colorVars).toEqual(['--stop-hover-bg'])
+    for (const [name, declared] of values) {
+      if (excluded.test(name) || CSS_VARIABLE_MAP.some((entry) => entry.cssVar === name)) continue
+      expect(declared.length).toBe(0) // 未映射变量已由「全集覆盖」测试拦截，这里只是兜底
+    }
+  })
+
+  test('--stop-hover-bg 输出 hsla 完整颜色值，可直接用于 background-color', () => {
+    const lines = buildVariableDeclarations(nier.light).filter(([name]) => name === '--stop-hover-bg')
+    expect(lines).toEqual([['--stop-hover-bg', 'hsla(28, 31.91%, 72.35%, 1)']])
+    const dark = buildVariableDeclarations(nier.dark).find(([name]) => name === '--stop-hover-bg')?.[1] as string
+    expect(dark).toMatch(/^hsla\(\d+(\.\d+)?, \d+(\.\d+)?%, \d+(\.\d+)?%, 1\)$/)
+    // 其他变量仍是裸三元组（hsl(var(--x)) 消费者不受影响）
+    for (const [name, value] of buildVariableDeclarations(nier.light)) {
+      if (name !== '--stop-hover-bg') expect(value.startsWith('hsla(')).toBe(false)
+    }
+  })
+
+  test('colorToHslaValue：透明度参数与已知值', () => {
+    expect(colorToHslaValue('#ff0000')).toBe('hsla(0, 100%, 50%, 1)')
+    expect(colorToHslaValue('#ff0000', 0.12)).toBe('hsla(0, 100%, 50%, 0.12)')
+  })
+
   test('每个目标变量在浅色与深色下都有合法值', () => {
     for (const colors of [nier.light, nier.dark]) {
       const declarations = buildVariableDeclarations(colors)
       expect(declarations.map(([name]) => name)).toEqual(CSS_VARIABLE_MAP.map((entry) => entry.cssVar))
       for (const [name, value] of declarations) {
-        expect(value).toMatch(/^-?\d+(\.\d+)? \d+(\.\d+)?% \d+(\.\d+)?%( \/ \d+(\.\d+)?)?$/)
+        const isColor = CSS_VARIABLE_MAP.find((entry) => entry.cssVar === name)?.format === 'color'
+        expect(value).toMatch(isColor
+          ? /^hsla\(-?\d+(\.\d+)?, \d+(\.\d+)?%, \d+(\.\d+)?%, \d+(\.\d+)?\)$/
+          : /^-?\d+(\.\d+)? \d+(\.\d+)?% \d+(\.\d+)?%( \/ \d+(\.\d+)?)?$/)
         expect(name.startsWith('--')).toBe(true)
       }
     }
@@ -249,7 +306,7 @@ describe('映射完整性', () => {
     expect(css).toContain('html.palette-nier-automata {')
     expect(css).toContain('html.palette-nier-automata.dark {')
     for (const line of css.split('\n')) {
-      expect(line).toMatch(/^(\/\*.*\*\/|html\.palette-[a-z0-9-]+(\.dark)? \{|\}|  --[a-z0-9-]+: [-0-9. %/]+;)$/)
+      expect(line).toMatch(/^(\/\*.*\*\/|html\.palette-[a-z0-9-]+(\.dark)? \{|\}|  --[a-z0-9-]+: ([-0-9. %/]+|hsla\(-?[0-9.]+, [0-9.]+%, [0-9.]+%, [0-9.]+\));)$/)
     }
   })
 

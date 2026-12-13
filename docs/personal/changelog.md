@@ -2900,3 +2900,10 @@
 - **对比度**（不擅自改色，交用户决定）：深色 `--destructive` 文字在卡片上 4.33、深色查找高亮 4.48（<4.5）；其余正文/次要/占位符/侧栏/按钮/tooltip/终端前景均达标；Shiki 注释色 <3；浅色 `searchMatchBackground` 超出 sRGB 色域已裁剪。
 - **限制**：终端 ANSI 16 色沿用 xterm 默认（NieR 浅色米色底上 11 个色 <3:1，建议后续给格式加可选 `ansi` 字段）；Diff/预览/Markdown 编辑器/Mermaid 的代码高亮不跟随配色；桌面改动不推送给手机，需刷新。
 - **审查**：未做 Codex 独立审查与合并（由父会话执行）；未打包。
+
+## 2026-12-13: 配色功能——Codex 首审 2 项 P2 修复
+
+- **审查**：Codex 首审提出 2×P2，父会话核实成立，全部采纳。
+- **P2-1 代码块切换配色后停在旧主题**：`CodeBlock` 的 80ms 节流定时器回调捕获安排时的 `codeTheme`/语言，待执行期间切换配色/明暗后新 effect 因已有定时器不再安排，结果停在旧主题。修复：节流逻辑抽成 `packages/ui/src/code-block/throttled-latest.ts`（`createThrottledLatest`，定时器触发时应用**最新**推入的请求，含主题与语言），`CodeBlock` 经 `requestRef` 推入；新增 5 项假时钟单测（含“待执行期间切换配色只应用最新主题且无残留定时器”回归）。
+- **P2-2 `--stop-hover-bg` 输出为裸三元组**：该变量被 `input-toolbar-styles.ts` 以 `background-color: var(--stop-hover-bg)` 直接消费，需要完整颜色值。映射条目新增 `format: 'triplet' | 'color'`，`--stop-hover-bg` 输出 `hsla(h, s%, l%, 1)`（保持不透明：`errorSurface` 已是浅色实心底色，按默认浅色的 0.12 透明度在米色上几乎不可见；默认深色同样不透明）。核对了 `globals.css` `:root`/`.dark` 全部变量，值不是裸三元组的只有它；新增单测逐个核对 `:root`/`.dark` 值形态与映射的 `format`/`alpha` 一致（含 `--sidebar-control-stroke`、`--dashed-border*` 的 ` / α` 三元组），并断言输出格式。产物已重新生成，`--check` 通过。
+- **文档**：`theme-palettes.md` §4 补值契约说明与 `--stop-hover-bg` 行。
