@@ -4,8 +4,8 @@
 
 ## 待合入分支（已验证、未发布）
 
-- 当前安装：`cbb00d29`（2026-12-08 12:38，手机端输入框收起/展开；Electron 43.8.13 / Node 24.22.3；Claude Code 安装，见 install-result-2026-12-08-2）。用户 2026-12-08 13:40 iPhone 真机验收通过。正式数据有 3 个 confined 工作区，回退到 `42b83249` 之前的版本前须按 fallback-runbook §3 先停用客户 Bot。
-- 已合入、未安装：`3b34893b`（2026-12-13）——个人版配色 NieR: Automata（`theme-palettes.md`）。安装后用户在设置 → 外观 → 配色切换验收（桌面浅/深、手机刷新后生效、终端与代码块）。打包时间由用户决定。
+- 当前安装：`5ff3b910`（2026-12-13 20:09，NieR 配色 + 飞书卡片按钮转发；Electron 43.8.13 / Node 24.22.3；Claude Code 安装，见 install-result-2026-12-13）。**待用户验收**：设置 → 外观 → 配色切 NieR（浅/深、代码块、终端、切回默认、手机刷新）；任一已绑定飞书群发一句确认正常回复（卡片转发改了飞书批处理，漏回复/重复回复则回滚 `cbb00d29`）。正式数据现有 2 个 confined 工作区（`bot-1`、`bot`），回退到 `42b83249` 之前的版本前须按 fallback-runbook §3 先停用客户 Bot。
+- 已合入、未安装：无。
 - 待用户日常实测：桌面排队消息（运行中再发、Cmd+R 恢复）；会话内搜索与 minimap（窗口化加载后）。用户 2026-10-31：保持现状，不主动安排，有问题再反馈。
 - 观察：手机 PDF 预览页“省流量”胶囊压住缩放控件（用户 10-19 决定先不做）。
 
@@ -146,7 +146,7 @@
 
 > 合并提醒（2026-11-02）：`docs/backlog-superagent-20261102` 分支合并时会与本批在 `backlog.md` / `changelog.md` 末尾发生冲突，解决时须保留双方记录。
 28. **工作区整理收尾与路由观察**（2026-12-07 起）：
-    - a. RockMount 迁到 Mac mini、本机不再运行 RockMount LaunchAgent 后，把 RockMount 的会话、记忆、`proma-feishu`、`ops-dashboard`、`tiktok-shop-openapi`、`rockmount-platform` 从默认工作区整体迁出（用户 2026-12-07 决定；在此之前留在默认）。
+    - a. （2026-12-13 安装时发现本机 `com.rockmount.*` 与 `com.rockmount.ops`、`com.proma.buyer-cs-pull` 已全部 disabled/未加载，plist 12-11 修改，引擎 12-11 起改为独立仓库由 Mac mini 拉取——触发条件可能已满足，待用户确认）RockMount 迁到 Mac mini、本机不再运行 RockMount LaunchAgent 后，把 RockMount 的会话、记忆、`proma-feishu`、`ops-dashboard`、`tiktok-shop-openapi`、`rockmount-platform` 从默认工作区整体迁出（用户 2026-12-07 决定；在此之前留在默认）。
     - b. 路由已于 2026-12-07 23:17 开启（`~/.proma/personal-settings.json`，11 个工作区描述；新会话起生效）。观察：Agent 是否在该读时调用 `workspace_memory`、搬移/新建建议是否过多或过少；抽查缓存。
     - c. 每周扫描定时任务 `003738f9`（周一 09:30，默认工作区）已建：只给迁移建议与计划 JSON 片段，不执行移动。
     - e. 定时任务 `d957c4be`（Reddit 养号，停用中）仍归属默认工作区，提示词路径已改到 moonsay；如重新启用，先用整理工具把它迁到 moonsay。
