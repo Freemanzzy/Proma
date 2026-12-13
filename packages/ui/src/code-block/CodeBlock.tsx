@@ -22,6 +22,7 @@
 import * as React from 'react'
 import { getDisplayName, highlightToTokens, onHighlighterReady } from '@proma/core'
 import type { HighlightToken, HighlightTokensResult } from '@proma/core'
+import { usePersonalCodeTheme } from './personal-code-theme'
 
 /** react-markdown 传入的 <code> 元素 props */
 interface CodeElementProps {
@@ -143,9 +144,12 @@ export function CodeBlock({ children, onCopy }: CodeBlockProps): React.ReactElem
   const langOrText = language || 'text'
   const rawLines = React.useMemo(() => trimmedCode.split('\n'), [trimmedCode])
 
+  // 个人版配色可指定代码块 Shiki 主题；默认配色为 undefined（沿用 github-dark）
+  const codeTheme = usePersonalCodeTheme()
+
   // ---- 节流 token 高亮 ----
   const [tokenResult, setTokenResult] = React.useState<HighlightTokensResult | null>(
-    () => highlightToTokens({ code: trimmedCode, language: langOrText })
+    () => highlightToTokens({ code: trimmedCode, language: langOrText, theme: codeTheme })
   )
   const pendingCodeRef = React.useRef(trimmedCode)
   const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -159,7 +163,7 @@ export function CodeBlock({ children, onCopy }: CodeBlockProps): React.ReactElem
 
     const doHighlight = () => {
       const currentCode = pendingCodeRef.current
-      const result = highlightToTokens({ code: currentCode, language: langOrText })
+      const result = highlightToTokens({ code: currentCode, language: langOrText, theme: codeTheme })
       if (result) {
         lastUpdateRef.current = Date.now()
         setTokenResult(result)
@@ -167,7 +171,7 @@ export function CodeBlock({ children, onCopy }: CodeBlockProps): React.ReactElem
     }
 
     // 同步路径可用时
-    const syncResult = highlightToTokens({ code: trimmedCode, language: langOrText })
+    const syncResult = highlightToTokens({ code: trimmedCode, language: langOrText, theme: codeTheme })
     if (syncResult) {
       if (elapsed >= THROTTLE_MS) {
         // 距上次更新已超过节流间隔，立即执行
@@ -186,7 +190,7 @@ export function CodeBlock({ children, onCopy }: CodeBlockProps): React.ReactElem
     // 兜底：高亮器尚未初始化，订阅就绪事件，初始化完成后用同步路径上色
     const unsubscribe = onHighlighterReady(() => doHighlight())
     return () => unsubscribe()
-  }, [trimmedCode, langOrText])
+  }, [trimmedCode, langOrText, codeTheme])
 
   // 清理节流定时器
   React.useEffect(() => {

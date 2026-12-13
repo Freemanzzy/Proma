@@ -1,0 +1,49 @@
+/* 个人版配色（docs/personal/theme-palettes.md）。
+ * 变量集由 JSON 生成到 personal-palettes.generated.css（html.palette-<id> / .dark）；
+ * 下面是只在非默认配色（<html data-theme-palette>）下生效的通用规则，默认配色不受影响。 */
+@import './personal-palettes.generated.css';
+
+/* 占位符使用配色的 placeholder token。 */
+html[data-theme-palette] ::placeholder {
+  color: hsl(var(--palette-placeholder));
+  opacity: 1;
+}
+
+/* 输入框内代码块：默认主题在浅色下是深底浅字，配色按 codeBackground/codeForeground 取色。 */
+html[data-theme-palette] .tiptap pre,
+html[data-theme-palette].dark .tiptap pre {
+  background-color: hsl(var(--code-bg));
+  color: hsl(var(--palette-code-foreground));
+}
+
+/* 预览内查找高亮：使用配色的 searchMatch* token。 */
+html[data-theme-palette] .live-markdown-editor .live-markdown-find-match,
+html[data-theme-palette] .live-markdown-table-editor .live-markdown-table-find-match {
+  background: hsl(var(--palette-search-match-bg));
+  color: hsl(var(--palette-search-match-fg));
+}
+html[data-theme-palette] .live-markdown-editor .live-markdown-find-match-active,
+html[data-theme-palette] .live-markdown-table-editor .live-markdown-table-find-match-active {
+  background: hsl(var(--palette-search-match-active-bg));
+  color: hsl(var(--palette-search-match-active-fg));
+  box-shadow: 0 0 0 1px hsl(var(--palette-search-match-active-bg));
+}
+
+/* 手机端终端输入区：默认写死了 zinc 深色，配色下改用主题变量，避免浅色配色里的浅字浅底。 */
+html[data-theme-palette] [data-web-remote-terminal-controls] {
+  border-color: hsl(var(--border));
+}
+html[data-theme-palette] [data-web-remote-terminal-controls] [role='status'] {
+  color: hsl(var(--muted-foreground));
+}
+html[data-theme-palette] [data-web-remote-terminal-controls] input[type='text'],
+html[data-theme-palette] [data-web-remote-terminal-controls] input[type='password'] {
+  background-color: hsl(var(--input-surface));
+  border-color: hsl(var(--input));
+  color: hsl(var(--foreground));
+}
+html[data-theme-palette] [data-web-remote-terminal-controls] button {
+  background-color: hsl(var(--secondary));
+  border-color: hsl(var(--input));
+  color: hsl(var(--secondary-foreground));
+}

@@ -26,6 +26,7 @@ import {
   updateMarkdownFontSize,
 } from '@/atoms/markdown-font-size'
 import { cn } from '@/lib/utils'
+import { PersonalThemePalettePicker } from '../personal/PersonalThemePalettePicker'
 import { detectIsWindows } from '@/lib/platform'
 import { THEME_MODE_OPTIONS } from '../../../types'
 import type { ThemeMode, MarkdownFontSize } from '../../../types'
@@ -121,6 +122,9 @@ export function AppearanceSettings(): React.ReactElement {
             onValueChange={handleThemeChange}
             options={THEME_OPTIONS}
           />
+
+          {/* 个人版：配色（与明暗模式正交） */}
+          <PersonalThemePalettePicker />
 
           <SettingsRow
             label="界面缩放"

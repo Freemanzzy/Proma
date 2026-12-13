@@ -4,6 +4,9 @@ import type { TerminalOutputEvent, TerminalSnapshot } from '@proma/shared'
 import '@xterm/xterm/css/xterm.css'
 import { PersonalTerminalViewState, PersonalTerminalReplayCursor, personalTerminalSize } from '@/lib/personal-terminal-view-state'
 import { remoteTerminalInvoke, type PersonalRemoteTerminalMetadata } from '@/lib/personal-remote-terminal'
+import { usePersonalTerminalAppearance } from '@/lib/personal-theme-palette'
+
+const DEFAULT_REMOTE_TERMINAL_THEME = { background: '#111113', foreground: '#e6e6e9' }
 
 const KEYS = [['Enter', '\r'], ['Ctrl+C', '\x03'], ['↑', '\x1b[A'], ['↓', '\x1b[B'], ['Tab', '\t'], ['Esc', '\x1b']] as const
 
@@ -19,6 +22,14 @@ export function PersonalRemoteTerminal({ terminalId }: { terminalId: string }): 
   const exitRef = React.useRef({ terminalId, state: new PersonalTerminalViewState() })
   if (exitRef.current.terminalId !== terminalId) exitRef.current = { terminalId, state: new PersonalTerminalViewState() }
   const [size, setSize] = React.useState({ cols: 80, rows: 24 })
+  // 个人版配色：创建 xterm 时取最新主题，切换配色时只更新选项，不重建终端。
+  const { theme: terminalTheme, containerStyle } = usePersonalTerminalAppearance(DEFAULT_REMOTE_TERMINAL_THEME)
+  const terminalThemeRef = React.useRef(terminalTheme)
+  terminalThemeRef.current = terminalTheme
+  const termRef = React.useRef<Terminal | null>(null)
+  React.useEffect(() => {
+    if (termRef.current) termRef.current.options.theme = terminalTheme
+  }, [terminalTheme])
 
   React.useEffect(() => {
     const generation = ++lifecycle.current
@@ -29,7 +40,8 @@ export function PersonalRemoteTerminal({ terminalId }: { terminalId: string }): 
     if (input.current) input.current.value = ''
     if (!host.current) return
     const term = new Terminal({ disableStdin: true, cursorBlink: false, cols: 80, rows: 24, convertEol: true, fontSize: 12, scrollback: 5_000,
-      theme: { background: '#111113', foreground: '#e6e6e9' } })
+      theme: terminalThemeRef.current })
+    termRef.current = term
     term.open(host.current)
     let disposed = false
     let restoring = true
@@ -134,7 +146,7 @@ export function PersonalRemoteTerminal({ terminalId }: { terminalId: string }): 
       window.removeEventListener('proma-web-remote-reconnected', reconnect)
       window.removeEventListener('proma-web-remote-terminal-metadata', metadata)
       window.removeEventListener('proma-web-remote-terminals-resync', resync)
-      offOutput(); offExit(); term.dispose()
+      offOutput(); offExit(); if (termRef.current === term) termRef.current = null; term.dispose()
       if (input.current) input.current.value = ''
     }
   }, [terminalId])
@@ -153,7 +165,7 @@ export function PersonalRemoteTerminal({ terminalId }: { terminalId: string }): 
     } finally { if (generation === lifecycle.current) setSending(false) }
   }
 
-  return <div data-web-remote-terminal={terminalId} data-terminal-cols={size.cols} data-terminal-rows={size.rows} className="flex h-full min-h-0 flex-col bg-[#111113] text-zinc-100">
+  return <div data-web-remote-terminal={terminalId} data-terminal-cols={size.cols} data-terminal-rows={size.rows} className="flex h-full min-h-0 flex-col bg-[#111113] text-zinc-100" style={containerStyle}>
     <div className="min-h-0 flex-1 overflow-auto p-2"><div ref={host} /></div>
     <div className="shrink-0 space-y-2 border-t border-zinc-700 p-2" data-web-remote-terminal-controls>
       <div role="status" className="text-xs text-zinc-400">{status}</div>

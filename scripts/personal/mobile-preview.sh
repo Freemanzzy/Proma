@@ -226,7 +226,7 @@ NODE
 
 run_tests() {
   local suites=("$@") suite agent="$(dirname "$0")/mobile-harness.mjs" url config origin chrome_pids failed=0
-  if ((${#suites[@]} == 0)); then suites=(iphone:panel-probe iphone:smoke iphone:mobile-polish iphone:layout iphone:dead-socket iphone:heavy-session android:smoke android:attachments android:dead-socket); [[ "$(dev_data_dir_name)" != ".proma-dev-fixture" ]] || suites=(iphone:quote android:quote iphone:composer-collapse android:composer-collapse iphone:terminal "${suites[@]}"); fi
+  if ((${#suites[@]} == 0)); then suites=(iphone:panel-probe iphone:smoke iphone:mobile-polish iphone:layout iphone:dead-socket iphone:heavy-session android:smoke android:attachments android:dead-socket); [[ "$(dev_data_dir_name)" != ".proma-dev-fixture" ]] || suites=(iphone:quote android:quote iphone:composer-collapse android:composer-collapse iphone:terminal desktop:palette iphone:palette "${suites[@]}"); fi
   config="$HOME/$(dev_data_dir_name)/web-remote/config.json"
   [[ -r "$config" ]] || fail "找不到开发实例配置：$config"
   origin="$(node -e 'const c=require(process.argv[1]); process.stdout.write(c.allowedOrigin||"")' "$config")"
@@ -295,6 +295,7 @@ if (result.idleSessionSync) {
   }
 }
 if (result.terminal) checks.push(`terminal password=${result.terminal.password} masked=${result.terminal.masked} cleared=${result.terminal.cleared} domClean=${result.terminal.domClean} interrupt=${result.terminal.interrupt} reconnect=${result.terminal.reconnect} denied=${result.terminal.denied.filter(x=>x.denied).length}/${result.terminal.denied.length} sentinelMatches=${result.terminal.sentinelMatches} forbiddenFrames=${result.terminal.forbiddenFrames}`)
+if (result.palette) checks.push(`palette combos=${result.palette.combos.filter(c=>c.ok).length}/${result.palette.combos.length} live=${result.palette.liveUpdate && !result.palette.liveUpdate.toNierDark.length && !result.palette.liveUpdate.toDefaultDark.length} deniedWrite=${result.palette.deniedWrite?.denied} persists=${result.palette.persistence?.reloadKeepsPalette}${result.palette.terminal ? ` terminal=${JSON.stringify(result.palette.terminal.light)}->${JSON.stringify(result.palette.terminal.dark)}` : ''} restored=${Boolean(result.paletteRestored)}`)
 if (result.composerCollapse?.messageAreaGain) checks.push(`composer-collapse gain=${result.composerCollapse.messageAreaGain}px bar=${Math.round(result.composerCollapse.collapsed.bar.h)}px stopCalls=${result.composerCollapse.running.stopCalls} banner=${result.composerCollapse.banner.visible && result.composerCollapse.banner.aboveBar} queue=${result.composerCollapse.queue.visible && result.composerCollapse.queue.aboveBar}`)
 if (result.probe) checks.push(`tabs=${result.probe.filter((item) => item.hitIsTab).length}/${result.probe.length}`)
 if (result.attachments) checks.push(`attachments=${result.attachments.textAssistantReplyContainsFirstLine && result.attachments.imageAssistantIdentifiedRed ? 'pass' : 'fail'}`)
