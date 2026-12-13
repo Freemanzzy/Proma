@@ -2913,3 +2913,10 @@
 - 合并 `feat/theme-palette-nier-20261213`（4ab4017d、8b7546f6、2e0f0dc4），Sonnet 5.5 实现。
 - Codex 首审 2×P2（代码块节流回调停在旧主题；`--stop-hover-bg` 输出裸三元组）已修；复审无发现。父会话核对截图（桌面浅色、设置页深色）与 `index.html` 首帧脚本（palette id 正则 `^[a-z][a-z0-9-]{0,31}$`，不能注入任意 class）。
 - 用户待决定：深色 `--destructive` 文字在卡片上 4.33、深色查找高亮 4.48（略低于 4.5）；终端 ANSI 16 色未随配色（浅色米底上多色 <3:1），可后续给格式加可选 `ansi`。
+
+## 2026-12-13: 安装 5ff3b910（NieR 配色 + 飞书卡片转发，Claude Code）
+
+- 用户在场要求立即安装（20:09–20:34 GMT+8，不在 01:00–06:00 窗口；距 21:10 日历作业有余量）。`install-update.sh --pause-launch-agents` EXIT=0；BACKUP VERIFY PASS 895,077 条目；SNAPSHOT MATCH（启动后草稿清理 removed=1）；钥匙串 1 次。
+- **LaunchAgent 现状变化**：安装前 RockMount 全部作业、`com.rockmount.ops`、`com.proma.buyer-cs-pull` 已被 `launchctl disable` 停用（未加载，脚本仅提示，未改动）；新增常驻 `com.noir.assistant`（resident）。本次只暂停/恢复了 `cool.proma.ops-dashboard`。需确认是否有意停用。
+- 健康检查：启动标记、`config-dir name=.proma`、`scheduler-start enabledTasks=18` 紧随 `web-remote-start`、`[FATAL]`/`[ERROR]` 0；定时任务 52 个 ID 不变、`lastSessionId` 52/52 一致；只监听 127.0.0.1:17888；`workspaceRouting.enabled` 仍为 true；`settings.json` 无 `themePalette`。
+- 第 5 步配色验收、第 6 步飞书发群测试：待验收。previous 现为 `cbb00d29`；旧备份 `20261208-123825-26190` 已归档外置硬盘并复核 SNAPSHOT MATCH。详见 handoff `install-result-2026-12-13.md`。
