@@ -152,3 +152,4 @@
     - e. 定时任务 `d957c4be`（Reddit 养号，停用中）仍归属默认工作区，提示词路径已改到 moonsay；如重新启用，先用整理工具把它迁到 moonsay。
     - d. `default/workspace-files/workspace-files/.context/cumulative-product-analysis/` 是误放的嵌套目录（非空，未删除），待查明是哪个脚本写入后再归位。
 29. **（用户决定）NieR 配色对比度与终端 ANSI**（2026-12-13）：深色 `--destructive` 文字在卡片上 4.33、深色查找高亮 4.48（<4.5）；终端 ANSI 16 色未随配色（浅色米底上 11 色 <3:1），可给配色格式加可选 `ansi` 字段。另：手机端不能切换配色（`settings:update` denied，沿用）。
+30. **整理工具批量迁移会覆盖会话 `updatedAt`**（2026-12-14 用户发现 RockMount 会话不按时间排序）：工具沿用上游 move 语义把整批会话 `updatedAt` 设为同一时刻，侧栏失序。数据已用一次性脚本恢复（install-request-2026-12-14-2）。待办：`personal-workspace-reorg.ts` 批量迁移时保留原 `updatedAt`（与上游单个移动“置顶”语义区分），补测试，下次批量整理前完成。
