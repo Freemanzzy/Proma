@@ -2920,3 +2920,17 @@
 - **LaunchAgent 现状变化**：安装前 RockMount 全部作业、`com.rockmount.ops`、`com.proma.buyer-cs-pull` 已被 `launchctl disable` 停用（未加载，脚本仅提示，未改动）；新增常驻 `com.noir.assistant`（resident）。本次只暂停/恢复了 `cool.proma.ops-dashboard`。需确认是否有意停用。
 - 健康检查：启动标记、`config-dir name=.proma`、`scheduler-start enabledTasks=18` 紧随 `web-remote-start`、`[FATAL]`/`[ERROR]` 0；定时任务 52 个 ID 不变、`lastSessionId` 52/52 一致；只监听 127.0.0.1:17888；`workspaceRouting.enabled` 仍为 true；`settings.json` 无 `themePalette`。
 - 第 5 步配色验收、第 6 步飞书发群测试：待验收。previous 现为 `cbb00d29`；旧备份 `20261208-123825-26190` 已归档外置硬盘并复核 SNAPSHOT MATCH。详见 handoff `install-result-2026-12-13.md`。
+
+## 2026-12-14: RockMount 从默认工作区迁出（backlog #28a）
+
+- **背景**：RockMount 已在 Mac mini 正式运行，本机 `com.rockmount.*`/`com.rockmount.ops`/`com.proma.buyer-cs-pull` 已停用（用户 2026-12-13 确认）。维护会话委派 Sonnet 5.5 只读盘点（报告：维护会话 `plan/rockmount-reorg-inventory-20261213.md`），用户逐项确认。
+- **执行**（Claude Code，install-result-2026-12-14，08:11–08:15 用户在场例外）：整理工具 dry-run 与 apply 均 exit 0，1208 步（新建 `rockmount`、会话 1147、定时任务 25、文件 35）；会话总数、任务 ID、全部 `lastSessionId` 不变；`proma-feishu` HEAD 不变且工作区干净。
+- **收尾（维护会话，数据目录内）**：
+  - git worktree repair：引擎 5、父仓库 49、个人版仓库 1，均无 prunable；重指 85 个悬空绝对符号链接（另 2 个迁移前已失效）；在 rockmount 重建 `tiktok-shop-openapi`、`jfwms-openapi`，删除默认工作区的悬空链接。
+  - 规则：新建 `rockmount/AGENTS.md`（SSOT 自检 + TK 项目索引 + 工作方式）与 `rockmount/workspace-files/AGENTS.md`；默认工作区两份 AGENTS 精简并指向 rockmount（用户授权）。
+  - 记忆与索引：16 条 MEMORY 条目与 2 节周报偏好迁到 rockmount 新索引；`.context/INDEX.md` 拆出 135 条到 rockmount；三份 check-index `missing=0`；`index-maintenance.py` 纳入 rockmount 索引。
+  - 路由设置：新增 `rockmount` 描述，默认工作区描述改为“通用经验与杂项”。
+  - 定时任务提示词：`eeeeaa76`、`e659e17c`、`9d952c09`、`775cacc3`、`003738f9`（改写并恢复启用）、`7d7a2258`；Daviena 与熊总工作区 AGENTS 中的引擎/SSOT 路径。
+  - 引擎仓库 `proma-feishu`：3 处本机会话工作台路径更新，`97768a6`，已推送 `origin/main`（Mac mini 部署不受影响）。
+  - 21 个已停用 plist 移到 `~/Library/LaunchAgents-disabled/rockmount-20261214/`（未删除，未加载）。
+- 各文件改前备份为 `*.bak-20261214-rockmount`；整理工具备份 `~/.proma/backups/workspace-reorg-2026-12-14T00-12-47-204Z-bV6dpQ/`。
