@@ -113,11 +113,70 @@ export async function runFifo(harness, options, result, { waitUntil, delay }) {
     outcomes.push({ method: 'desktop-file-tree-preview-message', ok: true })
     await evaluate(`Array.from(document.querySelectorAll('button')).find(x=>x.innerText.trim()==='改动')?.click();true`)
     outcomes.push({ method: 'desktop-changes-panel', ok: true })
+    // A diff tab must surface a failed refresh instead of showing stale text or closing.
+    const diffFile = join(path, 'diff-content.txt')
+    writeFileSync(diffFile, 'FIFO_DIFF_BEFORE\n'); ownedFiles.push(diffFile)
+    await evaluate(`(async () => {
+      const source = await fetch('/hooks/useGlobalAgentListeners.ts').then(r => r.text())
+      const url = source.match(/from ["']([^"']*jotai\\.js[^"']*)["']/)?.[1]
+      if (!url) throw Error('Jotai dev module not found')
+      const j = await import(url)
+      const a = await import('/atoms/agent-atoms.ts')
+      const p = await import('/atoms/preview-atoms.ts')
+      const opener = await import('/components/diff/preview-opener.ts')
+      window.__fifoDiffFixture = { store: j.getDefaultStore(), a, p, opener, id: ${q(session.id)} }
+      return true
+    })()`)
+    const openDiff = file => evaluate(`(() => {
+      const f = window.__fifoDiffFixture
+      f.opener.openPreviewInStore(f.store, f.id, { filePath: ${q(file)}, dirPath: ${q(path)}, previewOnly: false })
+      return true
+    })()`)
+    const diffStaysOpen = file => `(() => {
+      const f = window.__fifoDiffFixture
+      const active = f.store.get(f.p.previewFileMapAtom).get(f.id)
+      return f.store.get(f.p.previewPanelOpenMapAtom).get(f.id) === true
+        && active?.filePath === ${q(file)} && active.previewOnly === false
+        && f.store.get(f.p.previewFilesMapAtom).get(f.id)?.some(item => item.filePath === ${q(file)} && item.previewOnly === false)
+    })()`
+    const diffContains = text => `(() => {
+      const root = document.querySelector('.diff-scroll')
+      if (!root) return false
+      const content = node => [node.textContent || '', ...Array.from(node.querySelectorAll('*')).filter(element => element.shadowRoot).map(element => content(element.shadowRoot))].join('\\n')
+      return content(root).includes(${q(text)})
+    })()`
+    const refreshDiff = () => evaluate(`(() => {
+      const f = window.__fifoDiffFixture
+      f.store.set(f.a.agentDiffRefreshVersionAtom, previous => new Map(previous).set(f.id, (previous.get(f.id) || 0) + 1))
+      return true
+    })()`)
+    await openDiff(diffFile)
+    await waitUntil(client, `${diffStaysOpen(diffFile)} && ${diffContains('FIFO_DIFF_BEFORE')} && !document.body.innerText.includes(${q(MESSAGE)})`, 10000)
+    unlinkSync(diffFile); execFileSync('mkfifo', [diffFile], { timeout: 1000 })
+    await refreshDiff()
+    await waitUntil(client, `document.body.innerText.includes(${q(MESSAGE)}) && !document.querySelector('.diff-scroll') && ${diffStaysOpen(diffFile)}`, 10000)
+    await delay(300)
+    if (!await evaluate(diffStaysOpen(diffFile))) throw Error('failed diff refresh auto-closed the panel')
+    outcomes.push({ method: 'diff-open-file-replaced-by-fifo-error-visible-panel-kept', ok: true })
+    await checkHeartbeat(); result.fifo.heartbeatCount++
+    unlinkSync(diffFile); writeFileSync(diffFile, 'FIFO_DIFF_RECOVERED\n')
+    await refreshDiff()
+    await waitUntil(client, `${diffContains('FIFO_DIFF_RECOVERED')} && !document.body.innerText.includes(${q(MESSAGE)}) && ${diffStaysOpen(diffFile)}`, 10000)
+    outcomes.push({ method: 'diff-ordinary-file-recovery-clears-error-and-restores-content', ok: true })
+    await checkHeartbeat(); result.fifo.heartbeatCount++
+    const firstReadSpecial = join(path, 'harness.pipe')
+    await openDiff(firstReadSpecial)
+    await waitUntil(client, `document.body.innerText.includes(${q(MESSAGE)}) && !document.querySelector('.diff-scroll') && ${diffStaysOpen(firstReadSpecial)}`, 10000)
+    await delay(300)
+    if (!await evaluate(diffStaysOpen(firstReadSpecial))) throw Error('initial special-file diff was mistaken for an empty diff')
+    outcomes.push({ method: 'diff-initial-special-file-error-visible-without-empty-close', ok: true })
+    await checkHeartbeat(); result.fifo.heartbeatCount++
     // New-file watcher + active panels must remain live with the FIFO for a minute.
     for (let i = 0; i < 60; i++) { await checkHeartbeat(); result.fifo.heartbeatCount++; await delay(1000) }
     result.steps.push({ name: 'fifo-desktop-tree-preview-diff-attachments-search-heartbeat', ok: true })
   } finally {
     await evaluate('(()=>{const f=window.__fifoRendererFixture;if(f){f.store.set(f.a.agentStreamingStatesAtom,previous=>{const next=new Map(previous);if(f.previous)next.set(f.id,f.previous);else next.delete(f.id);return next});delete window.__fifoRendererFixture}return true})()').catch(() => {})
+    await evaluate('delete window.__fifoDiffFixture;true').catch(() => {})
     await evaluate('window.__fifoUnsubscribe?.();delete window.__fifoUnsubscribe;true').catch(() => {})
     for (const file of ownedFiles) { try { unlinkSync(file) } catch (error) { if (error.code !== 'ENOENT') throw error } }
     result.fifo.cleaned = ownedFiles.every(file => !existsSync(file))

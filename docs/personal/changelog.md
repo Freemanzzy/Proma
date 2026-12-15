@@ -2949,3 +2949,12 @@
 - 复跑：先构建 renderer/web-preload，设置 fixture 数据目录、独立 PID 文件、显式 dev CDP 端口，再 `mobile-preview.sh start` → `test desktop:fifo` → `stop`。仅合成 fixture，不请求模型。
 - 限制：普通大文件同步读取性能不是本次范围；外部 OfficeCLI/Chromium file 协议会重新打开已校验的路径，前置类型检查可拒绝现存 FIFO，但外部重开路径的细粒度替换竞态不由本 helper 覆盖。自身固定配置/索引与第三方 SDK 内部读取不全面改写。本分支不合并、不推送、不打包；Codex 审查与最终验收由父会话完成。
 - SSOT 同步：本节追加、PERSONAL.md 与上游差异新增一行；不变更版本号、数据格式、安全授权或生产配置。
+
+
+## 2026-12-15: Codex P2 修复——普通 diff 的特殊文件错误展示与关闭判定
+
+- 采纳父会话核实的唯一 P2：第一轮在 diff 静默刷新时虽设置 `unsupportedPreviewReason`，但普通 diff 分支没有渲染该状态；首次读取失败的空内容还可能触发 `onEmptyDiff` 关闭面板。更正上一节“diff 静默刷新显示错误”的表述：此前仅设置状态，本轮完成展示与关闭行为。
+- 新增个人版纯函数 `renderer/lib/personal-diff-display.ts`，统一 loading / unsupported / preview / diff 渲染决策，以及成功空 diff 才可关闭的判定；DiffTabContent 以该决策让错误卡片优先于普通 diff，不显示旧 diff，并阻止错误状态按空内容自动关闭。沿用已有成功读取时的错误清除，恢复普通文件后重新显示 diff；成功且内容一致时仍保持原有自动关闭行为。
+- 9 项纯函数回归覆盖已打开 diff 替换为 FIFO、初次读取失败、相同的旧内容、恢复普通文件、成功空 diff、loading、纯预览和 Office 预览。相关测试合计 32 pass / 0 fail（含 helper 23 项）；全量 `env -u PROMA_DEV_DATA_DIR_NAME bun test` 1445 pass / 0 fail，177 files、6059 expect（上一轮 1436，新增 9）。
+- `desktop:fifo` 新增三项真实桌面回归：普通 diff 已显示内容 → 文件替换为 FIFO 并静默刷新 → 错误可见且 Tab/面板保留；恢复普通文件 → 错误清除、新内容 diff 可见；初次打开特殊文件 diff → 错误保留而不按空 diff 关闭。fixture 实测通过，无新增页面异常，主进程心跳正常；结束 stop 并清理所有 fixture FIFO。
+- 验证：typecheck、build:renderer、build:web-preload、harness JS 语法和 git diff --check 通过。SSOT：本节末尾追加，PERSONAL.md 对应差异补充纯函数入口；外部交付报告末尾追加“第二轮”。不改版本、数据格式、主进程读取策略或授权；不推送、不合并、不打包。
