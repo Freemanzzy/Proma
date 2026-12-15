@@ -2958,3 +2958,10 @@
 - 9 项纯函数回归覆盖已打开 diff 替换为 FIFO、初次读取失败、相同的旧内容、恢复普通文件、成功空 diff、loading、纯预览和 Office 预览。相关测试合计 32 pass / 0 fail（含 helper 23 项）；全量 `env -u PROMA_DEV_DATA_DIR_NAME bun test` 1445 pass / 0 fail，177 files、6059 expect（上一轮 1436，新增 9）。
 - `desktop:fifo` 新增三项真实桌面回归：普通 diff 已显示内容 → 文件替换为 FIFO 并静默刷新 → 错误可见且 Tab/面板保留；恢复普通文件 → 错误清除、新内容 diff 可见；初次打开特殊文件 diff → 错误保留而不按空 diff 关闭。fixture 实测通过，无新增页面异常，主进程心跳正常；结束 stop 并清理所有 fixture FIFO。
 - 验证：typecheck、build:renderer、build:web-preload、harness JS 语法和 git diff --check 通过。SSOT：本节末尾追加，PERSONAL.md 对应差异补充纯函数入口；外部交付报告末尾追加“第二轮”。不改版本、数据格式、主进程读取策略或授权；不推送、不合并、不打包。
+
+## 2026-12-15: FIFO 主进程死锁修复合并（父会话审查记录）
+
+- 来源：Claude Code 问题交接 `handoff/issue-2026-12-15-fifo-main-freeze.md`（Noirchauffeur 会话 c106833d 用 mkfifo 传密钥，上午 3 次主进程卡死）。
+- 合并 `fix/fifo-sync-open-20261215`（073b4df7、dbb515b4），GPT-6.1 Sol 实现。dev 实证 4 条阻塞读链（diff 无 Git/Git-root、untracked、file:resolve-and-read、file:read-binary-base64），自动触发链为 `WORKSPACE_FILES_CHANGED → useGlobalAgentListeners 文件变更收集 → resolveAndReadFile`。新增 `personal-safe-file-read.ts`（stat → O_NONBLOCK open → fstat isFile），全量梳理 105 个同步读取调用并分类替换；Web Remote upgrade/认证空窗挂 socket error 监听（ECONNRESET 记 WARN）。
+- Codex 首审 1×P2（普通 diff 模式未展示特殊文件错误、首次失败被当空 diff 关闭）已修；复审无发现。父会话复跑 helper 测试 23 pass、合并后全量 1445 pass / 0 fail。
+- 实测：`desktop:fifo` 25 项检查通过，保留 FIFO 60 秒主进程 82 次心跳 200。
