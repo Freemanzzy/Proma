@@ -1,3 +1,4 @@
+import { readRegularFileSync as readFileSync, createRegularFileReadStream } from './personal-safe-file-read'
 /**
  * Agent 会话管理器
  *
@@ -8,7 +9,7 @@
  * 照搬 conversation-manager.ts 的模式。
  */
 
-import { readFileSync, appendFileSync, existsSync, mkdirSync, unlinkSync, readdirSync, createReadStream, createWriteStream, statSync, type WriteStream } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, unlinkSync, readdirSync, createWriteStream, statSync, type WriteStream } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { writeJsonFileAtomic, writeTextFileAtomic, readJsonFileSafe } from './safe-file'
 import { randomUUID } from 'node:crypto'
@@ -1213,7 +1214,7 @@ async function copyForkStoredSDKMessages({
 
 async function* readStoredSDKMessages(filePath: string): AsyncGenerator<SDKMessage> {
   const rl = createInterface({
-    input: createReadStream(filePath),
+    input: await createRegularFileReadStream(filePath),
     crlfDelay: Infinity,
   })
 
@@ -1543,7 +1544,7 @@ async function findMatchesInAgentJsonl(
   filePath: string,
   query: string,
 ): Promise<AgentSearchHit[]> {
-  const stream = createReadStream(filePath, { encoding: 'utf-8' })
+  const stream = await createRegularFileReadStream(filePath, { encoding: 'utf-8' })
   const rl = createInterface({ input: stream, crlfDelay: Infinity })
   const hitsByMessageId = new Map<string, AgentSearchHit>()
   const anonymousHits: AgentSearchHit[] = []
@@ -1638,7 +1639,7 @@ async function findFirstMatchInAgentJsonl(
   queryLength: number,
   maxBytes?: number,
 ): Promise<{ messageId: string; role: AgentMessageSearchResult['role']; snippet: string; matchStart: number } | null> {
-  const stream = createReadStream(filePath, {
+  const stream = await createRegularFileReadStream(filePath, {
     encoding: 'utf-8',
     ...(maxBytes ? { end: maxBytes - 1 } : {}),
   })

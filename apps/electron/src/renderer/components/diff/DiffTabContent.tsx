@@ -954,8 +954,11 @@ export function DiffTabContent({ filePath, dirPath, sessionId, gitRoot, previewO
         if (previewOnly && !MD_EXTS.has(ext) && content) {
           if (!cancelled) setLoading(false)
         }
-      } catch {
-        // 加载失败静默处理
+      } catch (error) {
+        if (!cancelled && String(error).includes('不是普通文件，无法读取')) {
+          setUnsupportedPreviewReason('不是普通文件，无法读取')
+        }
+        // 其他加载失败保持原有静默处理
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -983,6 +986,7 @@ export function DiffTabContent({ filePath, dirPath, sessionId, gitRoot, previewO
       try {
         const result = await window.electronAPI.getDiffContents({ dirPath, filePath, gitRoot, sessionId })
         if (cancelled || !result) return
+        setUnsupportedPreviewReason('')
         const newC = result.newContent ?? ''
         const oldC = result.oldContent ?? ''
         // 用新 refreshVersion 写入缓存，让后续切走再切回来能命中
@@ -992,8 +996,10 @@ export function DiffTabContent({ filePath, dirPath, sessionId, gitRoot, previewO
         lastOldContentRef.current = oldC
         setNewContent(newC)
         setOldContent(oldC)
-      } catch {
-        // ignore
+      } catch (error) {
+        if (!cancelled && String(error).includes('不是普通文件，无法读取')) {
+          setUnsupportedPreviewReason('不是普通文件，无法读取')
+        }
       }
     }
     refresh()

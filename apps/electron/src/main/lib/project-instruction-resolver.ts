@@ -1,5 +1,6 @@
+import { readRegularFileSync as readFileSync } from './personal-safe-file-read'
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path'
 
 const INSTRUCTION_FILE_CANDIDATES = [

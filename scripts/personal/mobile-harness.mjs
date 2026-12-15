@@ -19,6 +19,7 @@ import WebSocket from 'ws'
 import { runQuote } from './mobile-quote-suite.mjs'
 import { runComposerCollapse } from './mobile-composer-collapse-suite.mjs'
 import { runPalette } from './mobile-palette-suite.mjs'
+import { runFifo } from './personal-fifo-suite.mjs'
 import { runRoute, runRouteRestart } from './personal-route-suite.mjs'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
@@ -2278,7 +2279,8 @@ async function main() {
     result.pageStartupExceptionCategories = harness.exceptions.map((entry) => summarizeHarnessException(entry))
     result.loadMetrics = { first: paired.firstAppLoad, second: secondAppLoad }
     result.sessionManifestBefore = await harness.readSessionManifest()
-    if (options.suite === 'route-restart') await runRouteRestart(harness, options, result, { delay, waitUntil, touchAt })
+    if (options.suite === 'fifo') await runFifo(harness, options, result, { delay, waitUntil })
+    else if (options.suite === 'route-restart') await runRouteRestart(harness, options, result, { delay, waitUntil, touchAt })
     else if (options.suite === 'route') await runRoute(harness, options, result, { delay, waitUntil, touchAt })
     else if (options.suite === 'quote') await runQuote(harness, options, result, { delay, waitUntil, touchAt })
     else if (options.suite === 'composer-collapse') await runComposerCollapse(harness, options, result, { delay, waitUntil, touchAt })

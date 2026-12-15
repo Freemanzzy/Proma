@@ -1,5 +1,6 @@
+import { readRegularFileSync as readFileSync } from './personal-safe-file-read'
 import { createHash } from 'node:crypto'
-import { lstatSync, readdirSync, readFileSync, watch, type FSWatcher } from 'node:fs'
+import { lstatSync, readdirSync, watch, type FSWatcher } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { WorkspaceMemoryFileChange } from '@proma/shared'
 import { getWorkspaceAutoMemoryDir } from './agent-workspace-manager'

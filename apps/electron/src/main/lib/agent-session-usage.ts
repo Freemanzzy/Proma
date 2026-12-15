@@ -1,3 +1,4 @@
+import { readRegularFileSync as readFileSync } from './personal-safe-file-read'
 /**
  * 读取一个 Agent session 当前的上下文占用率。
  *
@@ -22,7 +23,7 @@
 
 import { calculateContextUsageRatio, inferContextWindow } from '@proma/shared'
 import type { SDKAssistantMessage, SDKResultMessage } from '@proma/shared'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { getAgentSessionMessagesPath } from './config-paths'
 
 interface UsageTokens {

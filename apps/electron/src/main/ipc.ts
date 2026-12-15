@@ -1,3 +1,4 @@
+import { readRegularFileSync, readRegularFile, readRegularBinaryBase64Sync } from './lib/personal-safe-file-read'
 import { registerPersonalWorkspaceRoutingIpc, personalWorkspaceMoved } from './lib/personal-workspace-routing-service'
 /**
  * IPC 处理器模块
@@ -7,7 +8,7 @@ import { registerPersonalWorkspaceRoutingIpc, personalWorkspaceMoved } from './l
 
 import { ipcMain, nativeTheme, shell, dialog, BrowserWindow, app, clipboard, nativeImage } from 'electron'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { existsSync, realpathSync, readFileSync, writeFileSync, mkdirSync, statSync } from 'node:fs'
+import { existsSync, realpathSync, writeFileSync, mkdirSync, statSync } from 'node:fs'
 import { realpath, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
@@ -833,7 +834,7 @@ async function getAppIconDataUrl(appPath: string): Promise<string> {
 }
 
 async function getMacAppIconViaSips(appPath: string): Promise<string> {
-  const { existsSync, readFileSync, unlinkSync, mkdtempSync } = await import('node:fs')
+  const { existsSync, unlinkSync, mkdtempSync } = await import('node:fs')
   const { join } = await import('node:path')
   const { tmpdir } = await import('node:os')
 
@@ -856,7 +857,7 @@ async function getMacAppIconViaSips(appPath: string): Promise<string> {
   try {
     const r = await runCmd('sips', ['-s', 'format', 'png', '-Z', '64', icnsPath, '--out', outPath], { timeoutMs: 4000 })
     if (r.status !== 0 || !existsSync(outPath)) return ''
-    const buf = readFileSync(outPath)
+    const buf = readRegularFileSync(outPath)
     return `data:image/png;base64,${buf.toString('base64')}`
   } finally {
     try { if (existsSync(outPath)) unlinkSync(outPath) } catch { /* ignore */ }
@@ -1317,10 +1318,10 @@ if let appUrl = NSWorkspace.shared.urlForApplication(toOpen: url) {
       `/usr/share/applications/${desktop}`,
       `/usr/local/share/applications/${desktop}`,
     ]
-    const { existsSync, readFileSync } = await import('node:fs')
+    const { existsSync } = await import('node:fs')
     const desktopPath = candidates.find((p) => existsSync(p))
     if (!desktopPath) return cacheNull(cacheKey)
-    const text = readFileSync(desktopPath, 'utf8')
+    const text = readRegularFileSync(desktopPath, 'utf8')
     const execLine = text.split('\n').find((l) => l.startsWith('Exec='))?.slice(5) || ''
     const nameLine = text.split('\n').find((l) => l.startsWith('Name='))?.slice(5) || ''
     appPath = execLine.split(/\s+/)[0] || ''
@@ -2141,7 +2142,7 @@ export function registerIpcHandlers(): void {
     CHAT_IPC_CHANNELS.SAVE_RESOURCE_FILE_AS,
     async (event, resourceRelativePath: string, defaultFilename: string): Promise<boolean> => {
       const { dialog, BrowserWindow } = await import('electron')
-      const { writeFileSync, readFileSync, existsSync } = await import('node:fs')
+      const { writeFileSync, existsSync } = await import('node:fs')
       const { join, normalize, sep, extname: pathExtname } = await import('node:path')
 
       // 解析到应用内置 resources 目录（dev 用 __dirname/resources，prod 用 process.resourcesPath）
@@ -2171,7 +2172,7 @@ export function registerIpcHandlers(): void {
 
       if (result.canceled || !result.filePath) return false
 
-      writeFileSync(result.filePath, readFileSync(fullPath))
+      writeFileSync(result.filePath, readRegularFileSync(fullPath))
       return true
     }
   )
@@ -2305,7 +2306,7 @@ export function registerIpcHandlers(): void {
       const path = getScratchPadPath()
       try {
         if (!existsSync(path)) return ''
-        return readFileSync(path, 'utf-8')
+        return readRegularFileSync(path, 'utf-8')
       } catch (err) {
         console.error('[ScratchPad] 加载失败:', err)
         return ''
@@ -4336,7 +4337,6 @@ export function registerIpcHandlers(): void {
   ipcMain.handle(
     'file:read-binary-base64',
     async (_, filePath: string, access?: FileAccessOptions | string[], maxSize?: number): Promise<string | null> => {
-      const { readFileSync, statSync } = await import('node:fs')
       const { resolveFilePath } = await import('./lib/file-preview-service')
       const options = normalizeFileAccessOptions(access)
       // 该接口会把原始文件内容送回 renderer，只允许读取已授权路径；不能接受
@@ -4349,9 +4349,7 @@ export function registerIpcHandlers(): void {
         ? maxSize
         : MAX_ATTACHMENT_SIZE
       const effectiveMaxSize = Math.min(requestedMaxSize, MAX_ATTACHMENT_SIZE)
-      const st = statSync(resolved)
-      if (st.size > effectiveMaxSize) return null
-      return readFileSync(resolved).toString('base64')
+      return readRegularBinaryBase64Sync(resolved, effectiveMaxSize)
     }
   )
 
@@ -4420,7 +4418,7 @@ export function registerIpcHandlers(): void {
       }
 
       const { resolve, sep } = await import('node:path')
-      const { readFile, stat, realpath } = await import('node:fs/promises')
+      const { stat, realpath } = await import('node:fs/promises')
 
       // 使用 realpath 解析符号链接，防止 symlink 绕过路径检查
       const safePath = await realpath(resolve(filePath)).catch(() => {
@@ -4470,7 +4468,7 @@ export function registerIpcHandlers(): void {
         throw new Error(`文件过大（${Math.round(fileStat.size / 1024 / 1024)}MB），最大支持 20MB`)
       }
 
-      const buffer = await readFile(safePath)
+      const buffer = await readRegularFile(safePath)
       return buffer.toString('base64')
     }
   )

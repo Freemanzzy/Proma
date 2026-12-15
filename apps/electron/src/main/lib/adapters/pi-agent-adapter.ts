@@ -1,3 +1,4 @@
+import { readRegularFileSync as readFileSync } from '../personal-safe-file-read'
 /**
  * Pi Agent SDK 适配器
  *
@@ -8,7 +9,7 @@
 import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import type { Dispatcher } from 'undici'
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type {
   AgentThinkingLevel,

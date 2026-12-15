@@ -1,3 +1,4 @@
+import { readRegularFileSync as readFileSync, copyRegularFileExclusiveSync } from './personal-safe-file-read'
 /**
  * 配置路径工具
  *
@@ -7,7 +8,7 @@
 
 import { createHash } from 'node:crypto'
 import { join, basename } from 'node:path'
-import { mkdirSync, existsSync, cpSync, rmSync, readdirSync, readFileSync, copyFileSync } from 'node:fs'
+import { mkdirSync, existsSync, cpSync, rmSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { rmSyncWithRetry } from './fs-retry'
 import { readJsonFileSafe, writeJsonFileAtomic } from './safe-file'
@@ -831,7 +832,7 @@ export function getScratchPadPath(configDir = getConfigDir()): string {
     const destination = recoveredDestination ?? nextScratchPadMigrationPath(vaultDir)
 
     if (!recoveredDestination) {
-      copyFileSync(legacyPath, destination)
+      copyRegularFileExclusiveSync(legacyPath, destination)
       console.log(`[配置] 已复制旧 Scratch Pad 到默认 Vault: ${destination}`)
     }
 

@@ -10,7 +10,7 @@
  * - TXT/MD/CSV/JSON/XML/HTML/JS/TS/PY 等：直接 UTF-8 读取
  */
 
-import { readFileSync } from 'node:fs'
+import { readRegularFile } from './personal-safe-file-read'
 import { extname } from 'node:path'
 import { resolveAttachmentPath } from './config-paths'
 
@@ -120,19 +120,19 @@ export async function extractTextFromFile(filePath: string): Promise<string> {
 
   // 纯文本格式
   if (TEXT_EXTENSIONS.has(ext)) {
-    return readFileSync(filePath, 'utf-8')
+    return await readRegularFile(filePath, 'utf-8')
   }
 
   // 未知格式：尝试当作文本读取
   console.warn(`[文档解析] 未知格式 ${ext}，尝试作为文本读取: ${filePath}`)
-  return readFileSync(filePath, 'utf-8')
+  return await readRegularFile(filePath, 'utf-8')
 }
 
 /**
  * 提取 PDF 文本
  */
 async function extractPdf(filePath: string): Promise<string> {
-  const buffer = readFileSync(filePath)
+  const buffer = await readRegularFile(filePath)
 
   try {
     const pdfParse = (await import('pdf-parse')).default
@@ -158,7 +158,7 @@ async function extractPdf(filePath: string): Promise<string> {
 async function extractLegacyWord(filePath: string): Promise<string> {
   const WordExtractor = (await import('word-extractor')).default
   const extractor = new WordExtractor()
-  const extracted = await extractor.extract(filePath)
+  const extracted = await extractor.extract(await readRegularFile(filePath))
   const text = extracted.getBody()
   console.log(`[文档解析] 旧版 Word/WPS 提取完成: ${text.length} 字符`)
   return text
@@ -188,7 +188,7 @@ async function extractOffice(filePath: string): Promise<string> {
   }
 
   // 以 Buffer 传入，officeparser 会按内容（而非扩展名）嗅探并路由。
-  const buffer = readFileSync(filePath)
+  const buffer = await readRegularFile(filePath)
   const officeParser = await import('officeparser') as unknown as OfficeParserModule
   const text = await officeParser.parseOfficeAsync(buffer)
   console.log(`[文档解析] Office 提取完成: ${text.length} 字符`)
@@ -216,7 +216,7 @@ async function extractWpsOffice(filePath: string): Promise<string> {
  * 并把 \par \line \tab 等转成对应的空白字符。无需引入额外依赖。
  */
 async function extractRichText(filePath: string): Promise<string> {
-  const raw = readFileSync(filePath, 'latin1')
+  const raw = await readRegularFile(filePath, 'latin1')
   const text = parseRtf(raw)
   if (!text.trim()) {
     throw new Error('RTF 文档解析后内容为空，请在编辑器中另存为 DOCX 或 PDF 后重试')
@@ -378,7 +378,7 @@ interface OfficeParserModule {
 
 async function extractDocxWithMammoth(filePath: string): Promise<string> {
   const mammoth = await import('mammoth') as unknown as MammothModule
-  const result = await mammoth.extractRawText({ path: filePath })
+  const result = await mammoth.extractRawText({ buffer: await readRegularFile(filePath) })
   return result.value
 }
 

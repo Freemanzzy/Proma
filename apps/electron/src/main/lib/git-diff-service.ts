@@ -1,3 +1,4 @@
+import { isNotRegularFileError, readRegularFileSync as readFileSync } from './personal-safe-file-read'
 /**
  * Git Diff 服务
  *
@@ -7,7 +8,7 @@
 
 import { spawn } from 'child_process'
 import { createHash } from 'node:crypto'
-import { constants, existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'fs'
+import { constants, existsSync, readdirSync, realpathSync, statSync } from 'fs'
 import { lstat, open, realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'path'
 import type { ChangedFileEntry, UnstagedChangesResult, UntrackedFileEntry } from '@proma/shared'
@@ -359,7 +360,7 @@ async function countUntrackedFileAdditions(realGitRoot: string, filePath: string
       if (!isPathInsideRoot(realGitRoot, realPath)) return 0
 
       // O_NOFOLLOW 在支持的平台拒绝末级符号链接；随后校验打开的对象仍是 lstat 时的文件。
-      const fileHandle = await open(fullPath, constants.O_RDONLY | constants.O_NOFOLLOW)
+      const fileHandle = await open(fullPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
       try {
         const fileStat = await fileHandle.stat()
         if (
@@ -763,7 +764,8 @@ export async function getDiffContents(dirPath: string, filePath: string, gitRoot
         } else {
           newContent = readFileSync(fullPath, 'utf-8')
         }
-      } catch {
+      } catch (error) {
+        if (isNotRegularFileError(error)) throw error
         // 读取失败保持空字符串
       }
     }
@@ -799,7 +801,8 @@ export async function getDiffContents(dirPath: string, filePath: string, gitRoot
       } else {
         newContent = readFileSync(fullPath, 'utf-8')
       }
-    } catch {
+    } catch (error) {
+      if (isNotRegularFileError(error)) throw error
       // 读取失败保持空字符串
     }
   }
@@ -829,7 +832,8 @@ export async function getUntrackedContent(dirPath: string, filePath: string, git
       return ''
     }
     return normalizeLineEndings(readFileSync(fullPath, 'utf-8'))
-  } catch {
+  } catch (error) {
+    if (isNotRegularFileError(error)) throw error
     return ''
   }
 }

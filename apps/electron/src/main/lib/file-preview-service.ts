@@ -1,3 +1,4 @@
+import { NotRegularFileError, isNotRegularFileError, readRegularFileSync as readFileSync } from './personal-safe-file-read'
 /**
  * 文件预览服务 — 内联预览支持
  *
@@ -6,7 +7,7 @@
  */
 
 import { basename, join, dirname, extname, resolve, relative, sep, isAbsolute as isAbsolutePath, posix as pathPosix } from 'node:path'
-import { readFileSync, readdirSync, statSync, mkdirSync, existsSync, writeFileSync, unlinkSync } from 'node:fs'
+import { readdirSync, statSync, mkdirSync, existsSync, writeFileSync, unlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -570,6 +571,7 @@ export function resolveAndReadFile(filePath: string, basePaths?: string[]): File
   if (!existsSync(safePath)) return null
   try {
     const st = statSync(safePath)
+    if (!st.isFile()) throw new NotRegularFileError()
     const metadata = {
       name: basename(safePath),
       extension: extname(safePath).toLowerCase(),
@@ -585,7 +587,8 @@ export function resolveAndReadFile(filePath: string, basePaths?: string[]): File
       return { resolvedPath: safePath, content: '', isBinary: true, isTooLarge: false, metadata }
     }
     return { resolvedPath: safePath, content, isBinary: false, isTooLarge: false, metadata }
-  } catch {
+  } catch (error) {
+    if (isNotRegularFileError(error)) throw error
     return null
   }
 }
@@ -601,6 +604,7 @@ export async function preparePdfPreview(filePath: string, basePaths?: string[]):
   const safePath = resolveTargetPath(filePath, basePaths)
   if (!existsSync(safePath)) return null
   const st = statSync(safePath)
+  if (!st.isFile()) throw new NotRegularFileError()
   if (st.size > MAX_FILE_SIZE) return null
 
   let fileUrl: string
@@ -805,6 +809,7 @@ export async function convertOfficeToHtml(filePath: string, basePaths?: string[]
 
   try {
     const st = statSync(safePath)
+    if (!st.isFile()) throw new NotRegularFileError()
     if (st.size > MAX_FILE_SIZE) return null
 
     const ext = extname(safePath).toLowerCase()

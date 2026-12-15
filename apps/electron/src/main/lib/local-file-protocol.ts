@@ -102,5 +102,8 @@ export function handlePromaFileRequest(request: Request): Promise<Response> | Re
     return new Response('Not Found', { status: 404 })
   }
 
+  try {
+    if (!statSync(target).isFile()) return new Response('不是普通文件，无法读取', { status: 400 })
+  } catch { return new Response('Not Found', { status: 404 }) }
   return net.fetch(pathToFileURL(target).toString())
 }

@@ -1,3 +1,4 @@
+import { readRegularFileSync as readFileSync } from './personal-safe-file-read'
 /**
  * 附件存储服务
  *
@@ -10,7 +11,7 @@
  * - 文件选择对话框：Electron dialog → 小文件读取为 base64，大文件返回本地路径引用
  */
 
-import { readFileSync, writeFileSync, unlinkSync, existsSync, rmSync, statSync } from 'node:fs'
+import { writeFileSync, unlinkSync, existsSync, rmSync, statSync } from 'node:fs'
 import { extname, basename, join, isAbsolute, normalize } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { dialog, BrowserWindow } from 'electron'
