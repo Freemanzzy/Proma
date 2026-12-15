@@ -2965,3 +2965,11 @@
 - 合并 `fix/fifo-sync-open-20261215`（073b4df7、dbb515b4），GPT-6.1 Sol 实现。dev 实证 4 条阻塞读链（diff 无 Git/Git-root、untracked、file:resolve-and-read、file:read-binary-base64），自动触发链为 `WORKSPACE_FILES_CHANGED → useGlobalAgentListeners 文件变更收集 → resolveAndReadFile`。新增 `personal-safe-file-read.ts`（stat → O_NONBLOCK open → fstat isFile），全量梳理 105 个同步读取调用并分类替换；Web Remote upgrade/认证空窗挂 socket error 监听（ECONNRESET 记 WARN）。
 - Codex 首审 1×P2（普通 diff 模式未展示特殊文件错误、首次失败被当空 diff 关闭）已修；复审无发现。父会话复跑 helper 测试 23 pass、合并后全量 1445 pass / 0 fail。
 - 实测：`desktop:fifo` 25 项检查通过，保留 FIFO 60 秒主进程 82 次心跳 200。
+
+## 2026-12-15: 安装 3a8ad316（FIFO 同步读取修复，Claude Code）
+
+- 用户在场要求立即安装（21:03–21:31，窗口外例外；原定 12-16 01:10 已取消）。装前复核全部通过：marker=HEAD=origin=3a8ad316、签名 leaf d993d52c、无 app-update.yml、Electron 43.8.13、1445 pass / 0 fail、asar 计数与申请一致。
+- `install-update.sh --pause-launch-agents` EXIT=0：仅暂停/恢复 `cool.proma.ops-dashboard`，`com.noir.assistant` resident，未出现 `com.rockmount.*`；BACKUP VERIFY PASS 896,973 条目（复制约 9 分钟），SNAPSHOT MATCH；cbb00d29 移入废纸篓，previous=5ff3b910；钥匙串弹窗 1 次。
+- 健康检查：启动 FATAL/ERROR 0，`scheduler-start enabledTasks=19` 紧跟 `web-remote-start`；任务 54 个 ID、lastSessionId、active、workspaceId 全部不变；会话 2435；routing true；confined bot-1、bot；仅 127.0.0.1:17888。归档 20261213-200943-42148 复核 SNAPSHOT MATCH。
+- 发现：装后 2.5 分钟 1 条 `[ERROR] NotRegularFileError`（`file:resolve-and-read`），由会话消息中的**目录**路径触发；新版对目录也抛错并记 ERROR，旧版静默返回 null。普通文件不受影响，未回滚；建议目录恢复返回 null、仅特殊文件抛错。
+- FIFO 实机验收（申请第 4 步）待用户同意。结果：`handoff/install-result-2026-12-15.md`。
