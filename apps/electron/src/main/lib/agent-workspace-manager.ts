@@ -1,3 +1,4 @@
+import { readRegularFile as readFileAsync, readRegularFileSync as readFileSync, openRegularFileSync } from './personal-safe-file-read'
 /**
  * Agent 工作区管理器
  *
@@ -6,8 +7,8 @@
  * - 工作区目录：~/.proma/agent-workspaces/{slug}/（Agent 的 cwd）
  */
 
-import { readFileSync, writeFileSync, existsSync, readdirSync, cpSync, mkdirSync, statSync, lstatSync, openSync, readSync, closeSync, realpathSync } from 'node:fs'
-import { cp as cpAsync, readFile as readFileAsync, realpath as realpathAsync, writeFile as writeFileAsync } from 'node:fs/promises'
+import { writeFileSync, existsSync, readdirSync, cpSync, mkdirSync, statSync, lstatSync, readSync, closeSync, realpathSync } from 'node:fs'
+import { cp as cpAsync, realpath as realpathAsync, writeFile as writeFileAsync } from 'node:fs/promises'
 import type { Dirent } from 'node:fs'
 import { revokeConfinedOriginsForWorkspace } from './agent-session-manager'
 import { writeExistingSkillFile } from './skill-file-write'
@@ -1698,7 +1699,7 @@ function isLikelyBinaryFile(absPath: string, size: number): boolean {
   if (size === 0) return false
   let fd: number | undefined
   try {
-    fd = openSync(absPath, 'r')
+    fd = openRegularFileSync(absPath)
     const buf = Buffer.alloc(Math.min(size, 8192))
     const n = readSync(fd, buf, 0, buf.length, 0)
     return buf.subarray(0, n).includes(0)

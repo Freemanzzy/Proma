@@ -1089,7 +1089,11 @@ export function useGlobalAgentListeners(): void {
             ?? String(streamingStates.get(sessionId)?.startedAt ?? Date.now())
           for (const changedPath of uniquelyMatchingPaths) {
             // watcher 现在也会携带删除/目录路径；这些不应进入会话的文件改动记录。
-            const existingFile = await window.electronAPI.resolveAndReadFile(changedPath, { sessionId, unrestricted: true })
+            const existingFile = await window.electronAPI.resolveAndReadFile(changedPath, { sessionId, unrestricted: true }).catch((error) => {
+              // A special entry must not abort processing ordinary files in the same watcher batch.
+              if (String(error).includes('不是普通文件，无法读取')) return null
+              throw error
+            })
             if (!existingFile) {
               // 文件已不存在：反向清理该会话的文件改动记录，避免「先创建再删除」的
               // 残留条目一直留在改动面板中。

@@ -1,3 +1,4 @@
+import { readRegularFileSync as readFileSync } from './personal-safe-file-read'
 import { createHash, randomUUID } from 'node:crypto'
 import {
   closeSync,
@@ -6,7 +7,6 @@ import {
   mkdirSync,
   openSync,
   readdirSync,
-  readFileSync,
   realpathSync,
   renameSync,
   statSync,

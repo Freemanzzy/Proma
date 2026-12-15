@@ -143,7 +143,15 @@ export class WebRemoteServer {
         concurrencyLimit: 2,
       },
     })
-    this.httpServer.on('upgrade', (req, socket, head) => { void this.handleUpgrade(req, socket, head) })
+    this.httpServer.on('upgrade', (req, socket, head) => {
+      socket.on('error', (error: NodeJS.ErrnoException) => {
+        console.warn('[Web Remote] upgrade socket error:', error.code || 'UNKNOWN')
+      })
+      void this.handleUpgrade(req, socket, head).catch((error: NodeJS.ErrnoException) => {
+        console.warn('[Web Remote] upgrade rejected:', error.code || 'UNKNOWN')
+        socket.destroy()
+      })
+    })
     this.wsServer.on('connection', (ws: WebSocket, req: IncomingMessage) => this.handleWebSocket(ws, req))
   }
 
@@ -681,12 +689,18 @@ export class WebRemoteServer {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1')
     if (url.pathname !== '/api/stream' && url.pathname !== '/api/ipc') { sendUpgradeError(socket, 404, 'Not Found'); return }
     if (!await this.authenticate(req, true)) { sendUpgradeError(socket, 401, 'Unauthorized'); return }
+    if (socket.destroyed) return
     this.wsServer.handleUpgrade(req, socket, head, (ws: WebSocket) => this.wsServer.emit('connection', ws, req))
   }
 
   private async handleWebSocket(ws: WebSocket, req: IncomingMessage): Promise<void> {
+    // Authentication yields; a peer may reset the socket before bookkeeping exists.
+    ws.on('error', (error: NodeJS.ErrnoException) => {
+      console.warn('[Web Remote] websocket error:', error.code || 'UNKNOWN')
+    })
     const auth = await this.authenticate(req, true)
     if (!auth) { ws.close(1008, 'unauthorized'); return }
+    if (ws.readyState !== WebSocket.OPEN) return
     const device = { id: auth.deviceId }
     ;(ws as WebSocket & { webRemoteDeviceId?: string }).webRemoteDeviceId = device.id
     const requestUrl = new URL(req.url ?? '/', 'http://127.0.0.1')

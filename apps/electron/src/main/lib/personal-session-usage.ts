@@ -5,7 +5,8 @@
  * 读取方式：按会话缓存字节偏移，异步分块只读新增部分；只缓冲以 `{"type":"assistant"`
  * 开头的行，其余行（含 base64 图片等超大 user/tool 行）逐块跳过，内存占用与文件大小无关。
  */
-import { open, stat } from 'node:fs/promises'
+import { stat } from 'node:fs/promises'
+import { openRegularFile } from './personal-safe-file-read'
 import { inferContextWindow } from '@proma/shared'
 import { getAgentSessionMessagesPath, getAgentSessionsIndexPath } from './config-paths'
 
@@ -143,7 +144,7 @@ function touch(sessionId: string, state: FileState): void {
 
 async function readRecords(sessionId: string, filePath: string): Promise<RequestRecord[]> {
   let handle
-  try { handle = await open(filePath, 'r') } catch { states.delete(sessionId); return [] }
+  try { handle = await openRegularFile(filePath) } catch { states.delete(sessionId); return [] }
   try {
     const info = await handle.stat()
     const identity = `${info.dev}:${info.ino}`
@@ -179,7 +180,7 @@ async function childSessionIds(sessionId: string, indexPath: string): Promise<st
     const info = await stat(indexPath)
     const key = `${indexPath}:${info.size}:${info.mtimeMs}`
     if (indexCache?.key !== key) {
-      const handle = await open(indexPath, 'r')
+      const handle = await openRegularFile(indexPath)
       let text: string
       try { text = await handle.readFile({ encoding: 'utf8' }) } finally { await handle.close() }
       const parsed = JSON.parse(text)

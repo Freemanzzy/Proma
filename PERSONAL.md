@@ -10,6 +10,8 @@
 
 ## 与上游的差异
 
+- 特殊文件防阻塞（2026-12-15，功能分支）：主进程读取工作区、会话与附加目录用户文件时，经 `personal-safe-file-read.ts` 非阻塞打开并校验打开后的普通文件类型；保留符号链接跟随。预览、diff、附件、文档、Skill/指令、Vault 与会话历史接入；特殊文件返回明确错误。renderer 的 `personal-diff-display.ts` 统一错误展示与空 diff 关闭判定（读取失败不关闭，恢复普通文件后恢复 diff）。fixture 桌面回归 `desktop:fifo`，详见 changelog 同日记录。
+
 - 离线批量整理工作区：版本化计划 JSON、默认只读预览、退出应用后备份执行，迁移委派会话树/定时任务历史与飞书绑定；实现独立于上游 manager，操作与回滚见 [`workspace-reorg.md`](./docs/personal/workspace-reorg.md)。
 - 桌面输入框会话用量指示器。
 - 跨工作区记忆路由与搬移建议（默认关闭，2026-12-07 功能分支）：静态会话目录、按需只读 `workspace_memory`、已有/新项目的用户确认搬移横幅与持久化决定；排除 confined，手机按源/目标/委派子树授权。配置与安全边界见 [`workspace-routing.md`](./docs/personal/workspace-routing.md)。

@@ -113,7 +113,7 @@ async function resolveAuthorizedImagePath(imagePath: string, allowedRoots: strin
     if (!pathStats.isFile()) {
       return failure('VISION_FILE_NOT_AUTHORIZED', '视觉助手只能读取常规图片文件。')
     }
-    descriptor = openSync(resolvedPath, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW)
+    descriptor = openSync(resolvedPath, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK)
     const openedStats = fstatSync(descriptor)
     if (!openedStats.isFile() || openedStats.dev !== pathStats.dev || openedStats.ino !== pathStats.ino) {
       return failure('VISION_FILE_NOT_AUTHORIZED', '图片在读取期间发生变化，未发送给视觉模型。')

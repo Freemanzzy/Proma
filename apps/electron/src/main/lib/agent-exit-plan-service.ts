@@ -1,3 +1,4 @@
+import { readRegularFileSync as readFileSync } from './personal-safe-file-read'
 /**
  * Agent ExitPlanMode 计划审批服务
  *
@@ -11,7 +12,7 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto'
-import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { lstatSync, realpathSync, statSync } from 'node:fs'
 import { basename, extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import type {
   ExitPlanModeRequest,

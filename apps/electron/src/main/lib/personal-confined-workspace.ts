@@ -1,5 +1,5 @@
+import { readRegularFileSync as readFileSync } from './personal-safe-file-read'
 import type { ExtensionFactory } from '@earendil-works/pi-coding-agent'
-import { readFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { absolutePathWithinRoots, normalizePiPath, pathWithinRoot, piPathWithinRoots, realPathThroughParent, resolvePiPath, resolvePiReadPath } from './personal-confined-paths'

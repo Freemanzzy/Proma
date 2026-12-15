@@ -1,3 +1,4 @@
+import { readRegularFileSync as readFileSync, createRegularFileReadStream } from './personal-safe-file-read'
 /**
  * 对话管理器
  *
@@ -6,7 +7,7 @@
  * - 消息存储：~/.proma/conversations/{id}.jsonl（JSONL 格式，逐行追加）
  */
 
-import { readFileSync, writeFileSync, appendFileSync, existsSync, unlinkSync, createReadStream } from 'node:fs'
+import { writeFileSync, appendFileSync, existsSync, unlinkSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import { writeJsonFileAtomic, readJsonFileSafe } from './safe-file'
@@ -211,7 +212,7 @@ export async function getConversationMessagesAround(
   const beforeLimit = Math.floor((safeWindowSize - 1) / 2)
   const afterLimit = safeWindowSize - beforeLimit - 1
 
-  const stream = createReadStream(filePath, { encoding: 'utf-8' })
+  const stream = await createRegularFileReadStream(filePath, { encoding: 'utf-8' })
   const rl = createInterface({ input: stream, crlfDelay: Infinity })
   const before: ChatMessage[] = []
   const messages: ChatMessage[] = []
@@ -628,7 +629,7 @@ async function buildConversationSearchIndex(
   fileSize: number,
   modifiedAt: number,
 ): Promise<ConversationSearchIndex> {
-  const stream = createReadStream(filePath, { encoding: 'utf-8' })
+  const stream = await createRegularFileReadStream(filePath, { encoding: 'utf-8' })
   const rl = createInterface({ input: stream, crlfDelay: Infinity })
   const hits: IndexedConversationSearchHit[] = []
   let characterCount = 0
@@ -673,7 +674,7 @@ async function findMatchesInJsonl(
   query: string,
   maxResults: number,
 ): Promise<ConversationSearchHit[]> {
-  const stream = createReadStream(filePath, { encoding: 'utf-8' })
+  const stream = await createRegularFileReadStream(filePath, { encoding: 'utf-8' })
   const rl = createInterface({ input: stream, crlfDelay: Infinity })
   const hits: ConversationSearchHit[] = []
 

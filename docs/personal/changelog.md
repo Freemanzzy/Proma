@@ -2934,3 +2934,27 @@
   - 引擎仓库 `proma-feishu`：3 处本机会话工作台路径更新，`97768a6`，已推送 `origin/main`（Mac mini 部署不受影响）。
   - 21 个已停用 plist 移到 `~/Library/LaunchAgents-disabled/rockmount-20261214/`（未删除，未加载）。
 - 各文件改前备份为 `*.bak-20261214-rockmount`；整理工具备份 `~/.proma/backups/workspace-reorg-2026-12-14T00-12-47-204Z-bV6dpQ/`。
+
+
+## 2026-12-15: 修复 FIFO 用户文件同步打开导致主进程卡死
+
+- fixture 开发实例临时包装同步 fs API，捕获 `getDiffContents`、`getUntrackedContent`、`resolveAndReadFile` 与 `file:read-binary-base64` 的实际读取栈；临时探针不入库。旧版四条读取链在有超时的子进程中均超时，修复后立即返回明确的“不是普通文件，无法读取”。原正式故障没有可解析 JS 栈，不能断言当时只有某一条 IPC 触发。
+- 进一步自动触发实证：fixture 只合成 renderer 运行态（不请求模型），新建 FIFO 后、任何显式读取 IPC 前，记录到 `WORKSPACE_FILES_CHANGED → useGlobalAgentListeners → file:resolve-and-read → resolveAndReadFile` 的实际调用；定位到运行中会话的文件变更收集入口。该 watcher 逐文件跳过特殊对象，避免中断同批普通文件记录；diff 静默刷新也显示特殊文件错误，并在恢复普通文件后清除原因。
+- 新模块 `personal-safe-file-read.ts` 先排除特殊文件，再以 `O_NONBLOCK` 打开、`fstat` 检查最终对象，从同一 fd 读取并关闭。保留既有符号链接跟随策略；原先已有 `O_NOFOLLOW` 的视觉读取、Git 行数统计仍保持原策略并补 `O_NONBLOCK`。
+- 最小接入：文件预览、binary/attached IPC、附件服务、文档解析（含给 mammoth/word-extractor 传 Buffer 避免库重新打开路径）、diff、Skill/指令/计划、Vault/草稿迁移、Agent/Chat 历史与搜索；保留有界历史读取。文件树和 @ 搜索仍可显示特殊文件，实际读取拒绝；DiffTabContent 显示错误原因。local-file 协议目录资源追加最终普通文件检查。
+- 核对基线主进程全部同步读取：AST 105 个 readFileSync/openSync/copyFileSync 实际调用（排除测试/fixture；交接中的 116 为不同搜索口径，不能当成 116 条真实读取链）。保留的调用属于自身配置/索引、前端静态资源、写入型 open、现有可信文件 helper，或未被主进程导入的离线整理 CLI。完整逐文件分类与证据在执行交付报告。
+- ECONNRESET：FATAL 记录来自 `personal-main-log.ts` 的 uncaughtExceptionMonitor。Web Remote 的 HTTP upgrade 与 WebSocket 二次认证 await 前有缺 error listener 的空窗，已在其入口加局部 WARN listener，并在认证结束后拒绝已关闭连接；没有全局降低未捕获异常级别。两项确定性回归覆盖认证挂起时的 ECONNRESET、WARN 与服务继续响应。旧日志不足以证明历史异常来自哪一个 socket。
+- 验证：基线 1411 pass / 0 fail；修复后 `env -u PROMA_DEV_DATA_DIR_NAME bun test` 1436 pass / 0 fail（新增 25），typecheck 通过，main/preload/web-preload/renderer 构建通过。文件 helper 的 FIFO、符号链接 FIFO 与 stat→open 替换竞态均在 1 秒超时的子进程中跑。
+- fixture 实测：`PROMA_DEV_DATA_DIR_NAME=.proma-dev-fixture`，经 mobile-preview 启停，`desktop:fifo` 实际点击桌面文件树、打开改动面板、调用预览/diff/base64/附件/搜索；三种特殊路径读取均小于 1 秒，连续一分钟心跳正常，无新增页面异常。fixture FIFO 已清理，开发实例和临时 Serve 已停止，正式实例未改动。
+- 复跑：先构建 renderer/web-preload，设置 fixture 数据目录、独立 PID 文件、显式 dev CDP 端口，再 `mobile-preview.sh start` → `test desktop:fifo` → `stop`。仅合成 fixture，不请求模型。
+- 限制：普通大文件同步读取性能不是本次范围；外部 OfficeCLI/Chromium file 协议会重新打开已校验的路径，前置类型检查可拒绝现存 FIFO，但外部重开路径的细粒度替换竞态不由本 helper 覆盖。自身固定配置/索引与第三方 SDK 内部读取不全面改写。本分支不合并、不推送、不打包；Codex 审查与最终验收由父会话完成。
+- SSOT 同步：本节追加、PERSONAL.md 与上游差异新增一行；不变更版本号、数据格式、安全授权或生产配置。
+
+
+## 2026-12-15: Codex P2 修复——普通 diff 的特殊文件错误展示与关闭判定
+
+- 采纳父会话核实的唯一 P2：第一轮在 diff 静默刷新时虽设置 `unsupportedPreviewReason`，但普通 diff 分支没有渲染该状态；首次读取失败的空内容还可能触发 `onEmptyDiff` 关闭面板。更正上一节“diff 静默刷新显示错误”的表述：此前仅设置状态，本轮完成展示与关闭行为。
+- 新增个人版纯函数 `renderer/lib/personal-diff-display.ts`，统一 loading / unsupported / preview / diff 渲染决策，以及成功空 diff 才可关闭的判定；DiffTabContent 以该决策让错误卡片优先于普通 diff，不显示旧 diff，并阻止错误状态按空内容自动关闭。沿用已有成功读取时的错误清除，恢复普通文件后重新显示 diff；成功且内容一致时仍保持原有自动关闭行为。
+- 9 项纯函数回归覆盖已打开 diff 替换为 FIFO、初次读取失败、相同的旧内容、恢复普通文件、成功空 diff、loading、纯预览和 Office 预览。相关测试合计 32 pass / 0 fail（含 helper 23 项）；全量 `env -u PROMA_DEV_DATA_DIR_NAME bun test` 1445 pass / 0 fail，177 files、6059 expect（上一轮 1436，新增 9）。
+- `desktop:fifo` 新增三项真实桌面回归：普通 diff 已显示内容 → 文件替换为 FIFO 并静默刷新 → 错误可见且 Tab/面板保留；恢复普通文件 → 错误清除、新内容 diff 可见；初次打开特殊文件 diff → 错误保留而不按空 diff 关闭。fixture 实测通过，无新增页面异常，主进程心跳正常；结束 stop 并清理所有 fixture FIFO。
+- 验证：typecheck、build:renderer、build:web-preload、harness JS 语法和 git diff --check 通过。SSOT：本节末尾追加，PERSONAL.md 对应差异补充纯函数入口；外部交付报告末尾追加“第二轮”。不改版本、数据格式、主进程读取策略或授权；不推送、不合并、不打包。

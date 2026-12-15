@@ -13,6 +13,7 @@ import { File as PierreFile } from '@pierre/diffs/react'
 import { toast } from 'sonner'
 import type { FilePreviewMetadata } from '@proma/shared'
 import { cn } from '@/lib/utils'
+import { resolveDiffDisplay } from '@/lib/personal-diff-display'
 import {
   agentDiffPanelTabAtom,
   agentDiffViewModeAtom,
@@ -954,8 +955,11 @@ export function DiffTabContent({ filePath, dirPath, sessionId, gitRoot, previewO
         if (previewOnly && !MD_EXTS.has(ext) && content) {
           if (!cancelled) setLoading(false)
         }
-      } catch {
-        // 加载失败静默处理
+      } catch (error) {
+        if (!cancelled && String(error).includes('不是普通文件，无法读取')) {
+          setUnsupportedPreviewReason('不是普通文件，无法读取')
+        }
+        // 其他加载失败保持原有静默处理
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -983,6 +987,7 @@ export function DiffTabContent({ filePath, dirPath, sessionId, gitRoot, previewO
       try {
         const result = await window.electronAPI.getDiffContents({ dirPath, filePath, gitRoot, sessionId })
         if (cancelled || !result) return
+        setUnsupportedPreviewReason('')
         const newC = result.newContent ?? ''
         const oldC = result.oldContent ?? ''
         // 用新 refreshVersion 写入缓存，让后续切走再切回来能命中
@@ -992,13 +997,17 @@ export function DiffTabContent({ filePath, dirPath, sessionId, gitRoot, previewO
         lastOldContentRef.current = oldC
         setNewContent(newC)
         setOldContent(oldC)
-      } catch {
-        // ignore
+      } catch (error) {
+        if (!cancelled && String(error).includes('不是普通文件，无法读取')) {
+          setUnsupportedPreviewReason('不是普通文件，无法读取')
+        }
       }
     }
     refresh()
     return () => { cancelled = true }
   }, [refreshVersion, previewOnly, filePath, dirPath, gitRoot, sessionId, getContentCacheKey])
+
+  const diffDisplay = resolveDiffDisplay({ loading, previewOnly: Boolean(previewOnly), isOfficePreview, unsupportedPreviewReason, oldContent, newContent })
 
   // diff 模式：内容加载完成后若新旧一致（无差异），通知父组件关闭预览面板
   const emptyDiffFiredRef = React.useRef(false)
@@ -1006,12 +1015,10 @@ export function DiffTabContent({ filePath, dirPath, sessionId, gitRoot, previewO
     emptyDiffFiredRef.current = false
   }, [filePath, sessionId])
   React.useEffect(() => {
-    if (previewOnly || isOfficePreview || loading || emptyDiffFiredRef.current) return
-    if (oldContent === newContent) {
-      emptyDiffFiredRef.current = true
-      onEmptyDiff?.()
-    }
-  }, [previewOnly, isOfficePreview, loading, oldContent, newContent, onEmptyDiff])
+    if (!diffDisplay.shouldCloseEmptyDiff || emptyDiffFiredRef.current) return
+    emptyDiffFiredRef.current = true
+    onEmptyDiff?.()
+  }, [diffDisplay.shouldCloseEmptyDiff, onEmptyDiff, filePath, sessionId])
 
   // previewOnly 模式：加载完成后若内容无法预览，弹 Toast 通知用户
   const toastedPreviewFailRef = React.useRef('')
@@ -1875,17 +1882,17 @@ export function DiffTabContent({ filePath, dirPath, sessionId, gitRoot, previewO
             isOfficePreview ? 'overflow-hidden' : 'overflow-auto',
           )}
         >
-          {loading ? (
+          {diffDisplay.view === 'loading' ? (
             <div className="flex items-center justify-center h-full text-muted-foreground text-[12px]">加载中...</div>
-          ) : (previewOnly || isOfficePreview) ? (
-            unsupportedPreviewReason ? (
-              <UnsupportedFilePreview
-                filePath={previewTargetPath}
-                access={fileAccess}
-                reason={unsupportedPreviewReason}
-                metadata={previewMetadata}
-              />
-            ) : isPdf ? (
+          ) : diffDisplay.view === 'unsupported' ? (
+            <UnsupportedFilePreview
+              filePath={previewTargetPath}
+              access={fileAccess}
+              reason={unsupportedPreviewReason}
+              metadata={previewMetadata}
+            />
+          ) : diffDisplay.view === 'preview' ? (
+            isPdf ? (
               isWebRemote ? (
                 <React.Suspense fallback={<div className="flex h-full items-center justify-center text-xs text-muted-foreground" role="status">正在加载 PDF 预览…</div>}>
                   <LazyWebRemotePdfPreview filePath={filePath} fileAccess={fileAccess} />

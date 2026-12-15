@@ -1,4 +1,5 @@
-import { closeSync, openSync, readSync, statSync } from 'node:fs'
+import { openRegularFileSync } from './personal-safe-file-read'
+import { closeSync, readSync, statSync } from 'node:fs'
 import type { SDKMessage } from '@proma/shared'
 import { getWebRemoteHistoryTurnStartIndices } from './web-remote/full-ui/sdk-history-window'
 
@@ -42,7 +43,7 @@ function getLineRanges(filePath: string, size: number, mtimeMs: number): Array<[
   }
 
   const ranges: Array<[number, number]> = []
-  const fd = openSync(filePath, 'r')
+  const fd = openRegularFileSync(filePath)
   const chunk = Buffer.allocUnsafe(1024 * 1024)
   let position = 0
   let lineStart = 0
@@ -154,7 +155,7 @@ export function readAgentSessionSDKMessagesWindowFromFile<T = SDKMessage>(
   const total = ranges.length
   const budget = Number.isFinite(options.budgetBytes) ? Math.max(1, Math.floor(options.budgetBytes!)) : DEFAULT_HISTORY_BUDGET_BYTES
   const endIndex = Math.max(0, Math.min(total, Math.floor(options.endIndex ?? total)))
-  const fd = openSync(filePath, 'r')
+  const fd = openRegularFileSync(filePath)
   try {
     if (options.startIndex !== undefined) {
       const startIndex = Math.max(0, Math.min(endIndex, Math.floor(options.startIndex)))

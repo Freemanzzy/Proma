@@ -450,3 +450,65 @@ describe('WebRemoteServer loopback integration', () => {
     else process.env.PROMA_WEB_REMOTE = old
   })
 })
+
+// An upgraded HTTP socket loses HTTP's error listener before async auth finishes.
+// The reset must be handled here, not relabelled globally in uncaughtExceptionMonitor.
+test('upgrade ECONNRESET during pending authentication logs WARN and keeps HTTP responsive', async () => {
+  const target = server as unknown as { authenticate: (...args: unknown[]) => Promise<unknown> }
+  const authenticate = target.authenticate
+  let release!: () => void
+  let upgraded!: (socket: import('node:net').Socket) => void
+  const socketPromise = new Promise<import('node:net').Socket>(resolve => { upgraded = resolve })
+  const gate = new Promise<void>(resolve => { release = resolve })
+  target.authenticate = async (...args) => { await gate; return authenticate.apply(server, args as never) }
+  const warnings: unknown[][] = []
+  const warn = console.warn
+  console.warn = (...args) => { warnings.push(args) }
+  const onUpgrade = (_req: unknown, socket: import('node:net').Socket) => upgraded(socket)
+  server.httpServer.once('upgrade', onUpgrade)
+  const client = connect({ port, host: 'localhost', family: 4 })
+  client.on('error', () => {})
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await new Promise<void>((resolve, reject) => { client.once('connect', resolve); client.once('error', reject) })
+    client.write('GET /api/ipc HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n')
+    const socket = await Promise.race([socketPromise, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(Error('upgrade timeout')), 1000) })])
+    const error = Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })
+    expect(() => socket.emit('error', error)).not.toThrow()
+    expect(warnings).toContainEqual(['[Web Remote] upgrade socket error:', 'ECONNRESET'])
+    socket.destroy()
+    release()
+    // The no-cookie request is rejected; it must not leave a server stuck in auth.
+    target.authenticate = authenticate
+    const response = await fetch(`http://localhost:${port}/`, { signal: AbortSignal.timeout(1000) })
+    expect(response.status).toBe(200)
+  } finally {
+    if (timer) clearTimeout(timer)
+    release(); target.authenticate = authenticate; console.warn = warn; client.destroy()
+    server.httpServer.off('upgrade', onUpgrade)
+  }
+}, 3000)
+
+test('websocket ECONNRESET before auth resolves is handled without registering a dead connection', async () => {
+  const { EventEmitter } = await import('node:events')
+  const target = server as unknown as {
+    authenticate: (...args: unknown[]) => Promise<unknown>
+    handleWebSocket: (ws: WebSocket, req: unknown) => Promise<void>
+    connections: Map<WebSocket, unknown>
+  }
+  const authenticate = target.authenticate
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  target.authenticate = async () => { await gate; return { deviceId: 'disconnected-test' } }
+  const ws = Object.assign(new EventEmitter(), { readyState: 3 /* CLOSED */ })
+  const warnings: unknown[][] = []; const warn = console.warn
+  console.warn = (...args) => { warnings.push(args) }
+  const before = target.connections.size
+  try {
+    const pending = target.handleWebSocket(ws as unknown as WebSocket, { url: '/api/ipc' })
+    expect(() => ws.emit('error', Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }))).not.toThrow()
+    release(); await pending
+    expect(warnings).toContainEqual(['[Web Remote] websocket error:', 'ECONNRESET'])
+    expect(target.connections.size).toBe(before)
+  } finally { release(); target.authenticate = authenticate; console.warn = warn }
+}, 1000)
