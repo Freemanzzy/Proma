@@ -3027,3 +3027,11 @@
 - 相关测试16 pass；新增1个 Windows 测试（大小写盘符、空格/中文、query/fragment、Unix非前缀不改、远程拒绝），原链接/剪贴板测试改为保留全部 href。最终串行全量 **1472 pass / 0 fail，179 files，6402 expect**。所有包 typecheck、main/preload/web-preload/renderer 四项构建通过，仅既有 chunk-size 提示。
 - fixture `desktop:link-dir` 11/11、`iphone:link-dir` 8/8：docs.rs/bun.sh/get.md 及不存在的 install-result-x.md 点击仍为外链；存在的 PERSONAL.md 为本地 chip。Electron 实际富文本粘贴保存全部6个源 href（含文件名/域名候选），HTTPS 未被推断 HTTP 覆盖。所有外链调用只在测试页截获，不实际访问网站；file URL 四类预览、未授权/远程降级及目录验证仍通过，新增 main ERROR/FATAL 0、action 运行时异常0。
 - 开发实例已 stop，临时 Serve、设备和 Chrome/profile已清理。本轮未改 main/IPC/权限、依赖、版本、数据格式或生产数据。SSOT 更新候选与粘贴策略，本 changelog 末尾追加；父会话继续负责 Codex 复审、合并与打包。
+
+## 2026-12-17: 第四轮（父会话小修）— file URL 字面路径与降级保留子节点
+
+Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复：
+
+- `FilePathChip`/`ResolvableFilePathChip` 新增 `literalPath`：`MarkdownLink` 对 `file://` URL 解码出的路径传 `literalPath`，跳过面向模型文本的 `trim()` 与 `:行:列` 剥离，避免 `report.md%3A2026` 之类合法文件名被改写成另一个文件。普通文本路径行为不变。
+- 本地链接无法解析、未授权或 href 被拒绝时，降级 `<span>` 保留原 Markdown 子节点（图片、加粗等），不再只保留纯文本；链接文字为空（如仅含图片）时 chip 不使用空 label。
+- 验证：typecheck 通过；全量 **1472 pass / 0 fail**；renderer/web-preload 重建后 fixture `desktop:link-dir` 11/11（带 dev CDP 端口）、`iphone:link-dir` 8/8；开发实例已 stop，端口无监听。

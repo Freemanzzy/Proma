@@ -555,7 +555,7 @@ const MarkdownLink = React.memo(function MarkdownLink({
   const contextBasePaths = pathResolutionContext?.basePaths
   const labelText = extractText(linkChildren)
   // Rejected/unsupported URLs must be text, not empty no-op anchors.
-  if (!href) return <span>{labelText}</span>
+  if (!href) return <span>{linkChildren}</span>
   const externalHref = href && /^https?:\/\//i.test(href) ? stripTrailingUrlPunctuation(href) : href
   const externalLink = (
     <a
@@ -580,7 +580,7 @@ const MarkdownLink = React.memo(function MarkdownLink({
     }
 
     const fileUrlPath = parseLocalFileUrl(href)
-    if (/^file:/i.test(href) && fileUrlPath === null) return <span>{labelText}</span>
+    if (/^file:/i.test(href) && fileUrlPath === null) return <span>{linkChildren}</span>
     const pseudoFilename = getFilenameFromPseudoUrl(href, labelText)
     const filePath = fileUrlPath ?? pseudoFilename ?? safeDecode(href)
     if (fileUrlPath || pseudoFilename || isLocalFileReference(filePath)) {
@@ -589,8 +589,9 @@ const MarkdownLink = React.memo(function MarkdownLink({
           filePath={filePath}
           basePaths={contextBasePaths}
           sessionId={pathResolutionContext?.sessionId}
-          label={labelText.trim() !== filePath ? labelText : undefined}
-          fallback={pseudoFilename ? externalLink : <span>{labelText}</span>}
+          label={labelText.trim() && labelText.trim() !== filePath ? labelText : undefined}
+          literalPath={fileUrlPath !== null}
+          fallback={pseudoFilename ? externalLink : <span>{linkChildren}</span>}
         />
       )
     }
