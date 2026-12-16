@@ -3,26 +3,38 @@
  * an early rejection; the descriptor check after O_NONBLOCK open is authoritative
  * even when an agent replaces the path between stat and open.
  */
-import { closeSync, constants, fchmodSync, fstatSync, openSync, readFileSync, statSync, writeFileSync, type PathLike } from 'node:fs'
+import { closeSync, constants, fchmodSync, fstatSync, openSync, readFileSync, statSync, writeFileSync, type Stats, type PathLike } from 'node:fs'
 import { open, stat, type FileHandle } from 'node:fs/promises'
 
 export class NotRegularFileError extends Error {
   readonly code = 'ERR_NOT_REGULAR_FILE'
-  constructor() {
+  readonly isDirectory: boolean
+  constructor(stat?: Pick<Stats, 'isDirectory'>) {
     super('不是普通文件，无法读取')
     this.name = 'NotRegularFileError'
+    this.isDirectory = stat?.isDirectory() ?? false
   }
 }
 export function isNotRegularFileError(error: unknown): boolean {
   return error instanceof NotRegularFileError || (error as { code?: string } | null)?.code === 'ERR_NOT_REGULAR_FILE'
 }
 
+/** Distinguish a benign preview directory from FIFO/socket/device failures, including fd races. */
+export function isDirectoryReadError(error: unknown): boolean {
+  return isNotRegularFileError(error) && (error as NotRegularFileError).isDirectory === true
+}
+export function isSpecialFileStat(stat: Pick<Stats, 'isFile' | 'isDirectory'>): boolean {
+  return !stat.isFile() && !stat.isDirectory()
+}
+
 export function openRegularFileSync(path: PathLike, flags = constants.O_RDONLY): number {
   // Avoid opening device drivers/sockets at all in the common case.
-  if (!statSync(path).isFile()) throw new NotRegularFileError()
+  const pathStat = statSync(path)
+  if (!pathStat.isFile()) throw new NotRegularFileError(pathStat)
   const fd = openSync(path, flags | constants.O_NONBLOCK)
   try {
-    if (!fstatSync(fd).isFile()) throw new NotRegularFileError()
+    const openedStat = fstatSync(fd)
+    if (!openedStat.isFile()) throw new NotRegularFileError(openedStat)
     return fd
   } catch (error) {
     closeSync(fd)
@@ -30,10 +42,12 @@ export function openRegularFileSync(path: PathLike, flags = constants.O_RDONLY):
   }
 }
 export async function openRegularFile(path: PathLike, flags = constants.O_RDONLY): Promise<FileHandle> {
-  if (!(await stat(path)).isFile()) throw new NotRegularFileError()
+  const pathStat = await stat(path)
+  if (!pathStat.isFile()) throw new NotRegularFileError(pathStat)
   const handle = await open(path, flags | constants.O_NONBLOCK)
   try {
-    if (!(await handle.stat()).isFile()) throw new NotRegularFileError()
+    const openedStat = await handle.stat()
+    if (!openedStat.isFile()) throw new NotRegularFileError(openedStat)
     return handle
   } catch (error) {
     await handle.close()

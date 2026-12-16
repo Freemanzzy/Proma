@@ -1,14 +1,23 @@
 // Run each potentially blocking operation in an externally timed process.
 import { mock } from 'bun:test'
 import { join, basename, dirname } from 'node:path'
-import { unlinkSync } from 'node:fs'
+import { unlinkSync, mkdirSync } from 'node:fs'
 import fs from 'node:fs'
 import fsPromises from 'node:fs/promises'
 const [mode, path] = process.argv.slice(2) as [string, string]
 mock.module('electron', () => ({ app: { isPackaged: false, getPath: () => dirname(path) }, dialog: {}, BrowserWindow: {} }))
 let value: unknown
 try {
-  if (mode.startsWith('race-')) {
+  if (mode === 'race-directory-preview') {
+    const originalStat = fs.statSync
+    let replaced = false
+    mock.module('node:fs', () => ({ ...fs, statSync: (p: any, ...args: any[]) => {
+      const st = (originalStat as any)(p, ...args)
+      if (p === path && !replaced) { replaced = true; unlinkSync(path); mkdirSync(path) }
+      return st
+    } }))
+    value = (await import('../file-preview-service')).resolveAndReadFile(path)
+  } else if (mode.startsWith('race-')) {
     // Deterministically swap a checked regular file for a FIFO before open.
     const originalStat = fs.statSync
     const originalAsyncStat = fsPromises.stat
@@ -17,6 +26,9 @@ try {
     else mock.module('node:fs/promises', () => ({ ...fsPromises, stat: async (p: any, ...args: any[]) => { const st = await (originalAsyncStat as any)(p, ...args); if (p === path) swap(); return st } }))
     const helper = await import('../personal-safe-file-read')
     value = mode === 'race-sync' ? helper.readRegularFileSync(path) : await helper.readRegularFile(path)
+  } else if (mode === 'pdf' || mode === 'office') {
+    const service = await import('../file-preview-service')
+    value = mode === 'pdf' ? await service.preparePdfPreview(path) : await service.convertOfficeToHtml(path)
   } else if (mode === 'preview') {
     value = (await import('../file-preview-service')).resolveAndReadFile(path)
   } else if (mode === 'diff' || mode === 'diff-git' || mode === 'untracked') {

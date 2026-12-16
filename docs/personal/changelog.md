@@ -2973,3 +2973,33 @@
 - 健康检查：启动 FATAL/ERROR 0，`scheduler-start enabledTasks=19` 紧跟 `web-remote-start`；任务 54 个 ID、lastSessionId、active、workspaceId 全部不变；会话 2435；routing true；confined bot-1、bot；仅 127.0.0.1:17888。归档 20261213-200943-42148 复核 SNAPSHOT MATCH。
 - 发现：装后 2.5 分钟 1 条 `[ERROR] NotRegularFileError`（`file:resolve-and-read`），由会话消息中的**目录**路径触发；新版对目录也抛错并记 ERROR，旧版静默返回 null。普通文件不受影响，未回滚；建议目录恢复返回 null、仅特殊文件抛错。
 - FIFO 实机验收（申请第 4 步）待用户同意。结果：`handoff/install-result-2026-12-15.md`。
+
+## 2026-12-17: 修正文件名伪链接、尾随全角标点与目录预览语义
+
+任务起于 2026-12-16 深夜，验证于次日完成（北京时间）。功能分支，尚未合并、打包或安装；基线 `300f71f8`。
+
+### 链接与粘贴
+
+- 新增 `renderer/lib/personal-link-heuristics.ts`：HTTP(S) 仅含主机名（可带根斜线）、无端口/用户信息/查询/片段，主机名后缀在常见文件扩展名常量中，且显示文本 trim 后与主机名大小写不敏感相同时，识别为文件名伪链接。保留原文件名大小写；不推断带路径或不同标签的真实链接。
+- `MarkdownLink` 复用既有 `ResolvableFilePathChip` 和会话授权上下文；找不到文件时为纯文本，不调用外部浏览器。无需改写历史会话数据。
+- 真实外链打开前剥离尾随全角标点及其百分号编码；显示文字保持原样，不解码或改写其他 URL 语法。
+- HTML 粘贴清除伪链接锚点、保留文字与嵌套格式；`htmlToMarkdown` 同样防护，纯文本模式继续直接插入原文。
+- 隔离实测发现 TipTap 的独立 `addPasteRules` 不受 `autolink:false/linkOnPaste:false` 控制，会重新链接文件名，并将真实 HTML 的 HTTPS 目标覆盖为推断出的 HTTP。新增 `personal-clipboard-link.ts`，仅跳过文件名伪链接和已有链接 mark，其余真实裸 URL/域名 paste rule 行为保留。
+- 上游接入：`message.tsx`、`rich-text-input.tsx`、`markdown-rich-text.ts`；手机 full-ui 直接复用同一组件，无新增 IPC/权限分级或平台特例。
+
+### 目录与特殊文件
+
+- `NotRegularFileError` 记录实际 stat/fstat 是否为目录，低层 reader 仍拒绝全部非普通文件，保留 `O_NONBLOCK`、打开后 fd 校验、符号链接跟随和出错关闭 fd。
+- `resolveAndReadFile`、`preparePdfPreview`、`convertOfficeToHtml`：目录（含指向目录的 symlink）返回 null；文本 stat/read 间换成目录也返回 null，不记录 ERROR。
+- 额外恢复 `getDiffContents` 的有 Git/无 Git 两条分支及 `getUntrackedContent` 的目录空内容语义。仅目录错误可吞；FIFO/socket/设备错误继续抛出。
+- Office 特殊文件错误不再进入会重新按路径打开的 fallback 解析器，以免拒绝后仍触发阻塞。
+- 已复核 12-15 FIFO 报告分类表中其他 helper 接入：其余原本即抛错、已有目录过滤，或保持原 catch/default，无额外“目录空值变抛错”入口。binary/attached/document 读取原本遇目录即失败，未把它们改成成功空值。
+
+### 验证与文档
+
+- 基线全量：1445 pass / 0 fail，177 files；最终 `env -u PROMA_DEV_DATA_DIR_NAME bun test`：**1465 pass / 0 fail，179 files，6361 expect**（新增20）；三个相关套件共43 pass。FIFO 测试使用1秒超时子进程，新增目录/symlink、普通文件、PDF/Office FIFO、stat/read 目录替换回归。
+- 所有包 typecheck、main/preload/web-preload/renderer 四项构建通过；既有 Vite chunk-size 提示保留。两个 harness JS 语法和 diff 格式检查通过。
+- 新增 fixture-only `personal-link-dir-suite.mjs`，接入 `mobile-harness` 的 `link-dir`；最终 desktop 7/7、iPhone 6/6。验证历史文件 chip/缺失文件纯文本、真实外链目标/尾随标点、实际文件预览点击、目录 IPC、纯文本粘贴，以及 Electron 富文本粘贴。外链调用在页面内截获，不实际访问网站；无模型请求。
+- 回归 desktop:fifo 25项通过，15次特殊文件内容读取均1–9 ms拒绝，82次心跳200；iPhone smoke 7/7（仅新建合成会话真实请求）、desktop quote 3/3。全部套件新增页面异常0。
+- 新链接/目录套件操作窗口内 main.log 新增 ERROR/FATAL 为0（FIFO 套件的预期拒绝错误不混入这一窗口）。临时设备撤销、Chrome/profile 清理；开发实例 stop，临时 Serve 关闭。
+- `PERSONAL.md` 增加差异说明；本记录 append-only。未改数据格式、应用版本、运行时依赖或 AGENTS.md。正式数据与已安装应用未写入；Codex 独立审查、合并与打包交父会话执行。

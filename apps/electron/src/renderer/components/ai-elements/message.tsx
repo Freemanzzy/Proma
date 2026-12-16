@@ -24,6 +24,7 @@ import remarkMath from 'remark-math'
 import rehypeKatex from 'rehype-katex'
 import { CalendarDays, ChevronDown, ChevronUp, Paperclip, FileText, ListTodo, Sparkles, Server, Download, MessageSquareText, Quote } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { getFilenameFromPseudoUrl, stripTrailingUrlPunctuation } from '@/lib/personal-link-heuristics'
 import { shouldInspectMermaidCodeBlock, shouldRenderMermaidCodeBlock } from '@/lib/mermaid-detection'
 import { normalizeLatexDelimiters } from '@/lib/normalize-latex'
 import { normalizeMalformedStrongDelimiters } from '@/lib/markdown-emphasis'
@@ -558,8 +559,9 @@ const MarkdownLink = React.memo(function MarkdownLink({
       return <MentionChip type={mentionMatch[1] as MentionType} value={mentionMatch[2] ?? ''} />
     }
 
-    const filePath = safeDecode(href)
-    if (isLocalFileReference(filePath)) {
+    const pseudoFilename = getFilenameFromPseudoUrl(href, extractText(linkChildren))
+    const filePath = pseudoFilename ?? safeDecode(href)
+    if (pseudoFilename || isLocalFileReference(filePath)) {
       return (
         <ResolvableFilePathChip
           filePath={filePath}
@@ -571,14 +573,15 @@ const MarkdownLink = React.memo(function MarkdownLink({
     }
   }
 
+  const externalHref = href && /^https?:\/\//i.test(href) ? stripTrailingUrlPunctuation(href) : href
   return (
     <a
       {...linkProps}
-      href={href}
+      href={externalHref}
       onClick={(e) => {
         e.preventDefault()
-        if (href && (href.startsWith('http://') || href.startsWith('https://'))) {
-          void window.electronAPI.openExternal(href)
+        if (externalHref && /^https?:\/\//i.test(externalHref)) {
+          void window.electronAPI.openExternal(externalHref)
         }
       }}
       title={href}

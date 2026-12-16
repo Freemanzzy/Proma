@@ -1,4 +1,4 @@
-import { isNotRegularFileError, readRegularFileSync as readFileSync } from './personal-safe-file-read'
+import { isDirectoryReadError, isNotRegularFileError, readRegularFileSync as readFileSync } from './personal-safe-file-read'
 /**
  * Git Diff 服务
  *
@@ -765,7 +765,7 @@ export async function getDiffContents(dirPath: string, filePath: string, gitRoot
           newContent = readFileSync(fullPath, 'utf-8')
         }
       } catch (error) {
-        if (isNotRegularFileError(error)) throw error
+        if (isNotRegularFileError(error) && !isDirectoryReadError(error)) throw error
         // 读取失败保持空字符串
       }
     }
@@ -802,7 +802,7 @@ export async function getDiffContents(dirPath: string, filePath: string, gitRoot
         newContent = readFileSync(fullPath, 'utf-8')
       }
     } catch (error) {
-      if (isNotRegularFileError(error)) throw error
+      if (isNotRegularFileError(error) && !isDirectoryReadError(error)) throw error
       // 读取失败保持空字符串
     }
   }
@@ -833,7 +833,7 @@ export async function getUntrackedContent(dirPath: string, filePath: string, git
     }
     return normalizeLineEndings(readFileSync(fullPath, 'utf-8'))
   } catch (error) {
-    if (isNotRegularFileError(error)) throw error
+    if (isNotRegularFileError(error) && !isDirectoryReadError(error)) throw error
     return ''
   }
 }

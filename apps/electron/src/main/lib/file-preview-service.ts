@@ -1,4 +1,4 @@
-import { NotRegularFileError, isNotRegularFileError, readRegularFileSync as readFileSync } from './personal-safe-file-read'
+import { NotRegularFileError, isDirectoryReadError, isSpecialFileStat, isNotRegularFileError, readRegularFileSync as readFileSync } from './personal-safe-file-read'
 /**
  * 文件预览服务 — 内联预览支持
  *
@@ -571,7 +571,8 @@ export function resolveAndReadFile(filePath: string, basePaths?: string[]): File
   if (!existsSync(safePath)) return null
   try {
     const st = statSync(safePath)
-    if (!st.isFile()) throw new NotRegularFileError()
+    if (st.isDirectory()) return null
+    if (isSpecialFileStat(st)) throw new NotRegularFileError(st)
     const metadata = {
       name: basename(safePath),
       extension: extname(safePath).toLowerCase(),
@@ -588,7 +589,7 @@ export function resolveAndReadFile(filePath: string, basePaths?: string[]): File
     }
     return { resolvedPath: safePath, content, isBinary: false, isTooLarge: false, metadata }
   } catch (error) {
-    if (isNotRegularFileError(error)) throw error
+    if (isNotRegularFileError(error) && !isDirectoryReadError(error)) throw error
     return null
   }
 }
@@ -604,7 +605,8 @@ export async function preparePdfPreview(filePath: string, basePaths?: string[]):
   const safePath = resolveTargetPath(filePath, basePaths)
   if (!existsSync(safePath)) return null
   const st = statSync(safePath)
-  if (!st.isFile()) throw new NotRegularFileError()
+  if (st.isDirectory()) return null
+  if (isSpecialFileStat(st)) throw new NotRegularFileError(st)
   if (st.size > MAX_FILE_SIZE) return null
 
   let fileUrl: string
@@ -809,7 +811,8 @@ export async function convertOfficeToHtml(filePath: string, basePaths?: string[]
 
   try {
     const st = statSync(safePath)
-    if (!st.isFile()) throw new NotRegularFileError()
+    if (st.isDirectory()) return null
+    if (isSpecialFileStat(st)) throw new NotRegularFileError(st)
     if (st.size > MAX_FILE_SIZE) return null
 
     const ext = extname(safePath).toLowerCase()
@@ -838,6 +841,9 @@ export async function convertOfficeToHtml(filePath: string, basePaths?: string[]
     }
     return null
   } catch (err) {
+    // Never feed a rejected FIFO/device to fallback parsers that re-open its path.
+    if (isDirectoryReadError(err)) return null
+    if (isNotRegularFileError(err)) throw err
     console.error('[file-preview] convertOfficeToHtml structured preview failed:', err)
     try {
       const officeParser = await import('officeparser')

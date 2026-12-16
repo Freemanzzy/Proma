@@ -22,12 +22,13 @@ import type { Transaction } from '@tiptap/pm/state'
 import StarterKit from '@tiptap/starter-kit'
 import Placeholder from '@tiptap/extension-placeholder'
 import Underline from '@tiptap/extension-underline'
-import Link from '@tiptap/extension-link'
+import { PersonalClipboardLink } from '@/lib/personal-clipboard-link'
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight'
 import Mention from '@tiptap/extension-mention'
 import { ChevronsDownUp, ChevronsUpDown } from 'lucide-react'
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
+import { stripPseudoFilenameLinksFromHtml } from '@/lib/personal-link-heuristics'
 import { lowlight } from '@/lib/lowlight'
 import {
   hasRichClipboardMarkup,
@@ -542,7 +543,7 @@ export const RichTextInput = forwardRef<RichTextInputHandle, RichTextInputProps>
       // 富文本模式下注册格式化扩展；纯文本模式下跳过
       ...(richTextEnabled ? [
         Underline,
-        Link.configure({
+        PersonalClipboardLink.configure({
           openOnClick: false,
           autolink: false,
           linkOnPaste: false,
@@ -754,6 +755,7 @@ export const RichTextInput = forwardRef<RichTextInputHandle, RichTextInputProps>
           return false
         },
       },
+      transformPastedHTML: stripPseudoFilenameLinksFromHtml,
       handlePaste: (view, event) => {
         // 拦截粘贴的文件（图片等）
         const clipboardItems = event.clipboardData?.files
@@ -788,7 +790,7 @@ export const RichTextInput = forwardRef<RichTextInputHandle, RichTextInputProps>
         // 预处理 HTML：将 <div> 替换为 <p>，避免 htmlToMarkdown 对 <div> 不分段导致换行丢失
         const text = html
           ? (htmlToMarkdown(
-              html
+              stripPseudoFilenameLinksFromHtml(html)
                 .replace(/<div\b[^>]*>/gi, '<p>')
                 .replace(/<\/div>/gi, '</p>')
             ).trim() || plainText)
