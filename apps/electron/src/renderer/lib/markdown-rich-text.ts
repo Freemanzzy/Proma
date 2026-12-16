@@ -1,5 +1,4 @@
 import MarkdownIt from 'markdown-it'
-import { getFilenameFromPseudoUrl } from './personal-link-heuristics'
 import { normalizeMalformedStrongDelimiters } from './markdown-emphasis'
 
 const VIDEO_EXT_RE = /\.(mp4|webm|ogg|ogv|mov|m4v)(?:[?#].*)?$/i
@@ -584,7 +583,6 @@ export function htmlToMarkdown(
       }
       case 'a': {
         const href = el.getAttribute('href') || ''
-        if (getFilenameFromPseudoUrl(href, el.textContent || '') !== null) return children
         return `[${children}](${escapeMarkdownLinkTarget(href)})`
       }
       case 'ul':

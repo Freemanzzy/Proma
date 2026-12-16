@@ -17,7 +17,8 @@ export function stripTrailingUrlPunctuation(href: string): string {
   return href.replace(trailingPunctuationPattern, '')
 }
 
-/** Return the original-cased filename, never a path, credentialed URL or real web link. */
+/** Return an original-cased local filename candidate. This is ambiguous with DNS names:
+ * only an authorized, existing local file may upgrade the link; otherwise keep its href. */
 export function getFilenameFromPseudoUrl(href: string, text: string): string | null {
   const match = /^https?:\/\/([^\s/?#:@\\%]+)\/?$/i.exec(href)
   if (!match) return null
@@ -31,20 +32,6 @@ export function getFilenameFromPseudoUrl(href: string, text: string): string | n
     new URL(href)
   } catch { return null }
   return label
-}
-
-/** TipTap's default HTML paste must see the cleaned anchors too, not only serialization. */
-export function stripPseudoFilenameLinksFromHtml(html: string): string {
-  const container = document.createElement('div')
-  container.innerHTML = html
-  let changed = false
-  for (const anchor of Array.from(container.querySelectorAll('a[href]'))) {
-    if (getFilenameFromPseudoUrl(anchor.getAttribute('href') ?? '', anchor.textContent ?? '') !== null) {
-      anchor.replaceWith(...Array.from(anchor.childNodes))
-      changed = true
-    }
-  }
-  return changed ? container.innerHTML : html
 }
 
 /** Parse only local file URL authorities. Decode the pathname exactly once;
@@ -61,6 +48,6 @@ export function parseLocalFileUrl(href: string): string | null {
     if (url.protocol !== 'file:' || (url.hostname && url.hostname.toLowerCase() !== 'localhost') || url.username || url.password || url.port) return null
     const path = decodeURIComponent(url.pathname)
     if (!path.startsWith('/') || path.startsWith('//') || /[\u0000-\u001f\u007f\\]/.test(path)) return null
-    return path
+    return /^\/[A-Za-z]:\//.test(path) ? path.slice(1) : path
   } catch { return null }
 }

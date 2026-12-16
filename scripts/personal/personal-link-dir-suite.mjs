@@ -54,9 +54,12 @@ export async function runLinkDir(harness, options, result, { delay, waitUntil })
   writeFileSync(denied, previewPdf())
   const text = [
     '[PERSONAL.md](<http://PERSONAL.md>)',
-    '[missing-result.md](<http://missing-result.md>)',
+    '[install-result-x.md](<http://install-result-x.md>)',
     '[proma.cool](<https://proma.cool>)',
     '[https://example.com/preview。](<https://example.com/preview。>)',
+    '[docs.rs](<https://docs.rs>)',
+    '[bun.sh](<https://bun.sh>)',
+    '[get.md](<https://get.md>)',
     `[${directory}](<${directory}>)`,
     `[查看 PDF 合并发票](<${pathToFileURL(pdf).href}?download=1#page=1>)`,
     `[查看本地图片](<${pathToFileURL(image).href.replace('file:///', 'file://localhost/')}>)`,
@@ -67,6 +70,10 @@ export async function runLinkDir(harness, options, result, { delay, waitUntil })
     '[远程 file URL](<file://remote.invalid/share/invoice.pdf>)',
   ].join('\n\n')
   appendFileSync(historyPath, JSON.stringify({ type: 'assistant', uuid: `link-dir-${session.id}`, message: { role: 'assistant', content: [{ type: 'text', text }] } }) + '\n')
+  const externalTargets = ['http://install-result-x.md', 'https://proma.cool', 'https://example.com/preview', 'https://docs.rs', 'https://bun.sh', 'https://get.md']
+  const pasteText = 'PERSONAL.md proma.cool docs.rs bun.sh get.md install-result-x.md'
+  const pasteHrefs = ['http://PERSONAL.md', 'https://proma.cool', 'https://docs.rs', 'https://bun.sh', 'https://get.md', 'https://install-result-x.md']
+  const pasteHtml = '<p>' + pasteText.split(' ').map((text,index) => `<a href="${pasteHrefs[index]}">${text}</a>`).join(' ') + '</p>'
   const logPath = join(root, 'logs', 'main.log')
   let logOffset = 0
   let desktop
@@ -81,16 +88,17 @@ export async function runLinkDir(harness, options, result, { delay, waitUntil })
     await waitUntil(client, `!![...document.querySelectorAll('[data-message-role="assistant"] button')].find(b=>b.textContent.includes('PERSONAL.md'))`, 15_000)
     await client.evaluate(`(() => {window.__linkDirOriginalExternal=window.electronAPI.openExternal;window.__linkDirOpened=[];window.electronAPI.openExternal=async u=>{window.__linkDirOpened.push(u)};return true})()`)
     const displayed = await client.evaluate(`(() => {
-      const m=[...document.querySelectorAll('[data-message-role="assistant"]')].find(m=>m.textContent.includes('missing-result.md'))
+      const m=[...document.querySelectorAll('[data-message-role="assistant"]')].find(m=>m.textContent.includes('install-result-x.md'))
       const links=[...m.querySelectorAll('a')].map(a=>({text:a.textContent,href:a.getAttribute('href')}))
-      return { links, text:m.textContent, missingIsLink:!![...m.querySelectorAll('a,button')].find(a=>a.textContent==='missing-result.md') }
+      return { links, text:m.textContent, missingIsLink:!![...m.querySelectorAll('a,button')].find(a=>a.textContent==='install-result-x.md') }
     })()`)
-    if (displayed.missingIsLink || displayed.links.some(l => /PERSONAL|missing-result/.test(l.href || ''))) throw Error('pseudo URL still clickable as web link')
+    if (!displayed.missingIsLink || displayed.links.some(l => /PERSONAL/.test(l.href || ''))) throw Error('candidate link did not use local-file existence to select chip vs external link')
+    if (!externalTargets.every(href => displayed.links.some(link => link.href === href))) throw Error('real DNS or missing filename link was lost')
     if (!displayed.text.includes('https://example.com/preview。')) throw Error('display text punctuation lost')
-    step('history-filename-chip-and-missing-file-plain-text')
+    step('history-local-existing-file-chip-and-real-DNS-missing-filename-external-links')
     await client.evaluate(`(() => {for(const a of document.querySelectorAll('[data-message-role="assistant"] a')) a.click();return true})()`)
     const opened = await client.evaluate('window.__linkDirOpened')
-    if (q(opened) !== q(['https://proma.cool', 'https://example.com/preview'])) throw Error(`unexpected external targets ${q(opened)}`)
+    if (q(opened) !== q(externalTargets)) throw Error(`unexpected external targets ${q(opened)}`)
     result.linkDir = { displayed, opened }
     step('real-link-preserved-and-full-width-punctuation-stripped-at-open')
     await client.evaluate(`(() => {const b=[...document.querySelectorAll('[data-message-role="assistant"] button')].find(b=>b.textContent.includes('PERSONAL.md'));b.click();return true})()`)
@@ -101,7 +109,7 @@ export async function runLinkDir(harness, options, result, { delay, waitUntil })
       result.screenshots.push(await harness.screenshot(`link-dir-preview-failure-${options.userAgent}`))
       throw error
     }
-    if ((await client.evaluate('window.__linkDirOpened.length')) !== 2) throw Error('file chip opened external URL')
+    if ((await client.evaluate('window.__linkDirOpened.length')) !== externalTargets.length) throw Error('file chip opened external URL')
     step('filename-chip-click-opens-local-file-preview')
     const fileLabels = ['查看 PDF 合并发票', '查看本地图片', '查看 HTML 页面', '查看 Markdown 文档', '普通绝对路径说明']
     await waitUntil(client, `(${q(fileLabels)}).every(label=>[...document.querySelectorAll('[data-message-role="assistant"] button')].some(b=>b.textContent===label))`, 10_000)
@@ -127,7 +135,7 @@ export async function runLinkDir(harness, options, result, { delay, waitUntil })
         if (await client.evaluate(`!!document.querySelector('iframe[title="preview page.html 渲染预览"]')`)) throw Error('Web Remote HTML unexpectedly used desktop protocol iframe')
         result.linkDir.fileUrls.htmlMode = 'explicit-source-fallback'
       }
-      if (await client.evaluate('location.href') !== beforeLocation || await client.evaluate('window.__linkDirOpened.length') !== 2) throw Error('local file link navigated or opened externally')
+      if (await client.evaluate('location.href') !== beforeLocation || await client.evaluate('window.__linkDirOpened.length') !== externalTargets.length) throw Error('local file link navigated or opened externally')
       result.linkDir.fileUrls.previews.push(label)
     }
     step('file-URL-PDF-image-HTML-Markdown-clicks-open-preview-without-navigation')
@@ -148,12 +156,12 @@ export async function runLinkDir(harness, options, result, { delay, waitUntil })
     // Plain-text mode is the default on the built Web Remote page. Verify real paste handling.
     await waitUntil(client, `!!document.querySelector('[data-input-mode="agent"] .ProseMirror')`, 5000)
     const paste = async target => {
-      await target.evaluate(`(() => {const e=document.querySelector('[data-input-mode="agent"] .ProseMirror');e.editor.commands.clearContent();const d=new DataTransfer();d.setData('text/plain','PERSONAL.md proma.cool');d.setData('text/html','<p><a href="http://PERSONAL.md">PERSONAL.md</a> <a href="https://proma.cool">proma.cool</a></p>');e.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:d}));return true})()`)
+      await target.evaluate(`(() => {const e=document.querySelector('[data-input-mode="agent"] .ProseMirror');e.editor.commands.clearContent();const d=new DataTransfer();d.setData('text/plain',${q(pasteText)});d.setData('text/html',${q(pasteHtml)});e.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:d}));return true})()`)
       await delay(400)
       return target.evaluate(`(()=>{const e=document.querySelector('[data-input-mode="agent"] .ProseMirror');return {text:e.textContent,html:e.innerHTML,links:[...e.querySelectorAll('a')].map(a=>a.getAttribute('href'))}})()`)
     }
     result.linkDir.plainPaste = await paste(client)
-    if (result.linkDir.plainPaste.text !== 'PERSONAL.md proma.cool' || result.linkDir.plainPaste.links.length) throw Error('plain text paste changed or acquired links')
+    if (result.linkDir.plainPaste.text !== pasteText || result.linkDir.plainPaste.links.length) throw Error('plain text paste changed or acquired links')
     step('plain-text-paste-does-not-create-filename-web-link')
     await client.evaluate(`(() => {const e=document.querySelector('[data-input-mode="agent"] .ProseMirror');e.editor.commands.clearContent();e.blur();return true})()`)
     if (options.userAgent === 'desktop') {
@@ -170,8 +178,8 @@ export async function runLinkDir(harness, options, result, { delay, waitUntil })
       await desktop.evaluate(`document.querySelector('[data-session-switch-id="${session.id}"]').click();true`)
       await delay(500)
       result.linkDir.richPaste = await paste(desktop)
-      if (result.linkDir.richPaste.text !== 'PERSONAL.md proma.cool' || q(result.linkDir.richPaste.links) !== q(['https://proma.cool'])) throw Error(`rich paste did not preserve only real link ${q(result.linkDir.richPaste)}`)
-      step('electron-rich-paste-unwraps-filename-and-preserves-real-link')
+      if (result.linkDir.richPaste.text !== pasteText || q(result.linkDir.richPaste.links) !== q(pasteHrefs)) throw Error(`rich paste did not preserve source hrefs ${q(result.linkDir.richPaste)}`)
+      step('electron-rich-paste-preserves-all-source-hrefs-including-filename-domains')
       const nativeLocation = await desktop.evaluate('location.href')
       result.linkDir.fileUrls.nativePreviews = []
       for (const [label, condition] of [

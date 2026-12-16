@@ -3016,3 +3016,14 @@
 - 最终全量 `env -u PROMA_DEV_DATA_DIR_NAME bun test`：**1471 pass / 0 fail，179 files，6392 expect**；相对上一轮新增6。所有包 typecheck、main/preload/web-preload/renderer 四项构建通过，仅既有 chunk-size 提示。
 - `link-dir` suite 扩展合成历史 file URL PDF/PNG/HTML/Markdown 及普通绝对路径说明链接；未授权真实临时文件与远程 file URL 均为纯文本。desktop 11/11、iPhone 8/8；桌面尺寸 Web Remote 与实际 Electron 四类预览均覆盖，HTML 手机源码降级提示与内容可见，右键菜单保留；主窗口地址不变，无外部打开。操作窗口新增 main ERROR/FATAL 0，新增运行时异常0。
 - `desktop:fifo` 重跑25项通过，82次心跳200；临时文件/设备、Chrome/profile清理，开发实例 stop，临时 Serve 关闭。不读写真实发票内容，不写生产数据/安装应用。`PERSONAL.md` 增补差异，本 changelog 末尾追加；数据格式、版本与依赖不变。
+
+## 2026-12-17: 第三轮 — 保留歧义域名外链与 Windows file URL 盘符
+
+父会话 Codex 首审两项 P2 均采纳。本记录修订第一轮“命中文件扩展名就去链接/解析失败纯文本”的策略；前两轮历史记录保留，当前规则以本节与 PERSONAL.md 为准。
+
+- `.rs/.sh/.md` 同时是合法域名后缀，不能仅凭文字等于主机名断言它是文件。`getFilenameFromPseudoUrl` 现在仅提名本地文件候选；`MarkdownLink` 复用会话授权解析，存在本地文件才显示 chip，解析中/缺失/未授权均保留原外链 fallback，仍走既有 `openExternal` 和尾随全角标点清理。真实 file URL 或本地路径解析失败仍按第二轮纯文本策略，不混淆两类链接。
+- **粘贴和 HTML→Markdown 不再删除链接**：移除 filename-anchor 清洗函数与所有接入；保留源 href，避免 docs.rs、bun.sh、get.md 及缺失文件名的数据丢失。不根据 DNS 字符规则额外删链接。`PersonalClipboardLink` 仅阻止 paste rule 覆盖已有 link mark（保持原 HTTPS/原 href），其余默认 paste 行为保留。
+- `parseLocalFileUrl` 对解码 pathname 的 `/盘符:/` 前缀去掉一个前导斜杠，返回正确 Windows 绝对路径；本地/localhost、编码/后缀处理与远程主机/UNC 拒绝不变。
+- 相关测试16 pass；新增1个 Windows 测试（大小写盘符、空格/中文、query/fragment、Unix非前缀不改、远程拒绝），原链接/剪贴板测试改为保留全部 href。最终串行全量 **1472 pass / 0 fail，179 files，6402 expect**。所有包 typecheck、main/preload/web-preload/renderer 四项构建通过，仅既有 chunk-size 提示。
+- fixture `desktop:link-dir` 11/11、`iphone:link-dir` 8/8：docs.rs/bun.sh/get.md 及不存在的 install-result-x.md 点击仍为外链；存在的 PERSONAL.md 为本地 chip。Electron 实际富文本粘贴保存全部6个源 href（含文件名/域名候选），HTTPS 未被推断 HTTP 覆盖。所有外链调用只在测试页截获，不实际访问网站；file URL 四类预览、未授权/远程降级及目录验证仍通过，新增 main ERROR/FATAL 0、action 运行时异常0。
+- 开发实例已 stop，临时 Serve、设备和 Chrome/profile已清理。本轮未改 main/IPC/权限、依赖、版本、数据格式或生产数据。SSOT 更新候选与粘贴策略，本 changelog 末尾追加；父会话继续负责 Codex 复审、合并与打包。

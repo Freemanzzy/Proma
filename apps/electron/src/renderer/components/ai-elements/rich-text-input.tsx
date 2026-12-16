@@ -28,7 +28,6 @@ import Mention from '@tiptap/extension-mention'
 import { ChevronsDownUp, ChevronsUpDown } from 'lucide-react'
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
-import { stripPseudoFilenameLinksFromHtml } from '@/lib/personal-link-heuristics'
 import { lowlight } from '@/lib/lowlight'
 import {
   hasRichClipboardMarkup,
@@ -755,7 +754,6 @@ export const RichTextInput = forwardRef<RichTextInputHandle, RichTextInputProps>
           return false
         },
       },
-      transformPastedHTML: stripPseudoFilenameLinksFromHtml,
       handlePaste: (view, event) => {
         // 拦截粘贴的文件（图片等）
         const clipboardItems = event.clipboardData?.files
@@ -790,7 +788,7 @@ export const RichTextInput = forwardRef<RichTextInputHandle, RichTextInputProps>
         // 预处理 HTML：将 <div> 替换为 <p>，避免 htmlToMarkdown 对 <div> 不分段导致换行丢失
         const text = html
           ? (htmlToMarkdown(
-              stripPseudoFilenameLinksFromHtml(html)
+              html
                 .replace(/<div\b[^>]*>/gi, '<p>')
                 .replace(/<\/div>/gi, '</p>')
             ).trim() || plainText)

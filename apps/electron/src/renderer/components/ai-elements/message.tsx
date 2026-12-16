@@ -556,6 +556,22 @@ const MarkdownLink = React.memo(function MarkdownLink({
   const labelText = extractText(linkChildren)
   // Rejected/unsupported URLs must be text, not empty no-op anchors.
   if (!href) return <span>{labelText}</span>
+  const externalHref = href && /^https?:\/\//i.test(href) ? stripTrailingUrlPunctuation(href) : href
+  const externalLink = (
+    <a
+      {...linkProps}
+      href={externalHref}
+      onClick={(e) => {
+        e.preventDefault()
+        if (externalHref && /^https?:\/\//i.test(externalHref)) {
+          void window.electronAPI.openExternal(externalHref)
+        }
+      }}
+      title={href}
+    >
+      {linkChildren}
+    </a>
+  )
   // mention:// 协议 → 渲染为 MentionChip
   if (href) {
     const mentionMatch = MENTION_URL_RE.exec(href)
@@ -574,28 +590,13 @@ const MarkdownLink = React.memo(function MarkdownLink({
           basePaths={contextBasePaths}
           sessionId={pathResolutionContext?.sessionId}
           label={labelText.trim() !== filePath ? labelText : undefined}
-          fallback={<span>{labelText}</span>}
+          fallback={pseudoFilename ? externalLink : <span>{labelText}</span>}
         />
       )
     }
   }
 
-  const externalHref = href && /^https?:\/\//i.test(href) ? stripTrailingUrlPunctuation(href) : href
-  return (
-    <a
-      {...linkProps}
-      href={externalHref}
-      onClick={(e) => {
-        e.preventDefault()
-        if (externalHref && /^https?:\/\//i.test(externalHref)) {
-          void window.electronAPI.openExternal(externalHref)
-        }
-      }}
-      title={href}
-    >
-      {linkChildren}
-    </a>
-  )
+  return externalLink
 })
 
 /**

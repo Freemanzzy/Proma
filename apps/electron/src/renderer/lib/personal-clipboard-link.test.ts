@@ -21,9 +21,11 @@ function runRule(text: string, inferredHref: string, existingHref?: string): num
 }
 
 describe('personal clipboard Link paste rules', () => {
-  test('cannot recreate filenames after HTML sanitizer or on plain-text domain detection', () => {
-    expect(runRule('PERSONAL.md', 'http://PERSONAL.md')).toBe(0)
-    expect(runRule('test-personal-scripts.py', 'http://test-personal-scripts.py')).toBe(0)
+  test('does not discard ambiguous filename/domain paste matches', () => {
+    for (const domain of ['PERSONAL.md', 'docs.rs', 'bun.sh', 'get.md', 'install-result-x.md']) {
+      expect(runRule(domain, `http://${domain}`)).toBe(1)
+      expect(runRule(domain, `http://${domain}`, `https://${domain}`)).toBe(0)
+    }
   })
   test('never replaces an existing real HTML link with an inferred default HTTP target', () => {
     expect(runRule('proma.cool', 'http://proma.cool', 'https://proma.cool')).toBe(0)

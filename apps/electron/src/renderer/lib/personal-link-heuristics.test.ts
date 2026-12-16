@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { parseHTML } from 'linkedom'
-import { FILENAME_LINK_EXTENSIONS, getFilenameFromPseudoUrl, parseLocalFileUrl, stripPseudoFilenameLinksFromHtml, stripTrailingUrlPunctuation } from './personal-link-heuristics'
+import { FILENAME_LINK_EXTENSIONS, getFilenameFromPseudoUrl, parseLocalFileUrl, stripTrailingUrlPunctuation } from './personal-link-heuristics'
 import { htmlToMarkdown } from './markdown-rich-text'
 
 function withDocument(run: () => void): void {
@@ -47,23 +47,17 @@ describe('personal filename-link heuristics', () => {
       expect(stripTrailingUrlPunctuation(url)).toBe(url)
     }
   })
-  test('rich HTML paste unwraps filename anchors, preserving nested formatting and real links', () => withDocument(() => {
-    const html = '<p><a href="http://PERSONAL.md"><strong>PERSONAL.md</strong></a> <a href="https://proma.cool">proma.cool</a> <a href="https://readme.md/docs">readme.md</a></p>'
-    const cleaned = stripPseudoFilenameLinksFromHtml(html)
-    expect(cleaned).not.toContain('href="http://PERSONAL.md"')
-    expect(cleaned).toContain('<strong>PERSONAL.md</strong>')
-    expect(cleaned).toContain('href="https://proma.cool"')
-    expect(cleaned).toContain('href="https://readme.md/docs"')
-    expect(stripPseudoFilenameLinksFromHtml(cleaned)).toBe(cleaned)
-    expect(htmlToMarkdown(cleaned)).toContain('**PERSONAL.md**')
-    expect(htmlToMarkdown(cleaned)).not.toContain('http://PERSONAL.md')
-  }))
-  test('serialization also protects draft/HTML conversion in rich and plain-text modes', () => withDocument(() => {
-    for (const skipMarkdownEscape of [false, true]) {
-      const md = htmlToMarkdown('<p><a href="http://install-update.sh">install-update.sh</a> <a href="http://example.com">example.com</a></p>', { skipMarkdownEscape })
-      expect(md).toBe('install-update.sh [example.com](<http://example.com>)')
+  test('HTML conversion preserves ambiguous filename/domain hrefs and nested formatting', () => withDocument(() => {
+    for (const domain of ['PERSONAL.md', 'docs.rs', 'bun.sh', 'get.md', 'install-result-x.md']) {
+      const md = htmlToMarkdown(`<p><a href="https://${domain}"><strong>${domain}</strong></a></p>`)
+      expect(md).toBe(`[**${domain}**](<https://${domain}>)`)
     }
-    expect(stripPseudoFilenameLinksFromHtml('<a href="http://test.py">other.py</a>')).toContain('href=')
+  }))
+  test('serialization never drops source hrefs in rich or plain-text mode', () => withDocument(() => {
+    for (const skipMarkdownEscape of [false, true]) {
+      const md = htmlToMarkdown('<p><a href="http://install-update.sh">install-update.sh</a> <a href="https://docs.rs">docs.rs</a></p>', { skipMarkdownEscape })
+      expect(md).toBe('[install-update.sh](<http://install-update.sh>) [docs.rs](<https://docs.rs>)')
+    }
   }))
 })
 
@@ -72,6 +66,13 @@ describe('local file URL parsing', () => {
     expect(parseLocalFileUrl('file:///tmp/invoice.pdf')).toBe('/tmp/invoice.pdf')
     expect(parseLocalFileUrl('file://localhost/tmp/invoice.pdf')).toBe('/tmp/invoice.pdf')
     expect(parseLocalFileUrl('FILE://LOCALHOST/report.md')).toBe('/report.md')
+  })
+  test('Windows drive file URLs return an absolute drive path without a leading slash', () => {
+    expect(parseLocalFileUrl('file:///C:/Public/report.pdf')).toBe('C:/Public/report.pdf')
+    expect(parseLocalFileUrl('file://localhost/d:/Docs/report%20draft.pdf?view=1#page=2')).toBe('d:/Docs/report draft.pdf')
+    expect(parseLocalFileUrl('file:///C:/%E5%8F%91%E7%A5%A8/report.pdf')).toBe('C:/发票/report.pdf')
+    expect(parseLocalFileUrl('file:///tmp/C:/report.pdf')).toBe('/tmp/C:/report.pdf')
+    expect(parseLocalFileUrl('file://server/C:/Public/report.pdf')).toBeNull()
   })
   test('decodes spaces and Unicode exactly once', () => {
     expect(parseLocalFileUrl('file:///tmp/Katy%20Cole%20%E5%8F%91%E7%A5%A8.pdf')).toBe('/tmp/Katy Cole 发票.pdf')
