@@ -24,6 +24,7 @@ import remarkMath from 'remark-math'
 import rehypeKatex from 'rehype-katex'
 import { CalendarDays, ChevronDown, ChevronUp, Paperclip, FileText, ListTodo, Sparkles, Server, Download, MessageSquareText, Quote } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { getFilenameFromPseudoUrl, parseLocalFileUrl, stripTrailingUrlPunctuation } from '@/lib/personal-link-heuristics'
 import { shouldInspectMermaidCodeBlock, shouldRenderMermaidCodeBlock } from '@/lib/mermaid-detection'
 import { normalizeLatexDelimiters } from '@/lib/normalize-latex'
 import { normalizeMalformedStrongDelimiters } from '@/lib/markdown-emphasis'
@@ -532,8 +533,9 @@ interface MessageResponseProps {
 const REMARK_PLUGINS = [remarkGfm, remarkMath]
 const REHYPE_PLUGINS = [rehypeKatex]
 
-/** 允许 mention:// 和本地绝对路径通过 URL 清洗 */
-function mentionUrlTransform(url: string): string {
+/** Local file URLs are validated here, decoded once in MarkdownLink, never put on an anchor. */
+function mentionUrlTransform(url: string, key: string): string {
+  if (/^file:/i.test(url)) return key === 'href' && parseLocalFileUrl(url) !== null ? url : ''
   if (url.startsWith('mention://') || isAbsoluteFilePath(safeDecode(url))) return url
   return defaultUrlTransform(url)
 }
@@ -551,34 +553,18 @@ const MarkdownLink = React.memo(function MarkdownLink({
 }: React.AnchorHTMLAttributes<HTMLAnchorElement>): React.ReactElement {
   const pathResolutionContext = React.useContext(BasePathsContext)
   const contextBasePaths = pathResolutionContext?.basePaths
-  // mention:// 协议 → 渲染为 MentionChip
-  if (href) {
-    const mentionMatch = MENTION_URL_RE.exec(href)
-    if (mentionMatch) {
-      return <MentionChip type={mentionMatch[1] as MentionType} value={mentionMatch[2] ?? ''} />
-    }
-
-    const filePath = safeDecode(href)
-    if (isLocalFileReference(filePath)) {
-      return (
-        <ResolvableFilePathChip
-          filePath={filePath}
-          basePaths={contextBasePaths}
-          sessionId={pathResolutionContext?.sessionId}
-          fallback={<span>{linkChildren}</span>}
-        />
-      )
-    }
-  }
-
-  return (
+  const labelText = extractText(linkChildren)
+  // Rejected/unsupported URLs must be text, not empty no-op anchors.
+  if (!href) return <span>{linkChildren}</span>
+  const externalHref = href && /^https?:\/\//i.test(href) ? stripTrailingUrlPunctuation(href) : href
+  const externalLink = (
     <a
       {...linkProps}
-      href={href}
+      href={externalHref}
       onClick={(e) => {
         e.preventDefault()
-        if (href && (href.startsWith('http://') || href.startsWith('https://'))) {
-          void window.electronAPI.openExternal(href)
+        if (externalHref && /^https?:\/\//i.test(externalHref)) {
+          void window.electronAPI.openExternal(externalHref)
         }
       }}
       title={href}
@@ -586,6 +572,32 @@ const MarkdownLink = React.memo(function MarkdownLink({
       {linkChildren}
     </a>
   )
+  // mention:// 协议 → 渲染为 MentionChip
+  if (href) {
+    const mentionMatch = MENTION_URL_RE.exec(href)
+    if (mentionMatch) {
+      return <MentionChip type={mentionMatch[1] as MentionType} value={mentionMatch[2] ?? ''} />
+    }
+
+    const fileUrlPath = parseLocalFileUrl(href)
+    if (/^file:/i.test(href) && fileUrlPath === null) return <span>{linkChildren}</span>
+    const pseudoFilename = getFilenameFromPseudoUrl(href, labelText)
+    const filePath = fileUrlPath ?? pseudoFilename ?? safeDecode(href)
+    if (fileUrlPath || pseudoFilename || isLocalFileReference(filePath)) {
+      return (
+        <ResolvableFilePathChip
+          filePath={filePath}
+          basePaths={contextBasePaths}
+          sessionId={pathResolutionContext?.sessionId}
+          label={labelText.trim() && labelText.trim() !== filePath ? labelText : undefined}
+          literalPath={fileUrlPath !== null}
+          fallback={pseudoFilename ? externalLink : <span>{linkChildren}</span>}
+        />
+      )
+    }
+  }
+
+  return externalLink
 })
 
 /**

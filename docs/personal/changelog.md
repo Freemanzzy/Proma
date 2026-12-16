@@ -2973,3 +2973,65 @@
 - 健康检查：启动 FATAL/ERROR 0，`scheduler-start enabledTasks=19` 紧跟 `web-remote-start`；任务 54 个 ID、lastSessionId、active、workspaceId 全部不变；会话 2435；routing true；confined bot-1、bot；仅 127.0.0.1:17888。归档 20261213-200943-42148 复核 SNAPSHOT MATCH。
 - 发现：装后 2.5 分钟 1 条 `[ERROR] NotRegularFileError`（`file:resolve-and-read`），由会话消息中的**目录**路径触发；新版对目录也抛错并记 ERROR，旧版静默返回 null。普通文件不受影响，未回滚；建议目录恢复返回 null、仅特殊文件抛错。
 - FIFO 实机验收（申请第 4 步）待用户同意。结果：`handoff/install-result-2026-12-15.md`。
+
+## 2026-12-17: 修正文件名伪链接、尾随全角标点与目录预览语义
+
+任务起于 2026-12-16 深夜，验证于次日完成（北京时间）。功能分支，尚未合并、打包或安装；基线 `300f71f8`。
+
+### 链接与粘贴
+
+- 新增 `renderer/lib/personal-link-heuristics.ts`：HTTP(S) 仅含主机名（可带根斜线）、无端口/用户信息/查询/片段，主机名后缀在常见文件扩展名常量中，且显示文本 trim 后与主机名大小写不敏感相同时，识别为文件名伪链接。保留原文件名大小写；不推断带路径或不同标签的真实链接。
+- `MarkdownLink` 复用既有 `ResolvableFilePathChip` 和会话授权上下文；找不到文件时为纯文本，不调用外部浏览器。无需改写历史会话数据。
+- 真实外链打开前剥离尾随全角标点及其百分号编码；显示文字保持原样，不解码或改写其他 URL 语法。
+- HTML 粘贴清除伪链接锚点、保留文字与嵌套格式；`htmlToMarkdown` 同样防护，纯文本模式继续直接插入原文。
+- 隔离实测发现 TipTap 的独立 `addPasteRules` 不受 `autolink:false/linkOnPaste:false` 控制，会重新链接文件名，并将真实 HTML 的 HTTPS 目标覆盖为推断出的 HTTP。新增 `personal-clipboard-link.ts`，仅跳过文件名伪链接和已有链接 mark，其余真实裸 URL/域名 paste rule 行为保留。
+- 上游接入：`message.tsx`、`rich-text-input.tsx`、`markdown-rich-text.ts`；手机 full-ui 直接复用同一组件，无新增 IPC/权限分级或平台特例。
+
+### 目录与特殊文件
+
+- `NotRegularFileError` 记录实际 stat/fstat 是否为目录，低层 reader 仍拒绝全部非普通文件，保留 `O_NONBLOCK`、打开后 fd 校验、符号链接跟随和出错关闭 fd。
+- `resolveAndReadFile`、`preparePdfPreview`、`convertOfficeToHtml`：目录（含指向目录的 symlink）返回 null；文本 stat/read 间换成目录也返回 null，不记录 ERROR。
+- 额外恢复 `getDiffContents` 的有 Git/无 Git 两条分支及 `getUntrackedContent` 的目录空内容语义。仅目录错误可吞；FIFO/socket/设备错误继续抛出。
+- Office 特殊文件错误不再进入会重新按路径打开的 fallback 解析器，以免拒绝后仍触发阻塞。
+- 已复核 12-15 FIFO 报告分类表中其他 helper 接入：其余原本即抛错、已有目录过滤，或保持原 catch/default，无额外“目录空值变抛错”入口。binary/attached/document 读取原本遇目录即失败，未把它们改成成功空值。
+
+### 验证与文档
+
+- 基线全量：1445 pass / 0 fail，177 files；最终 `env -u PROMA_DEV_DATA_DIR_NAME bun test`：**1465 pass / 0 fail，179 files，6361 expect**（新增20）；三个相关套件共43 pass。FIFO 测试使用1秒超时子进程，新增目录/symlink、普通文件、PDF/Office FIFO、stat/read 目录替换回归。
+- 所有包 typecheck、main/preload/web-preload/renderer 四项构建通过；既有 Vite chunk-size 提示保留。两个 harness JS 语法和 diff 格式检查通过。
+- 新增 fixture-only `personal-link-dir-suite.mjs`，接入 `mobile-harness` 的 `link-dir`；最终 desktop 7/7、iPhone 6/6。验证历史文件 chip/缺失文件纯文本、真实外链目标/尾随标点、实际文件预览点击、目录 IPC、纯文本粘贴，以及 Electron 富文本粘贴。外链调用在页面内截获，不实际访问网站；无模型请求。
+- 回归 desktop:fifo 25项通过，15次特殊文件内容读取均1–9 ms拒绝，82次心跳200；iPhone smoke 7/7（仅新建合成会话真实请求）、desktop quote 3/3。全部套件新增页面异常0。
+- 新链接/目录套件操作窗口内 main.log 新增 ERROR/FATAL 为0（FIFO 套件的预期拒绝错误不混入这一窗口）。临时设备撤销、Chrome/profile 清理；开发实例 stop，临时 Serve 关闭。
+- `PERSONAL.md` 增加差异说明；本记录 append-only。未改数据格式、应用版本、运行时依赖或 AGENTS.md。正式数据与已安装应用未写入；Codex 独立审查、合并与打包交父会话执行。
+
+## 2026-12-17: 第二轮 — 修复 file URL 说明链接点击无效
+
+在上一轮 `49d25a71` 上追加，仍为功能分支；未合并、推送、打包或安装。父会话另负责独立代码审查。
+
+- `personal-link-heuristics.ts` 新增 `parseLocalFileUrl`：接受 `file:///absolute/path` 和 `file://localhost/absolute/path`，URL pathname 仅解码一次，剥离 query/fragment，保留编码后的文件名问号/井号。拒绝其他主机、UNC、用户信息、端口、非法编码、NUL/控制字符与反斜杠。不授权路径，最终仍由会话路径解析 IPC 决定。Chromium 保留 localhost hostname，而 Node/Bun 会将其归为空，已用真实 Chromium 实测兼容两者。
+- `mentionUrlTransform` 对 href 验证放行本地 file URL；`MarkdownLink` 将其转为绝对路径交给既有 `ResolvableFilePathChip`，绝不把原始 file href 留在 anchor，也不交给浏览器导航。拒绝/空 href 输出纯文本。
+- `FilePathChip`/`ResolvableFilePathChip` 增加可选 label；说明文字保持为可点击 chip 的正文。普通绝对路径的说明文字同样保留，路径文字本身仍显示原文件 chip。保持 sessionId/basePaths、`previewOnly:true`、原右键“在文件管理器中显示”操作，无新增 IPC 或授权放宽。
+- 实测发现 Web Remote 原 HTML 渲染 iframe 使用桌面 proma-file 协议，浏览器不能加载。`DiffTabContent` 在 Web Remote 直接使用现有授权源码预览，明确显示“手机端 HTML 以源码预览显示；渲染预览请在桌面打开”，不创建不能加载的 iframe；桌面 HTML 仍使用原 sandbox iframe，不在主窗口导航。PDF/图片/Markdown 维持原预览器。
+- 纯函数新增6项测试：本地/localhost、根目录文件名、空格/中文、百分号单次解码、query/fragment、编码问号井号，以及远程主机/UNC/凭据/端口/非法编码/控制字符拒绝。
+- 最终全量 `env -u PROMA_DEV_DATA_DIR_NAME bun test`：**1471 pass / 0 fail，179 files，6392 expect**；相对上一轮新增6。所有包 typecheck、main/preload/web-preload/renderer 四项构建通过，仅既有 chunk-size 提示。
+- `link-dir` suite 扩展合成历史 file URL PDF/PNG/HTML/Markdown 及普通绝对路径说明链接；未授权真实临时文件与远程 file URL 均为纯文本。desktop 11/11、iPhone 8/8；桌面尺寸 Web Remote 与实际 Electron 四类预览均覆盖，HTML 手机源码降级提示与内容可见，右键菜单保留；主窗口地址不变，无外部打开。操作窗口新增 main ERROR/FATAL 0，新增运行时异常0。
+- `desktop:fifo` 重跑25项通过，82次心跳200；临时文件/设备、Chrome/profile清理，开发实例 stop，临时 Serve 关闭。不读写真实发票内容，不写生产数据/安装应用。`PERSONAL.md` 增补差异，本 changelog 末尾追加；数据格式、版本与依赖不变。
+
+## 2026-12-17: 第三轮 — 保留歧义域名外链与 Windows file URL 盘符
+
+父会话 Codex 首审两项 P2 均采纳。本记录修订第一轮“命中文件扩展名就去链接/解析失败纯文本”的策略；前两轮历史记录保留，当前规则以本节与 PERSONAL.md 为准。
+
+- `.rs/.sh/.md` 同时是合法域名后缀，不能仅凭文字等于主机名断言它是文件。`getFilenameFromPseudoUrl` 现在仅提名本地文件候选；`MarkdownLink` 复用会话授权解析，存在本地文件才显示 chip，解析中/缺失/未授权均保留原外链 fallback，仍走既有 `openExternal` 和尾随全角标点清理。真实 file URL 或本地路径解析失败仍按第二轮纯文本策略，不混淆两类链接。
+- **粘贴和 HTML→Markdown 不再删除链接**：移除 filename-anchor 清洗函数与所有接入；保留源 href，避免 docs.rs、bun.sh、get.md 及缺失文件名的数据丢失。不根据 DNS 字符规则额外删链接。`PersonalClipboardLink` 仅阻止 paste rule 覆盖已有 link mark（保持原 HTTPS/原 href），其余默认 paste 行为保留。
+- `parseLocalFileUrl` 对解码 pathname 的 `/盘符:/` 前缀去掉一个前导斜杠，返回正确 Windows 绝对路径；本地/localhost、编码/后缀处理与远程主机/UNC 拒绝不变。
+- 相关测试16 pass；新增1个 Windows 测试（大小写盘符、空格/中文、query/fragment、Unix非前缀不改、远程拒绝），原链接/剪贴板测试改为保留全部 href。最终串行全量 **1472 pass / 0 fail，179 files，6402 expect**。所有包 typecheck、main/preload/web-preload/renderer 四项构建通过，仅既有 chunk-size 提示。
+- fixture `desktop:link-dir` 11/11、`iphone:link-dir` 8/8：docs.rs/bun.sh/get.md 及不存在的 install-result-x.md 点击仍为外链；存在的 PERSONAL.md 为本地 chip。Electron 实际富文本粘贴保存全部6个源 href（含文件名/域名候选），HTTPS 未被推断 HTTP 覆盖。所有外链调用只在测试页截获，不实际访问网站；file URL 四类预览、未授权/远程降级及目录验证仍通过，新增 main ERROR/FATAL 0、action 运行时异常0。
+- 开发实例已 stop，临时 Serve、设备和 Chrome/profile已清理。本轮未改 main/IPC/权限、依赖、版本、数据格式或生产数据。SSOT 更新候选与粘贴策略，本 changelog 末尾追加；父会话继续负责 Codex 复审、合并与打包。
+
+## 2026-12-17: 第四轮（父会话小修）— file URL 字面路径与降级保留子节点
+
+Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复：
+
+- `FilePathChip`/`ResolvableFilePathChip` 新增 `literalPath`：`MarkdownLink` 对 `file://` URL 解码出的路径传 `literalPath`，跳过面向模型文本的 `trim()` 与 `:行:列` 剥离，避免 `report.md%3A2026` 之类合法文件名被改写成另一个文件。普通文本路径行为不变。
+- 本地链接无法解析、未授权或 href 被拒绝时，降级 `<span>` 保留原 Markdown 子节点（图片、加粗等），不再只保留纯文本；链接文字为空（如仅含图片）时 chip 不使用空 label。
+- 验证：typecheck 通过；全量 **1472 pass / 0 fail**；renderer/web-preload 重建后 fixture `desktop:link-dir` 11/11（带 dev CDP 端口）、`iphone:link-dir` 8/8；开发实例已 stop，端口无监听。

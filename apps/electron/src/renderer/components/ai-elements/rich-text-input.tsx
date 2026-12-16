@@ -22,7 +22,7 @@ import type { Transaction } from '@tiptap/pm/state'
 import StarterKit from '@tiptap/starter-kit'
 import Placeholder from '@tiptap/extension-placeholder'
 import Underline from '@tiptap/extension-underline'
-import Link from '@tiptap/extension-link'
+import { PersonalClipboardLink } from '@/lib/personal-clipboard-link'
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight'
 import Mention from '@tiptap/extension-mention'
 import { ChevronsDownUp, ChevronsUpDown } from 'lucide-react'
@@ -542,7 +542,7 @@ export const RichTextInput = forwardRef<RichTextInputHandle, RichTextInputProps>
       // 富文本模式下注册格式化扩展；纯文本模式下跳过
       ...(richTextEnabled ? [
         Underline,
-        Link.configure({
+        PersonalClipboardLink.configure({
           openOnClick: false,
           autolink: false,
           linkOnPaste: false,

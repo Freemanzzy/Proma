@@ -10,6 +10,10 @@
 
 ## 与上游的差异
 
+- 本地 file URL 链接（2026-12-17，功能分支第二轮）：只接受本地/localhost 的 file URL，解码一次并走会话授权预览；说明文字与文件 chip 右键菜单保留，未授权/远程链接降级纯文本。桌面 PDF/图片/Markdown/HTML 复用原预览，Web Remote HTML 明确降级为源码，详见 changelog 同日“第二轮”记录。
+
+- 文件名候选链接与目录预览修正（2026-12-17，功能分支第三轮）：常见文件后缀仅作为候选，当前会话授权解析到本地存在文件才升级为 chip，否则保留原外链；粘贴与序列化不删除链接，TipTap paste rule 仅防覆盖已有 href。外链去尾随全角标点；目录文本/PDF/Office 预览返回 null，diff 保留空内容，FIFO/socket/设备文件继续非阻塞拒绝。桌面与 Web Remote 共用组件，详见 changelog 同日“第三轮”记录。
+
 - 特殊文件防阻塞（2026-12-15，功能分支）：主进程读取工作区、会话与附加目录用户文件时，经 `personal-safe-file-read.ts` 非阻塞打开并校验打开后的普通文件类型；保留符号链接跟随。预览、diff、附件、文档、Skill/指令、Vault 与会话历史接入；特殊文件返回明确错误。renderer 的 `personal-diff-display.ts` 统一错误展示与空 diff 关闭判定（读取失败不关闭，恢复普通文件后恢复 diff）。fixture 桌面回归 `desktop:fifo`，详见 changelog 同日记录。
 
 - 离线批量整理工作区：版本化计划 JSON、默认只读预览、退出应用后备份执行，迁移委派会话树/定时任务历史与飞书绑定；实现独立于上游 manager，操作与回滚见 [`workspace-reorg.md`](./docs/personal/workspace-reorg.md)。

@@ -79,12 +79,18 @@ interface FilePathChipProps {
   /** 消息所属会话；嵌入子会话时不得回退为父会话的授权边界。 */
   sessionId?: string
   className?: string
+  /** Keep descriptive Markdown link text while using the same authorized preview flow. */
+  label?: string
+  /** file:// URL 解码后的字面路径：不做面向模型文本的空白/行号清理。 */
+  literalPath?: boolean
 }
 
 /** 文件路径芯片 — 可点击，触发文件预览 */
-export function FilePathChip({ filePath, basePath, basePaths, sessionId, className }: FilePathChipProps): React.ReactElement {
-  const trimmedPath = filePath.trim()
-  const { path: cleanPath, suffix: lineColSuffix } = stripLineCol(trimmedPath)
+export function FilePathChip({ filePath, basePath, basePaths, sessionId, className, label, literalPath }: FilePathChipProps): React.ReactElement {
+  const trimmedPath = literalPath ? filePath : filePath.trim()
+  const { path: cleanPath, suffix: lineColSuffix } = literalPath
+    ? { path: filePath, suffix: '' }
+    : stripLineCol(trimmedPath)
   const filename = getFileName(cleanPath)
 
   const chipRef = React.useRef<HTMLButtonElement>(null)
@@ -212,7 +218,7 @@ export function FilePathChip({ filePath, basePath, basePaths, sessionId, classNa
               )}
             >
               <FileTypeIcon name={filename} isDirectory={false} size={12} />
-              <span className="truncate max-w-[240px] leading-none">{filename}{lineColSuffix}</span>
+              <span className="truncate max-w-[240px] leading-none">{label ?? `${filename}${lineColSuffix}`}</span>
             </button>
           </TooltipTrigger>
         </ContextMenuTrigger>
@@ -242,14 +248,17 @@ interface ResolvableFilePathChipProps extends FilePathChipProps {
  * 用于模型自由文本中的路径候选。只有文件存在且位于当前会话授权范围内时才升级为 Chip；
  * 解析期间和失败后都保留调用方提供的原始 Markdown 外观。
  */
-export function ResolvableFilePathChip({ fallback, filePath, basePath, basePaths, sessionId, className }: ResolvableFilePathChipProps): React.ReactElement {
+export function ResolvableFilePathChip({ fallback, filePath, basePath, basePaths, sessionId, className, label, literalPath }: ResolvableFilePathChipProps): React.ReactElement {
   const store = useStore()
   const candidateBases = React.useMemo<string[]>(() => {
     if (basePaths && basePaths.length > 0) return basePaths.filter(Boolean)
     if (basePath) return [basePath]
     return []
   }, [basePath, basePaths])
-  const cleanPath = React.useMemo(() => stripLineCol(filePath.trim()).path, [filePath])
+  const cleanPath = React.useMemo(
+    () => (literalPath ? filePath : stripLineCol(filePath.trim()).path),
+    [filePath, literalPath],
+  )
   const resolvedSessionId = sessionId ?? store.get(currentAgentSessionIdAtom) ?? undefined
   const resolutionKey = React.useMemo(
     () => existsCacheKey(cleanPath, candidateBases, resolvedSessionId),
@@ -271,7 +280,7 @@ export function ResolvableFilePathChip({ fallback, filePath, basePath, basePaths
   }, [candidateBases, cleanPath, resolvedSessionId, resolutionKey])
 
   if (resolvedKey !== resolutionKey) return fallback
-  return <FilePathChip filePath={filePath} basePath={basePath} basePaths={basePaths} sessionId={sessionId} className={className} />
+  return <FilePathChip filePath={filePath} basePath={basePath} basePaths={basePaths} sessionId={sessionId} className={className} label={label} literalPath={literalPath} />
 }
 
 export { isAbsoluteFilePath, isImageFilePath, isLocalFileReference, isRelativeFilePath }
