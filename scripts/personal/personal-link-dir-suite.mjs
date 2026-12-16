@@ -1,9 +1,31 @@
 /** Fixture-only link/paste/directory regression; never sends a provider request or opens a website. */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { pathToFileURL } from 'node:url'
 import { join } from 'node:path'
 const q = JSON.stringify
 const MARKER = 'link-dir-preview-ordinary-file'
+
+function previewPdf() {
+  const stream = 'BT /F1 12 Tf 30 100 Td (FILE_URL_PREVIEW) Tj ET'
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 240 160] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    `<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream`,
+  ]
+  let pdf = '%PDF-1.4\n'
+  const offsets = [0]
+  for (const [index, body] of objects.entries()) {
+    offsets.push(Buffer.byteLength(pdf))
+    pdf += `${index + 1} 0 obj\n${body}\nendobj\n`
+  }
+  const xref = Buffer.byteLength(pdf)
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`
+  pdf += offsets.slice(1).map(offset => `${String(offset).padStart(10, '0')} 00000 n \n`).join('')
+  return pdf + `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`
+}
 
 export async function runLinkDir(harness, options, result, { delay, waitUntil }) {
   if (process.env.PROMA_DEV_DATA_DIR_NAME !== '.proma-dev-fixture') throw Error('link-dir requires isolated fixture')
@@ -21,18 +43,35 @@ export async function runLinkDir(harness, options, result, { delay, waitUntil })
   const directory = join(path, 'preview-directory.docx')
   writeFileSync(file, MARKER)
   mkdirSync(directory)
+  const pdf = join(path, 'Katy Cole 发票.pdf')
+  const image = join(path, 'preview image.png')
+  const html = join(path, 'preview page.html')
+  const deniedRoot = mkdtempSync(join(tmpdir(), 'proma-link-denied-'))
+  const denied = join(deniedRoot, 'not-authorized.pdf')
+  writeFileSync(pdf, previewPdf())
+  writeFileSync(image, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAANklEQVRIie3WuQkAQAwDwem/aV0VhgsWnAuMnjVOTwJ6kVy0gqaqWG2qwVmTKaoQeAkdfU3XDzLD/C7nwdQVAAAAAElFTkSuQmCC', 'base64'))
+  writeFileSync(html, '<!doctype html><html><body>FILE_URL_HTML_PREVIEW</body></html>')
+  writeFileSync(denied, previewPdf())
   const text = [
     '[PERSONAL.md](<http://PERSONAL.md>)',
     '[missing-result.md](<http://missing-result.md>)',
     '[proma.cool](<https://proma.cool>)',
     '[https://example.com/preview。](<https://example.com/preview。>)',
     `[${directory}](<${directory}>)`,
+    `[查看 PDF 合并发票](<${pathToFileURL(pdf).href}?download=1#page=1>)`,
+    `[查看本地图片](<${pathToFileURL(image).href.replace('file:///', 'file://localhost/')}>)`,
+    `[查看 HTML 页面](<${pathToFileURL(html).href}>)`,
+    `[查看 Markdown 文档](<${pathToFileURL(file).href}>)`,
+    `[普通绝对路径说明](<${file}>)`,
+    `[未授权 PDF 链接](<${pathToFileURL(denied).href}>)`,
+    '[远程 file URL](<file://remote.invalid/share/invoice.pdf>)',
   ].join('\n\n')
   appendFileSync(historyPath, JSON.stringify({ type: 'assistant', uuid: `link-dir-${session.id}`, message: { role: 'assistant', content: [{ type: 'text', text }] } }) + '\n')
   const logPath = join(root, 'logs', 'main.log')
   let logOffset = 0
   let desktop
   try {
+    logOffset = existsSync(logPath) ? readFileSync(logPath).length : 0
     await harness.navigate('/app/')
     if (options.userAgent === 'desktop') {
       await waitUntil(client, `!!document.querySelector('[data-session-switch-id="${session.id}"]')`, 10_000)
@@ -40,7 +79,6 @@ export async function runLinkDir(harness, options, result, { delay, waitUntil })
     } else await harness.openSession(session.title)
     await client.evaluate('delete document.body.dataset.webRemoteSidebarOpen')
     await waitUntil(client, `!![...document.querySelectorAll('[data-message-role="assistant"] button')].find(b=>b.textContent.includes('PERSONAL.md'))`, 15_000)
-    logOffset = existsSync(logPath) ? readFileSync(logPath).length : 0
     await client.evaluate(`(() => {window.__linkDirOriginalExternal=window.electronAPI.openExternal;window.__linkDirOpened=[];window.electronAPI.openExternal=async u=>{window.__linkDirOpened.push(u)};return true})()`)
     const displayed = await client.evaluate(`(() => {
       const m=[...document.querySelectorAll('[data-message-role="assistant"]')].find(m=>m.textContent.includes('missing-result.md'))
@@ -65,6 +103,41 @@ export async function runLinkDir(harness, options, result, { delay, waitUntil })
     }
     if ((await client.evaluate('window.__linkDirOpened.length')) !== 2) throw Error('file chip opened external URL')
     step('filename-chip-click-opens-local-file-preview')
+    const fileLabels = ['查看 PDF 合并发票', '查看本地图片', '查看 HTML 页面', '查看 Markdown 文档', '普通绝对路径说明']
+    await waitUntil(client, `(${q(fileLabels)}).every(label=>[...document.querySelectorAll('[data-message-role="assistant"] button')].some(b=>b.textContent===label))`, 10_000)
+    const degradation = await client.evaluate(`(() => {
+      const root=[...document.querySelectorAll('[data-message-role="assistant"]')].find(m=>m.textContent.includes('未授权 PDF 链接'))
+      return { unauthorizedIsClickable:[...root.querySelectorAll('a,button')].some(a=>['未授权 PDF 链接','远程 file URL'].includes(a.textContent)), rawFileAnchor:!!root.querySelector('a[href^="file:"]'), text:root.textContent }
+    })()`)
+    if (degradation.unauthorizedIsClickable || degradation.rawFileAnchor) throw Error('rejected file URL did not degrade to text')
+    result.linkDir.fileUrls = { degradation, previews: [] }
+    step('file-URL-descriptive-labels-preserved-and-unauthorized-remote-links-plain')
+    const beforeLocation = await client.evaluate('location.href')
+    for (const [label, condition] of [
+      ['查看 PDF 合并发票', `!!document.querySelector('[data-testid="web-remote-pdf-preview"] canvas[aria-label="PDF 第 1 页"]')`],
+      ['查看本地图片', `(()=>{const i=[...document.querySelectorAll('img')].find(i=>i.alt===${q('preview image.png')});return i?.complete&&i.naturalWidth>0})()`],
+      ['查看 HTML 页面', `!!document.querySelector('[data-testid="web-remote-html-source-notice"]')`],
+      ['查看 Markdown 文档', `document.body.textContent.includes(${q(MARKER)})`],
+      ['普通绝对路径说明', `document.body.textContent.includes(${q(MARKER)})`],
+    ]) {
+      await client.evaluate(`(()=>{const b=[...document.querySelectorAll('[data-message-role="assistant"] button')].find(b=>b.textContent===${q(label)});if(!b)throw Error('file URL label missing');b.click();return true})()`)
+      await waitUntil(client, condition, 30_000)
+      if (label === '查看 HTML 页面') {
+        await waitUntil(client, `(() => {const content=n=>[n.textContent||'',...[...n.querySelectorAll('*')].filter(e=>e.shadowRoot).map(e=>content(e.shadowRoot))].join('\\n');return content(document.body).includes('FILE_URL_HTML_PREVIEW')})()`, 10_000)
+        if (await client.evaluate(`!!document.querySelector('iframe[title="preview page.html 渲染预览"]')`)) throw Error('Web Remote HTML unexpectedly used desktop protocol iframe')
+        result.linkDir.fileUrls.htmlMode = 'explicit-source-fallback'
+      }
+      if (await client.evaluate('location.href') !== beforeLocation || await client.evaluate('window.__linkDirOpened.length') !== 2) throw Error('local file link navigated or opened externally')
+      result.linkDir.fileUrls.previews.push(label)
+    }
+    step('file-URL-PDF-image-HTML-Markdown-clicks-open-preview-without-navigation')
+    if (options.userAgent === 'desktop') {
+      await client.evaluate(`(()=>{const b=[...document.querySelectorAll('[data-message-role="assistant"] button')].find(b=>b.textContent==='查看 PDF 合并发票');b.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:200,clientY:200,button:2}));return true})()`)
+      await waitUntil(client, `!![...document.querySelectorAll('[role="menuitem"]')].find(e=>e.textContent.includes('在文件管理器中显示'))`, 5000)
+      await client.command('Input.dispatchKeyEvent', { type:'keyDown', key:'Escape', code:'Escape' })
+      await client.command('Input.dispatchKeyEvent', { type:'keyUp', key:'Escape', code:'Escape' })
+      step('descriptive-file-link-retains-Finder-context-menu')
+    }
     const access = { sessionId: session.id, workspaceSlug: 'fixture-a' }
     for (const [method, args] of [
       ['resolveAndReadFile', [directory, access]], ['preparePdfPreview', [directory, access]], ['officeToHtml', [directory, access]],
@@ -99,6 +172,20 @@ export async function runLinkDir(harness, options, result, { delay, waitUntil })
       result.linkDir.richPaste = await paste(desktop)
       if (result.linkDir.richPaste.text !== 'PERSONAL.md proma.cool' || q(result.linkDir.richPaste.links) !== q(['https://proma.cool'])) throw Error(`rich paste did not preserve only real link ${q(result.linkDir.richPaste)}`)
       step('electron-rich-paste-unwraps-filename-and-preserves-real-link')
+      const nativeLocation = await desktop.evaluate('location.href')
+      result.linkDir.fileUrls.nativePreviews = []
+      for (const [label, condition] of [
+        ['查看 PDF 合并发票', `!![...document.querySelectorAll('iframe')].find(f=>f.title===${q('Katy Cole 发票.pdf')} && f.src.startsWith('proma-file:'))`],
+        ['查看本地图片', `(()=>{const i=[...document.querySelectorAll('img')].find(i=>i.alt===${q('preview image.png')});return i?.complete&&i.naturalWidth>0})()`],
+        ['查看 HTML 页面', `!![...document.querySelectorAll('iframe')].find(f=>f.title===${q('preview page.html 渲染预览')} && f.src.startsWith('proma-file:') && f.getAttribute('sandbox')==='allow-scripts allow-forms')`],
+        ['查看 Markdown 文档', `document.body.textContent.includes(${q(MARKER)})`],
+      ]) {
+        await desktop.evaluate(`(()=>{const b=[...document.querySelectorAll('[data-message-role="assistant"] button')].find(b=>b.textContent===${q(label)});if(!b)throw Error('native file link missing');b.click();return true})()`)
+        await waitUntil(desktop, condition, 15_000)
+        if (await desktop.evaluate('location.href') !== nativeLocation) throw Error('native file URL navigated main window')
+        result.linkDir.fileUrls.nativePreviews.push(label)
+      }
+      step('native-Electron-file-URL-PDF-image-HTML-Markdown-previews')
     }
     await delay(400)
     const newLog = existsSync(logPath) ? readFileSync(logPath).subarray(logOffset).toString() : ''
@@ -113,6 +200,7 @@ export async function runLinkDir(harness, options, result, { delay, waitUntil })
       desktop.close()
     }
     // Only files created in the just-created harness session are removed here.
-    rmSync(file, { force: true }); rmSync(directory, { recursive: true, force: true })
+    for (const owned of [file, pdf, image, html]) rmSync(owned, { force: true })
+    rmSync(directory, { recursive: true, force: true }); rmSync(deniedRoot, { recursive: true, force: true })
   }
 }

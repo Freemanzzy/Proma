@@ -46,3 +46,21 @@ export function stripPseudoFilenameLinksFromHtml(html: string): string {
   }
   return changed ? container.innerHTML : html
 }
+
+/** Parse only local file URL authorities. Decode the pathname exactly once;
+ * raw ?/# suffixes are URL metadata, encoded %3F/%23 remain filename characters.
+ * This never authorizes a path: the existing session-scoped resolver must do that.
+ */
+export function parseLocalFileUrl(href: string): string | null {
+  if (!/^file:\/\//i.test(href) || /[\u0000-\u001f\u007f\\]/.test(href)) return null
+  const authority = /^file:\/\/([^/?#]*)(\/[^?#]*)/i.exec(href)
+  if (!authority || !/^(?:localhost)?$/i.test(authority[1]!)) return null
+  try {
+    const url = new URL(href)
+    // Chromium retains localhost; Node/Bun normalize that same local authority to empty.
+    if (url.protocol !== 'file:' || (url.hostname && url.hostname.toLowerCase() !== 'localhost') || url.username || url.password || url.port) return null
+    const path = decodeURIComponent(url.pathname)
+    if (!path.startsWith('/') || path.startsWith('//') || /[\u0000-\u001f\u007f\\]/.test(path)) return null
+    return path
+  } catch { return null }
+}

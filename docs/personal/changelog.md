@@ -3003,3 +3003,16 @@
 - 回归 desktop:fifo 25项通过，15次特殊文件内容读取均1–9 ms拒绝，82次心跳200；iPhone smoke 7/7（仅新建合成会话真实请求）、desktop quote 3/3。全部套件新增页面异常0。
 - 新链接/目录套件操作窗口内 main.log 新增 ERROR/FATAL 为0（FIFO 套件的预期拒绝错误不混入这一窗口）。临时设备撤销、Chrome/profile 清理；开发实例 stop，临时 Serve 关闭。
 - `PERSONAL.md` 增加差异说明；本记录 append-only。未改数据格式、应用版本、运行时依赖或 AGENTS.md。正式数据与已安装应用未写入；Codex 独立审查、合并与打包交父会话执行。
+
+## 2026-12-17: 第二轮 — 修复 file URL 说明链接点击无效
+
+在上一轮 `49d25a71` 上追加，仍为功能分支；未合并、推送、打包或安装。父会话另负责独立代码审查。
+
+- `personal-link-heuristics.ts` 新增 `parseLocalFileUrl`：接受 `file:///absolute/path` 和 `file://localhost/absolute/path`，URL pathname 仅解码一次，剥离 query/fragment，保留编码后的文件名问号/井号。拒绝其他主机、UNC、用户信息、端口、非法编码、NUL/控制字符与反斜杠。不授权路径，最终仍由会话路径解析 IPC 决定。Chromium 保留 localhost hostname，而 Node/Bun 会将其归为空，已用真实 Chromium 实测兼容两者。
+- `mentionUrlTransform` 对 href 验证放行本地 file URL；`MarkdownLink` 将其转为绝对路径交给既有 `ResolvableFilePathChip`，绝不把原始 file href 留在 anchor，也不交给浏览器导航。拒绝/空 href 输出纯文本。
+- `FilePathChip`/`ResolvableFilePathChip` 增加可选 label；说明文字保持为可点击 chip 的正文。普通绝对路径的说明文字同样保留，路径文字本身仍显示原文件 chip。保持 sessionId/basePaths、`previewOnly:true`、原右键“在文件管理器中显示”操作，无新增 IPC 或授权放宽。
+- 实测发现 Web Remote 原 HTML 渲染 iframe 使用桌面 proma-file 协议，浏览器不能加载。`DiffTabContent` 在 Web Remote 直接使用现有授权源码预览，明确显示“手机端 HTML 以源码预览显示；渲染预览请在桌面打开”，不创建不能加载的 iframe；桌面 HTML 仍使用原 sandbox iframe，不在主窗口导航。PDF/图片/Markdown 维持原预览器。
+- 纯函数新增6项测试：本地/localhost、根目录文件名、空格/中文、百分号单次解码、query/fragment、编码问号井号，以及远程主机/UNC/凭据/端口/非法编码/控制字符拒绝。
+- 最终全量 `env -u PROMA_DEV_DATA_DIR_NAME bun test`：**1471 pass / 0 fail，179 files，6392 expect**；相对上一轮新增6。所有包 typecheck、main/preload/web-preload/renderer 四项构建通过，仅既有 chunk-size 提示。
+- `link-dir` suite 扩展合成历史 file URL PDF/PNG/HTML/Markdown 及普通绝对路径说明链接；未授权真实临时文件与远程 file URL 均为纯文本。desktop 11/11、iPhone 8/8；桌面尺寸 Web Remote 与实际 Electron 四类预览均覆盖，HTML 手机源码降级提示与内容可见，右键菜单保留；主窗口地址不变，无外部打开。操作窗口新增 main ERROR/FATAL 0，新增运行时异常0。
+- `desktop:fifo` 重跑25项通过，82次心跳200；临时文件/设备、Chrome/profile清理，开发实例 stop，临时 Serve 关闭。不读写真实发票内容，不写生产数据/安装应用。`PERSONAL.md` 增补差异，本 changelog 末尾追加；数据格式、版本与依赖不变。

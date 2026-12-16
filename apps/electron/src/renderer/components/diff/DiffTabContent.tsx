@@ -329,9 +329,9 @@ export function DiffTabContent({ filePath, dirPath, sessionId, gitRoot, previewO
   const [officeHtml, setOfficeHtml] = React.useState('')
   const [officeHtmlUrl, setOfficeHtmlUrl] = React.useState('')
   const [officeText, setOfficeText] = React.useState('')
-  // HTML 默认展示运行后的页面；用户可随时切换回源码高亮预览。
+  // 桌面 HTML 默认渲染，可切换源码；Web Remote 无本地协议支持，明确降级为源码。
   const [htmlPreviewUrl, setHtmlPreviewUrl] = React.useState('')
-  const [htmlSourceMode, setHtmlSourceMode] = React.useState(false)
+  const [htmlSourceMode, setHtmlSourceMode] = React.useState(isWebRemote)
   const [pdfSrc, setPdfSrc] = React.useState('')
   const [pdfZoom, setPdfZoom] = React.useState(100)
   const pdfIframeRef = React.useRef<HTMLIFrameElement>(null)
@@ -649,7 +649,7 @@ export function DiffTabContent({ filePath, dirPath, sessionId, gitRoot, previewO
     setOfficeHtmlUrl('')
     setOfficeText('')
     setHtmlPreviewUrl('')
-    setHtmlSourceMode(false)
+    setHtmlSourceMode(isWebRemote)
     setPdfSrc('')
     setPdfZoom(100)
     setImagePath('')
@@ -928,7 +928,7 @@ export function DiffTabContent({ filePath, dirPath, sessionId, gitRoot, previewO
               return
             }
             content = result?.content ?? ''
-            if (isHtml) {
+            if (isHtml && !isWebRemote) {
               const preview = await window.electronAPI.resolveHtmlPreviewPath(filePath, fileAccess)
               if (cancelled) return
               htmlUrl = preview?.url ?? ''
@@ -1709,7 +1709,7 @@ export function DiffTabContent({ filePath, dirPath, sessionId, gitRoot, previewO
           </div>
         )}
 
-        {previewOnly && isHtml && (
+        {previewOnly && isHtml && !isWebRemote && (
           <button
             type="button"
             onClick={() => setHtmlSourceMode((sourceMode) => !sourceMode)}
@@ -1841,6 +1841,11 @@ export function DiffTabContent({ filePath, dirPath, sessionId, gitRoot, previewO
         {toolbarActions}
       </div>
 
+      {isWebRemote && previewOnly && isHtml && (
+        <p role="status" className="shrink-0 border-b border-border/30 px-3 py-2 text-xs text-muted-foreground" data-testid="web-remote-html-source-notice">
+          手机端 HTML 以源码预览显示；渲染预览请在桌面打开。
+        </p>
+      )}
       <div className="relative flex-1 min-h-0 flex">
         <PreviewFindBar
           open={findOpen}

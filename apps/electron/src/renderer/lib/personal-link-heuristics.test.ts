@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { parseHTML } from 'linkedom'
-import { FILENAME_LINK_EXTENSIONS, getFilenameFromPseudoUrl, stripPseudoFilenameLinksFromHtml, stripTrailingUrlPunctuation } from './personal-link-heuristics'
+import { FILENAME_LINK_EXTENSIONS, getFilenameFromPseudoUrl, parseLocalFileUrl, stripPseudoFilenameLinksFromHtml, stripTrailingUrlPunctuation } from './personal-link-heuristics'
 import { htmlToMarkdown } from './markdown-rich-text'
 
 function withDocument(run: () => void): void {
@@ -65,4 +65,41 @@ describe('personal filename-link heuristics', () => {
     }
     expect(stripPseudoFilenameLinksFromHtml('<a href="http://test.py">other.py</a>')).toContain('href=')
   }))
+})
+
+describe('local file URL parsing', () => {
+  test('accepts absolute local and localhost URLs, including root-level filenames', () => {
+    expect(parseLocalFileUrl('file:///tmp/invoice.pdf')).toBe('/tmp/invoice.pdf')
+    expect(parseLocalFileUrl('file://localhost/tmp/invoice.pdf')).toBe('/tmp/invoice.pdf')
+    expect(parseLocalFileUrl('FILE://LOCALHOST/report.md')).toBe('/report.md')
+  })
+  test('decodes spaces and Unicode exactly once', () => {
+    expect(parseLocalFileUrl('file:///tmp/Katy%20Cole%20%E5%8F%91%E7%A5%A8.pdf')).toBe('/tmp/Katy Cole 发票.pdf')
+    expect(parseLocalFileUrl('file:///tmp/中文文件.png')).toBe('/tmp/中文文件.png')
+    expect(parseLocalFileUrl('file:///tmp/literal%2520%2523.md')).toBe('/tmp/literal%20%23.md')
+  })
+  test('strips URL query/fragment, but preserves encoded question/hash filename characters', () => {
+    expect(parseLocalFileUrl('file:///tmp/invoice.pdf?download=1#page=2')).toBe('/tmp/invoice.pdf')
+    expect(parseLocalFileUrl('file:///tmp/invoice.pdf#page=2?ignored')).toBe('/tmp/invoice.pdf')
+    expect(parseLocalFileUrl('file:///tmp/a%23b%3Fc.html?view=1#top')).toBe('/tmp/a#b?c.html')
+  })
+  test('rejects remote hosts, UNC, credentials, ports and disguised authorities', () => {
+    for (const url of [
+      'file://server/share/report.pdf', 'file://localhost.example.com/tmp/report.pdf',
+      'file://user@localhost/tmp/report.pdf', 'file://localhost:80/tmp/report.pdf',
+      'file://%6cocalhost/tmp/report.pdf', 'file:////server/share/report.pdf',
+      'file://localhost//server/report.pdf', 'file:///%2fserver/share/report.pdf',
+      'file:///tmp/%5Cserver.pdf', 'file://localhost/tmp/a\\b.pdf',
+    ]) expect(parseLocalFileUrl(url)).toBeNull()
+  })
+  test('rejects non-file schemes, relative/malformed URLs and invalid encodings', () => {
+    for (const url of ['https://example.com/a.pdf', '/tmp/a.pdf', 'file:relative.pdf', 'file:/tmp/a.pdf', 'file://localhost', 'file:///tmp/%ZZ.pdf', 'file:///tmp/%E4.pdf']) {
+      expect(parseLocalFileUrl(url)).toBeNull()
+    }
+  })
+  test('rejects raw and encoded NUL/control characters instead of passing them to IPC', () => {
+    for (const url of ['file:///tmp/a%00.pdf', 'file:///tmp/a%0a.pdf', 'file:///tmp/a%7f.pdf', 'file:///tmp/a\u0000.pdf', 'file:///tmp/a\n.pdf']) {
+      expect(parseLocalFileUrl(url)).toBeNull()
+    }
+  })
 })
