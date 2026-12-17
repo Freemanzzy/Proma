@@ -3052,3 +3052,35 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 - **验证**：基线 `519d1da4` 实测 **1472 pass / 0 fail**；最终 `env -u PROMA_DEV_DATA_DIR_NAME bun test` **1481 pass / 0 fail / 0 error，183 files，6413 expect**（隔离子套件另执行 17 个用例）。6 包 typecheck 通过；main/preload/web-preload/renderer 四项构建及额外 agent-runtime 构建通过，仅既有 renderer chunk-size 提示。依赖安装后 Electron 为 43.8.13；缺失 officecli 从主仓库只读复制，SHA-256 两份一致，未入库。
 - **fixture 实测**：仅隔离 `.proma-dev-fixture`；原 fixture 改名保留。开发实例 full-ui 分级覆盖率 100%；`desktop:quote` 3/3、`iphone:quote` 4/4、`iphone:composer-collapse` 与 `android:composer-collapse` 各 11/11，均无新增动作异常或 HTTP 429。composer 的 Stop/排队展示由原 harness 桩验证，实际运行生命周期由上述 SDK/主进程测试验证，不混称真实模型端到端。开发实例已 stop，临时 Serve、harness 设备/Chrome/profile 已清理，无生产数据写入或生产进程干预。
 - **文档与交付边界**：PERSONAL.md 增加生命周期差异一行，本记录只在末尾追加。现场文件只读核验显示 JSONL 语法完整但存在两条 Pi 对话分支；上下文对账/修复需另获授权，不在本分支自动改历史。Codex 独立审查、合并、推送、打包由父会话继续负责，本执行工未执行这些操作。
+
+
+## 2026-12-18: T3 线程后台监视与原会话自动回报（功能分支）
+
+- 新增个人版 `t3_watch`（add/list/cancel），归属取 Pi 当前会话上下文；登记前只读验证线程存在，每会话最多 10 个，note 最多 200 字。confined、read-only、未知访问工作区不注册，执行和异步回包后复核权限。登记后结束本轮，不让 Agent 用 sleep/循环等待。
+- 主进程默认每 60 秒串行异步 execFile 查询；绝对 PATH 查找及用户 `.local/bin/t3` 回退，单次 20 秒、输出上限 8 MiB，不执行真实线程写操作。覆盖停下、pending 上升沿、不存在、归档、12 小时超时；连续查询失败只记限频 WARN，不冒充完成。
+- 复用委派唤醒控制器的 30 秒合并、现有 busy 检查及 external/bridge 启动；新增可选消息格式、完成确认、销毁及限流延期接口，既有协作委派默认行为与消息不变。T3 每小时最多 10 次，超限保留排队；会话删除、归档、停止或受限时丢弃。启动抛异常保留 outbox，下轮重试。
+- `getConfigDir()/personal-t3-watches.json` 原子持久化登记、pending 边沿及通知 outbox；0600 文件、异步独占临时写/fsync/rename。`personal-settings.json` 的 `t3Watch` 缺省开启，false 关闭工具与查询；损坏设置保守关闭，损坏登记不自动覆盖。无新增渲染层 UI、IPC 或上游数据格式变化。
+- 上游 hook 仅 `main/index.ts`（启停）和 `adapters/pi-builtin-tools.ts`（工具接入）；未修改 `agent-orchestrator.ts` 或 `agent-service.ts`，避免与并行队列修正冲突。同步说明：新增 `docs/personal/t3-watch.md`，`PERSONAL.md` 仅增加差异入口。
+- 验证：基线 `519d1da4` 隔离只读快照实测 **1472 pass / 0 fail**；本分支 `env -u PROMA_DEV_DATA_DIR_NAME bun test` **1505 pass / 0 fail / 0 error**（新增 33 项，既有委派 9 项全过）。工作区 typecheck 与 main、agent-runtime、terminal-runtime、preload、renderer、web-preload 六项构建通过。首次全量因 worktree 缺 Electron 二进制失败，安装指定 Electron 43.8.13 后复跑通过；不是产品测试回归。
+- 开发实测：只在 `.proma-dev-fixture` 自建合成会话中恢复登记，临时 PATH 假 T3 第一次返回 running、第二次 completed；真实主进程约 60 秒查询后、再合并 30 秒，注入 **1** 条自动通知，runCount=2，outbox 清空。故意引用不存在的 fixture 渠道，消息注入后以 channel_not_found 预检收口，未请求任何真实模型。full-ui 分级覆盖率 100%；通过 mobile-preview.sh stop 逐 PID 核验停止，开发端口与临时 8443 Serve 已关闭。未做本功能无关的手机 UI harness。
+- 独立 Codex 审查、合并与打包由父会话继续负责；本分支未推送、未合并、未安装。极端崩溃在消息注入与 outbox 确认之间仍可能重复回报，详见功能说明限制。
+
+
+## 2026-12-18: T3 自动回报第二轮——投递确认与退出/落盘边界修复
+
+- 基于父会话 Codex 首审，四项 P2 均采纳并修复；先合入 `personal` 的 `59c4c4e8`（merge `6cc9948c`），仅 PERSONAL 与 changelog 的新增段落冲突，双方原文均保留。
+- **通知确认**：新增可选 `onUserMessagePersisted` 回执，在用户消息成功追加 JSONL 后触发，由 headless service 转发；T3 的唤醒控制器开启 `requireDeliveryConfirmation`，headless 正常返回但未获回执时按 not-delivered 保留 outbox 并下轮重试。回执后的模型/预检错误不重发；协作委派默认确认策略不变。上游增量仅 orchestrator 3 行、service 2 行，不改已合入的队列生命周期区域。
+- **确认落盘失败**：保存使用内存 revision / persistedRevision 标记脏状态，失败后即使已无线程/通知，空闲 tick 仍重试写入；期间不重新派发已经确认的通知，恢复后重启也不重放旧 outbox。
+- **退出清理**：共享唤醒控制器增加永久 disposed 标记，所有依赖 await 的成功/失败出口复查生命周期；动态 import 的 headless 包装层也检查取消标记。dispose 后的迟到依赖不启动 run、不重建 polling、不删除未投递 outbox。
+- **损坏状态**：只有 undefined 代表文件不存在；JSON null、标量和数组均按损坏处理，拒绝覆盖原文件。功能说明同步更新 `docs/personal/t3-watch.md`，首轮历史记录保留。
+- **测试**：合并后 personal 隔离快照实测 **1481 pass / 0 fail**（183 files）；本分支全量 **1529 pass / 0 fail / 0 error**（184 files，6597 expect），相关三文件 **58 pass / 0 fail**，其中隔离子套件另执行 9 项。第二轮新增 15 个根测试与 1 个隔离子测试，覆盖正常返回但注入失败、回执后模型错误/异常、ack 磁盘失败后的空闲恢复、null 原文保留，以及五类延迟依赖/动态包装期间 dispose。typecheck 六包与 main/preload/renderer/web-preload 四项构建均通过，并额外通过 agent-runtime、terminal-runtime 构建；仅既有 renderer chunk-size 提示。
+- **真实 fixture 重跑**：假 t3 的 normal/retry 两线程均 running→completed，两个自建会话各收到且仅收到 **1** 条通知。retry 会话用自建 JSONL 目录制造首次 EISDIR 写入失败，观察到 **1** 次 not-delivered 且磁盘 outbox 保留；把该测试目录改名保留并恢复普通文件后，下一监视轮重试成功。最终 **2** 次 confirmed-delivered，watches/outbox 均空。两会话均在通知写入后以不存在的 fixture 渠道预检收口，无真实模型请求。通过 mobile-preview.sh stop 逐 PID 核验停止；17889/5173 与临时 8443 Serve 关闭，正式路由保留。
+- 本执行工未运行独立复审、推送、合并到 personal、打包或安装；父会话负责修复复审与发布收口。极端崩溃发生在通知已保存而确认尚未落盘之间仍可能重复回报，不承诺 exactly-once。
+
+## 2026-12-18: T3 监视第三轮（父会话小修）— 关闭时保留通知、回执即确认
+
+Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复：
+
+- 通知进入 30 秒合并队列后若 `t3Watch` 被关闭，唤醒控制器以 `disabled` 收口；T3 服务现在把 `disabled` 与 `start-error`/`not-delivered` 同样视为可重试，保留 outbox，重新开启后补发，不再被确认清空。
+- 启用 `requireDeliveryConfirmation` 时，收到 `onUserMessagePersisted` 回执即以 `delivered` 收口并触发 outbox 确认，不再等整轮模型运行结束；随后运行正常结束、抛错或应用退出（dispose）都不会再次收口。协作委派（未启用确认）行为不变。
+- 新增 3 个唤醒控制器测试（回执后 dispose、回执后抛错只收口一次、合并期间关闭不启动 run 并以 disabled 收口）。typecheck 通过；全量 **1532 pass / 0 fail**。

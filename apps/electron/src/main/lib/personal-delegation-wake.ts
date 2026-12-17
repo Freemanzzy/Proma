@@ -30,6 +30,8 @@ interface WakeCallbacks {
   onError: (error: string) => void
   onComplete: () => void
   onTitleUpdated: (title: string) => void
+  onUserMessagePersisted?: () => void
+  isCancelled?: () => boolean
 }
 
 export interface DelegationWakeDependencies {
@@ -43,6 +45,11 @@ export interface DelegationWakeDependencies {
   windowMs?: number
   maxPerHour?: number
   log?: (message: string) => void
+  /** Optional personal integrations; delegation defaults remain unchanged. */
+  formatMessage?: (records: DelegationWakeRecord[]) => string
+  deferWhenRateLimited?: boolean
+  requireDeliveryConfirmation?: boolean
+  onSettled?: (records: DelegationWakeRecord[], reason: string) => void
 }
 
 const WINDOW_MS = 60 * 60 * 1000
@@ -60,6 +67,7 @@ export function createPersonalDelegationWakeController(dependencies: DelegationW
     if (/^(?:run-error|start-error|dependency-error)\b/.test(message)) console.warn(`[子任务唤醒] ${message}`)
     else recordPersonalInfo('子任务唤醒', message)
   })
+  let disposed = false
   const consumed = new Set<string>()
   const pending = new Map<string, {
     records: DelegationWakeRecord[]
@@ -70,10 +78,11 @@ export function createPersonalDelegationWakeController(dependencies: DelegationW
   }>()
   const wakeTimes = new Map<string, number[]>()
 
-  function dropPending(parentSessionId: string, item: NonNullable<ReturnType<typeof pending.get>>): void {
+  function dropPending(parentSessionId: string, item: NonNullable<ReturnType<typeof pending.get>>, reason?: string): void {
     if (item.timer) clearTimeout(item.timer)
     if (item.polling) clearInterval(item.polling)
     pending.delete(parentSessionId)
+    if (reason) dependencies.onSettled?.(item.records, reason)
   }
 
   function markConsumed(ids: string[]): void {
@@ -87,42 +96,56 @@ export function createPersonalDelegationWakeController(dependencies: DelegationW
 
   async function attempt(parentSessionId: string): Promise<void> {
     const item = pending.get(parentSessionId)
-    if (!item || item.running || now() < item.readyAt) return
+    if (disposed || !item || item.running || now() < item.readyAt) return
     item.running = true
     const log = (reason: string) => logger(`${reason}: parentSessionId=${parentSessionId}`)
-    if (!dependencies.enabled()) { log('disabled'); dropPending(parentSessionId, item); return }
+    if (!dependencies.enabled()) { log('disabled'); dropPending(parentSessionId, item, 'disabled'); return }
 
     let meta: ParentSession | undefined
     let busy: boolean
     try {
       meta = await dependencies.getParentSession(parentSessionId)
+      if (disposed || pending.get(parentSessionId) !== item) return
       busy = await dependencies.isBusy(parentSessionId)
+      if (disposed || pending.get(parentSessionId) !== item) return
     } catch (error) {
+      if (disposed || pending.get(parentSessionId) !== item) return
       item.running = false
       log(`dependency-error ${String(error).slice(0, 160)}`)
       if (!item.polling) item.polling = setInterval(() => { void attempt(parentSessionId) }, pollMs)
       return
     }
-    if (!meta || meta.archived || !meta.channelId) { log('missing-or-archived'); dropPending(parentSessionId, item); return }
-    if (meta.stoppedByUser) { log('stopped'); dropPending(parentSessionId, item); return }
+    if (!meta || meta.archived || !meta.channelId) { log('missing-or-archived'); dropPending(parentSessionId, item, 'missing-or-archived'); return }
+    if (meta.stoppedByUser) { log('stopped'); dropPending(parentSessionId, item, 'stopped'); return }
     const ready = item.records.filter((record) => !consumed.has(record.delegationId))
-    if (ready.length === 0) { log('consumed'); dropPending(parentSessionId, item); return }
+    if (ready.length === 0) { log('consumed'); dropPending(parentSessionId, item, 'consumed'); return }
     if (busy) {
       item.running = false
       log('queued')
       if (!item.polling) item.polling = setInterval(() => { void attempt(parentSessionId) }, pollMs)
       return
     }
-    if (item.polling) clearInterval(item.polling)
+    if (item.polling) { clearInterval(item.polling); item.polling = undefined }
     const currentTime = now()
     const recent = (wakeTimes.get(parentSessionId) ?? []).filter((time) => currentTime - time < windowMs)
     wakeTimes.set(parentSessionId, recent)
-    if (recent.length >= maxPerHour) { log('rate-limited'); dropPending(parentSessionId, item); return }
+    if (recent.length >= maxPerHour) {
+      if (dependencies.deferWhenRateLimited) {
+        log('rate-limited-queued')
+        item.running = false
+        item.readyAt = recent[0]! + windowMs
+        item.timer = setTimeout(() => { void attempt(parentSessionId) }, Math.max(1, item.readyAt - currentTime))
+        return
+      }
+      log('rate-limited'); dropPending(parentSessionId, item, 'rate-limited'); return
+    }
     dropPending(parentSessionId, item)
     recent.push(currentTime)
     const notices = ready.map((record) => `- ${record.title}（${record.status}，delegationId=${record.delegationId}）`).join('\n')
-    const userMessage = `【子任务完成·自动通知】以下协作子任务已结束：\n${notices}\n请用 get_delegation_results 读取结果，按原计划复核并继续；若无需继续，简要说明即可。`
+    const userMessage = dependencies.formatMessage?.(ready) ?? `【子任务完成·自动通知】以下协作子任务已结束：\n${notices}\n请用 get_delegation_results 读取结果，按原计划复核并继续；若无需继续，简要说明即可。`
     log(`wake count=${ready.length}`)
+    if (disposed) return
+    let deliveryConfirmed = false
     try {
       await dependencies.runAgentHeadless({
         sessionId: parentSessionId,
@@ -142,13 +165,27 @@ export function createPersonalDelegationWakeController(dependencies: DelegationW
         onError: (error) => logger(`run-error: parentSessionId=${parentSessionId} error=${String(error).slice(0, 200)}`),
         onComplete: () => logger(`run-completed: parentSessionId=${parentSessionId}`),
         onTitleUpdated: () => {},
+        // 回执即确认：不把确认推迟到整轮模型运行结束，避免正常退出后重启重复投递。
+        onUserMessagePersisted: () => {
+          if (deliveryConfirmed) return
+          deliveryConfirmed = true
+          if (dependencies.requireDeliveryConfirmation) dependencies.onSettled?.(ready, 'delivered')
+        },
+        isCancelled: () => disposed,
       })
+      if (disposed) return
+      if (dependencies.requireDeliveryConfirmation && deliveryConfirmed) return
+      dependencies.onSettled?.(ready, !dependencies.requireDeliveryConfirmation || deliveryConfirmed ? 'delivered' : 'not-delivered')
     } catch (error) {
+      if (disposed) return
       logger(`start-error: parentSessionId=${parentSessionId} error=${String(error).slice(0, 200)}`)
+      if (dependencies.requireDeliveryConfirmation && deliveryConfirmed) return
+      dependencies.onSettled?.(ready, 'start-error')
     }
   }
 
   function notifyFinished(record: DelegationWakeRecord): void {
+    if (disposed) return
     if (!dependencies.enabled()) { logger(`disabled: delegationId=${record.delegationId}`); return }
     if (consumed.has(record.delegationId)) { logger(`consumed: delegationId=${record.delegationId}`); return }
     let item = pending.get(record.parentSessionId)
@@ -162,7 +199,11 @@ export function createPersonalDelegationWakeController(dependencies: DelegationW
     item.timer = setTimeout(() => { void attempt(record.parentSessionId) }, coalesceMs)
   }
 
-  return { markConsumed, markRestarted, notifyFinished }
+  function dispose(): void {
+    disposed = true
+    for (const [id, item] of pending) dropPending(id, item)
+  }
+  return { markConsumed, markRestarted, notifyFinished, dispose }
 }
 
 function isPersonalDelegationAutoWakeEnabled(): boolean {
@@ -178,7 +219,11 @@ const personalController = createPersonalDelegationWakeController({
   enabled: isPersonalDelegationAutoWakeEnabled,
   getParentSession: async (sessionId) => (await import('./agent-session-manager')).getAgentSessionMeta(sessionId),
   isBusy: async (sessionId) => (await import('./agent-service')).isAgentSessionBusy(sessionId),
-  runAgentHeadless: async (input, callbacks) => (await import('./agent-service')).runAgentHeadless(input, callbacks),
+  runAgentHeadless: async (input, callbacks) => {
+    const service = await import('./agent-service')
+    if (callbacks.isCancelled?.()) return
+    return service.runAgentHeadless(input, callbacks)
+  },
 })
 
 export function markPersonalDelegationsConsumed(ids: string[]): void {

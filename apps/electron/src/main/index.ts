@@ -117,6 +117,7 @@ import {
   stopBridgeSelfHealing,
 } from './lib/bridge-registry'
 import { startScheduler, stopScheduler } from './lib/automation-scheduler'
+import { startPersonalT3Watch, stopPersonalT3Watch } from './lib/personal-t3-watch-service'
 import { startPersonalHealthCheck, stopPersonalHealthCheck } from './lib/personal-health-check'
 import { startPersonalQuitWatchdog } from './lib/personal-quit-watchdog'
 import { registerQuitUnloadGuard } from './lib/quit-unload-guard'
@@ -795,6 +796,7 @@ async function bootstrap(): Promise<void> {
   // 与 Web Remote 一样，必须放在 dock/settings 和 Bridge 初始化等可能触发钥匙串弹窗的步骤之前。
   safeRun('startScheduler', startScheduler)
   safeRun('startPersonalHealthCheck', startPersonalHealthCheck)
+  safeRun('startPersonalT3Watch', startPersonalT3Watch)
 
   if (fullUiBridge) {
     const counts = fullUiBridge.getRegistrationCounts()
@@ -1010,6 +1012,7 @@ app.on('before-quit', () => {
   // 停止定时任务调度器
   stopScheduler()
   stopPersonalHealthCheck()
+  stopPersonalT3Watch()
   stopPlanningReminderScheduler()
   stopPlanningNativeSyncCoordinator()
   // 释放飞书同步防休眠

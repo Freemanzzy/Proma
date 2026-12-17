@@ -43,6 +43,9 @@ import { fetchInstallerManifest, findInstallerSource } from '../installer-manife
 import { shouldOfferWindowsShellInstaller } from './windows-shell-installer'
 import { buildPiCollaborationTools } from '../agent-collaboration-tools'
 import { buildEgoBrowserTools } from './pi-ego-browser-tool'
+import { buildPersonalT3WatchTools } from './personal-t3-watch-tools'
+import { isPersonalT3WatchEnabled, personalT3WatchAction } from '../personal-t3-watch-service'
+import { isT3WorkspaceAllowed } from '../personal-t3-watch-io'
 import { buildPersonalWorkspaceRoutingTools } from './personal-workspace-routing-tools'
 import { getPersonalRoutingDirectory, personalReadWorkspaceMemory, personalRoutingToolsEnabled, suggestPersonalWorkspaceMove } from '../personal-workspace-routing-service'
 import { serializePiToolResultPayload } from './pi-tool-result-json'
@@ -1213,6 +1216,10 @@ export async function buildPiBuiltinTools(
   ctx: PiBuiltinToolsContext,
 ): Promise<PiBuiltinToolsResult> {
   const tools: ToolDefinition[] = []
+  tools.push(...buildPersonalT3WatchTools(sdk, {
+    enabled: () => isPersonalT3WatchEnabled() && isT3WorkspaceAllowed(getAgentWorkspace(getAgentSessionMeta(ctx.sessionId)?.workspaceId ?? '')),
+    action: input => personalT3WatchAction(ctx.sessionId, input),
+  }))
   tools.push(...buildPersonalWorkspaceRoutingTools(sdk, {
     enabled: () => personalRoutingToolsEnabled(ctx.sessionId),
     list: () => getPersonalRoutingDirectory(ctx.sessionId),
