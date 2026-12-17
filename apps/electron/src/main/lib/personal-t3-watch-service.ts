@@ -34,7 +34,8 @@ function createService() {
     formatMessage: records => formatT3WakeMessage(records.map(r => r.title)),
     onSettled: (records, reason) => {
       log(`settled reason=${reason} count=${records.length}`)
-      if (reason === 'start-error' || reason === 'not-delivered') { controller.retry(records.map(r => r.delegationId)); return }
+      // disabled：功能临时关闭时保留 outbox，重新开启后由下一轮 tick 补发。
+      if (reason === 'start-error' || reason === 'not-delivered' || reason === 'disabled') { controller.retry(records.map(r => r.delegationId)); return }
       void controller.acknowledge(records.map(r => r.delegationId)).catch(() => log('WARN acknowledge-failed'))
     },
     log,

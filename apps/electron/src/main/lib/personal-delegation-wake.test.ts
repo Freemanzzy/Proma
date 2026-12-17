@@ -182,4 +182,39 @@ describe('personal delegation auto wake', () => {
     expect(settled).toEqual([])
   })
 
+
+  it('confirmed delivery settles as soon as the persisted receipt arrives, even if disposed before the run ends', async () => {
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    let persisted!: () => void
+    const receipt = new Promise<void>(resolve => { persisted = resolve })
+    const settled: string[] = []
+    const h = makeHarness({ coalesceMs: 1, requireDeliveryConfirmation: true, runAgentHeadless: async (_input, callbacks) => {
+      callbacks.onUserMessagePersisted?.(); persisted(); await gate
+    }, onSettled: (_records, reason) => settled.push(reason) })
+    h.controller.notifyFinished(record('receipt-then-dispose'))
+    await receipt
+    expect(settled).toEqual(['delivered'])
+    h.controller.dispose(); release(); await pause(10)
+    expect(settled).toEqual(['delivered'])
+  })
+  it('confirmed delivery settles once when the run later throws after the receipt', async () => {
+    const settled: string[] = []
+    const h = makeHarness({ coalesceMs: 1, requireDeliveryConfirmation: true, runAgentHeadless: async (_input, callbacks) => {
+      callbacks.onUserMessagePersisted?.(); throw new Error('model failed')
+    }, onSettled: (_records, reason) => settled.push(reason) })
+    h.controller.notifyFinished(record('receipt-then-throw'))
+    await pause(20)
+    expect(settled).toEqual(['delivered'])
+  })
+  it('disabling before the coalesced wake settles as disabled without starting a run', async () => {
+    const settled: string[] = []
+    let on = true
+    const h = makeHarness({ coalesceMs: 5, enabled: () => on, onSettled: (_records, reason) => settled.push(reason) })
+    h.controller.notifyFinished(record('disabled-before-wake'))
+    on = false
+    await pause(20)
+    expect(h.calls).toEqual([])
+    expect(settled).toEqual(['disabled'])
+  })
 })

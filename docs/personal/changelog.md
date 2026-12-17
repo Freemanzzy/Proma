@@ -3076,3 +3076,11 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 - **测试**：合并后 personal 隔离快照实测 **1481 pass / 0 fail**（183 files）；本分支全量 **1529 pass / 0 fail / 0 error**（184 files，6597 expect），相关三文件 **58 pass / 0 fail**，其中隔离子套件另执行 9 项。第二轮新增 15 个根测试与 1 个隔离子测试，覆盖正常返回但注入失败、回执后模型错误/异常、ack 磁盘失败后的空闲恢复、null 原文保留，以及五类延迟依赖/动态包装期间 dispose。typecheck 六包与 main/preload/renderer/web-preload 四项构建均通过，并额外通过 agent-runtime、terminal-runtime 构建；仅既有 renderer chunk-size 提示。
 - **真实 fixture 重跑**：假 t3 的 normal/retry 两线程均 running→completed，两个自建会话各收到且仅收到 **1** 条通知。retry 会话用自建 JSONL 目录制造首次 EISDIR 写入失败，观察到 **1** 次 not-delivered 且磁盘 outbox 保留；把该测试目录改名保留并恢复普通文件后，下一监视轮重试成功。最终 **2** 次 confirmed-delivered，watches/outbox 均空。两会话均在通知写入后以不存在的 fixture 渠道预检收口，无真实模型请求。通过 mobile-preview.sh stop 逐 PID 核验停止；17889/5173 与临时 8443 Serve 关闭，正式路由保留。
 - 本执行工未运行独立复审、推送、合并到 personal、打包或安装；父会话负责修复复审与发布收口。极端崩溃发生在通知已保存而确认尚未落盘之间仍可能重复回报，不承诺 exactly-once。
+
+## 2026-12-18: T3 监视第三轮（父会话小修）— 关闭时保留通知、回执即确认
+
+Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复：
+
+- 通知进入 30 秒合并队列后若 `t3Watch` 被关闭，唤醒控制器以 `disabled` 收口；T3 服务现在把 `disabled` 与 `start-error`/`not-delivered` 同样视为可重试，保留 outbox，重新开启后补发，不再被确认清空。
+- 启用 `requireDeliveryConfirmation` 时，收到 `onUserMessagePersisted` 回执即以 `delivered` 收口并触发 outbox 确认，不再等整轮模型运行结束；随后运行正常结束、抛错或应用退出（dispose）都不会再次收口。协作委派（未启用确认）行为不变。
+- 新增 3 个唤醒控制器测试（回执后 dispose、回执后抛错只收口一次、合并期间关闭不启动 run 并以 disabled 收口）。typecheck 通过；全量 **1532 pass / 0 fail**。

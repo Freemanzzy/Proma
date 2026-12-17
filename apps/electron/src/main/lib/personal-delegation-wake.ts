@@ -165,15 +165,22 @@ export function createPersonalDelegationWakeController(dependencies: DelegationW
         onError: (error) => logger(`run-error: parentSessionId=${parentSessionId} error=${String(error).slice(0, 200)}`),
         onComplete: () => logger(`run-completed: parentSessionId=${parentSessionId}`),
         onTitleUpdated: () => {},
-        onUserMessagePersisted: () => { deliveryConfirmed = true },
+        // 回执即确认：不把确认推迟到整轮模型运行结束，避免正常退出后重启重复投递。
+        onUserMessagePersisted: () => {
+          if (deliveryConfirmed) return
+          deliveryConfirmed = true
+          if (dependencies.requireDeliveryConfirmation) dependencies.onSettled?.(ready, 'delivered')
+        },
         isCancelled: () => disposed,
       })
       if (disposed) return
+      if (dependencies.requireDeliveryConfirmation && deliveryConfirmed) return
       dependencies.onSettled?.(ready, !dependencies.requireDeliveryConfirmation || deliveryConfirmed ? 'delivered' : 'not-delivered')
     } catch (error) {
       if (disposed) return
       logger(`start-error: parentSessionId=${parentSessionId} error=${String(error).slice(0, 200)}`)
-      dependencies.onSettled?.(ready, dependencies.requireDeliveryConfirmation && deliveryConfirmed ? 'delivered' : 'start-error')
+      if (dependencies.requireDeliveryConfirmation && deliveryConfirmed) return
+      dependencies.onSettled?.(ready, 'start-error')
     }
   }
 
