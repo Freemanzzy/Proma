@@ -1390,7 +1390,12 @@ export function installRuntimeGuardHooks(session: AgentSession, guard: AgentRunt
 export class PiAgentAdapter implements AgentProviderAdapter {
   private activeSessions = new Map<string, ActivePiSession>()
 
+  getActiveSessionIds(): string[] {
+    return [...this.activeSessions.keys()]
+  }
+
   async *query(input: PiAgentQueryOptions): AsyncIterable<SDKMessage> {
+    if (this.activeSessions.has(input.sessionId)) throw new Error('会话正在启动或运行中，请等待当前请求结束后再发送。')
     const active = createActivePiSession()
     this.activeSessions.set(input.sessionId, active)
     const queue = createAsyncQueue<SDKMessage>()
@@ -1403,6 +1408,7 @@ export class PiAgentAdapter implements AgentProviderAdapter {
     let unsubscribe: (() => void) | undefined
     let unsubscribeCheckpoint: (() => void) | undefined
     let requestProxyDispatcher: Dispatcher | undefined
+    let promptWork: Promise<void> | undefined
 
     const cleanupActiveSession = (): void => {
       try {
@@ -1933,7 +1939,7 @@ export class PiAgentAdapter implements AgentProviderAdapter {
         // 手动压缩：走 pi 原生 session.compact()，而非把 /compact 当普通 prompt 发给模型。
         // compaction_start/end 事件已在上面的 subscribe 中转成 compacting/compact_boundary system 消息；
         // compact() 不发 agent_end，故这里补一个合成 result 消息收束本轮（供 orchestrator 结束消费循环）。
-        session.compact()
+        promptWork = session.compact()
           .then(() => {
             queue.push({
               type: 'result',
@@ -2078,7 +2084,7 @@ export class PiAgentAdapter implements AgentProviderAdapter {
           }
         }
 
-        runPromptChain()
+        promptWork = runPromptChain()
           .then(() => queue.close())
           .catch((error) => queue.fail(error))
           .finally(cleanupActiveSession)
@@ -2095,6 +2101,12 @@ export class PiAgentAdapter implements AgentProviderAdapter {
         yield next.value
       }
     } finally {
+      // Closing the message iterator does not cancel Pi's prompt/tool promise.
+      // Do not dispose/remove its only Stop handle until that work has drained.
+      if (!active.disposed) {
+        this.abort(input.sessionId)
+        await promptWork
+      }
       cleanupActiveSession()
     }
   }
