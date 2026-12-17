@@ -180,6 +180,30 @@ describe('T3 watch state machine', () => {
     second.setThread({ status: 'completed', activeRunId: null }); await second.controller.tick()
     expect(second.notices.map(n => n.kind)).toEqual(['pending', 'stopped'])
   })
+  it('acknowledgement persistence failure is retried while idle without redelivery', async () => {
+    let disk: T3WatchState | undefined
+    let broken = false
+    const storage = { load: async () => structuredClone(disk), save: async (state: T3WatchState) => { if (broken) throw new Error('fixture disk full'); disk = structuredClone(state) } }
+    const h = harness(storage); await add(h)
+    h.setThread({ status: 'completed', activeRunId: null }); await h.controller.tick()
+    broken = true
+    await expect(h.controller.acknowledge(h.notices.map(n => n.id))).rejects.toThrow('disk full')
+    expect(disk?.notices).toHaveLength(1)
+    broken = false; await h.controller.tick()
+    expect(disk?.watches).toEqual([])
+    expect(disk?.notices).toEqual([])
+    expect(h.notices).toHaveLength(1)
+    const restarted = harness(storage); await restarted.controller.start(); await delay(5)
+    expect(restarted.notices).toEqual([])
+  })
+  for (const raw of [null, false, 0, 'text', []]) it(`rejects non-object persisted state ${JSON.stringify(raw)} without replacing it`, async () => {
+    const path = join(await temp(), 'watches.json')
+    const before = JSON.stringify(raw); await writeFile(path, before)
+    const h = harness(createT3WatchStorage(path))
+    await expect(h.controller.start()).rejects.toThrow('损坏')
+    await expect(add(h)).rejects.toThrow('损坏')
+    expect(await readFile(path, 'utf8')).toBe(before)
+  })
   it('corrupt persistence is fail-closed and never overwritten', async () => {
     let saves = 0
     const h = harness({ load: async () => ({ version: 77 }), save: async () => { saves++ } })
@@ -230,6 +254,34 @@ describe('T3 wake integration', () => {
     expect(calls).toHaveLength(1)
     busy = false; await delay(10)
     expect(calls).toHaveLength(2)
+  })
+  for (const mode of ['before-persist', 'model-error', 'throw-after-persist'] as const) it(`delivery confirmation distinguishes ${mode} from successful notification persistence`, async () => {
+    const reasons: string[] = []
+    let attempt = 0
+    const wake = createPersonalDelegationWakeController({
+      enabled: () => true, getParentSession: () => ({ channelId: 'fixture' }), isBusy: () => false,
+      requireDeliveryConfirmation: true,
+      runAgentHeadless: async (_input, callbacks) => {
+        attempt++
+        if (mode !== 'before-persist' || attempt > 1) callbacks.onUserMessagePersisted?.()
+        callbacks.onError('fixture error (headless still resolves normally)')
+        if (mode === 'throw-after-persist') throw new Error('fixture post-persist failure')
+      },
+      onSettled: (records, reason) => { reasons.push(reason); const ids = records.map(r => r.delegationId); if (reason === 'not-delivered' || reason === 'start-error') h.controller.retry(ids); else void h.controller.acknowledge(ids) },
+      coalesceMs: 2, log: () => {},
+    })
+    cleanup.push(() => wake.dispose())
+    const h = harness({ notify: n => wake.notifyFinished({ delegationId: n.id, parentSessionId: n.sessionId, title: formatT3Notice(n), status: n.kind, channelId: 'fixture' }) })
+    await add(h); h.setThread({ status: 'completed', activeRunId: null }); await h.controller.tick(); await delay(10)
+    expect(attempt).toBe(1)
+    if (mode === 'before-persist') {
+      expect(reasons).toEqual(['not-delivered'])
+      expect(h.state()?.notices).toHaveLength(1)
+      await h.controller.tick(); await delay(10)
+      expect(attempt).toBe(2)
+      expect(reasons).toEqual(['not-delivered', 'delivered'])
+    } else expect(reasons).toEqual(['delivered'])
+    expect(h.state()?.notices).toEqual([])
   })
   it('a thrown headless start retains durable notice and retries on the next monitor tick', async () => {
     let starts = 0

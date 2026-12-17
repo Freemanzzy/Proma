@@ -3064,3 +3064,15 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 - 验证：基线 `519d1da4` 隔离只读快照实测 **1472 pass / 0 fail**；本分支 `env -u PROMA_DEV_DATA_DIR_NAME bun test` **1505 pass / 0 fail / 0 error**（新增 33 项，既有委派 9 项全过）。工作区 typecheck 与 main、agent-runtime、terminal-runtime、preload、renderer、web-preload 六项构建通过。首次全量因 worktree 缺 Electron 二进制失败，安装指定 Electron 43.8.13 后复跑通过；不是产品测试回归。
 - 开发实测：只在 `.proma-dev-fixture` 自建合成会话中恢复登记，临时 PATH 假 T3 第一次返回 running、第二次 completed；真实主进程约 60 秒查询后、再合并 30 秒，注入 **1** 条自动通知，runCount=2，outbox 清空。故意引用不存在的 fixture 渠道，消息注入后以 channel_not_found 预检收口，未请求任何真实模型。full-ui 分级覆盖率 100%；通过 mobile-preview.sh stop 逐 PID 核验停止，开发端口与临时 8443 Serve 已关闭。未做本功能无关的手机 UI harness。
 - 独立 Codex 审查、合并与打包由父会话继续负责；本分支未推送、未合并、未安装。极端崩溃在消息注入与 outbox 确认之间仍可能重复回报，详见功能说明限制。
+
+
+## 2026-12-18: T3 自动回报第二轮——投递确认与退出/落盘边界修复
+
+- 基于父会话 Codex 首审，四项 P2 均采纳并修复；先合入 `personal` 的 `59c4c4e8`（merge `6cc9948c`），仅 PERSONAL 与 changelog 的新增段落冲突，双方原文均保留。
+- **通知确认**：新增可选 `onUserMessagePersisted` 回执，在用户消息成功追加 JSONL 后触发，由 headless service 转发；T3 的唤醒控制器开启 `requireDeliveryConfirmation`，headless 正常返回但未获回执时按 not-delivered 保留 outbox 并下轮重试。回执后的模型/预检错误不重发；协作委派默认确认策略不变。上游增量仅 orchestrator 3 行、service 2 行，不改已合入的队列生命周期区域。
+- **确认落盘失败**：保存使用内存 revision / persistedRevision 标记脏状态，失败后即使已无线程/通知，空闲 tick 仍重试写入；期间不重新派发已经确认的通知，恢复后重启也不重放旧 outbox。
+- **退出清理**：共享唤醒控制器增加永久 disposed 标记，所有依赖 await 的成功/失败出口复查生命周期；动态 import 的 headless 包装层也检查取消标记。dispose 后的迟到依赖不启动 run、不重建 polling、不删除未投递 outbox。
+- **损坏状态**：只有 undefined 代表文件不存在；JSON null、标量和数组均按损坏处理，拒绝覆盖原文件。功能说明同步更新 `docs/personal/t3-watch.md`，首轮历史记录保留。
+- **测试**：合并后 personal 隔离快照实测 **1481 pass / 0 fail**（183 files）；本分支全量 **1529 pass / 0 fail / 0 error**（184 files，6597 expect），相关三文件 **58 pass / 0 fail**，其中隔离子套件另执行 9 项。第二轮新增 15 个根测试与 1 个隔离子测试，覆盖正常返回但注入失败、回执后模型错误/异常、ack 磁盘失败后的空闲恢复、null 原文保留，以及五类延迟依赖/动态包装期间 dispose。typecheck 六包与 main/preload/renderer/web-preload 四项构建均通过，并额外通过 agent-runtime、terminal-runtime 构建；仅既有 renderer chunk-size 提示。
+- **真实 fixture 重跑**：假 t3 的 normal/retry 两线程均 running→completed，两个自建会话各收到且仅收到 **1** 条通知。retry 会话用自建 JSONL 目录制造首次 EISDIR 写入失败，观察到 **1** 次 not-delivered 且磁盘 outbox 保留；把该测试目录改名保留并恢复普通文件后，下一监视轮重试成功。最终 **2** 次 confirmed-delivered，watches/outbox 均空。两会话均在通知写入后以不存在的 fixture 渠道预检收口，无真实模型请求。通过 mobile-preview.sh stop 逐 PID 核验停止；17889/5173 与临时 8443 Serve 关闭，正式路由保留。
+- 本执行工未运行独立复审、推送、合并到 personal、打包或安装；父会话负责修复复审与发布收口。极端崩溃发生在通知已保存而确认尚未落盘之间仍可能重复回报，不承诺 exactly-once。

@@ -396,6 +396,7 @@ export async function runAgentHeadless(
     onError: (error: string) => void
     onComplete: (messages?: AgentMessage[]) => void
     onTitleUpdated: (title: string) => void
+    onUserMessagePersisted?: () => void
     source?: AgentExternalRunSource
     originSessionId?: string
   },
@@ -423,6 +424,7 @@ export async function runAgentHeadless(
 
   try {
     await orchestrator.sendMessage(runInput, {
+      onUserMessagePersisted: callbacks.onUserMessagePersisted,
       onError: (error, opts) => {
         callbacks.onError(error)
         eventBus.emit(runInput.sessionId, { kind: 'proma_event', event: { type: 'web_remote_push_error', message: String(error) } })

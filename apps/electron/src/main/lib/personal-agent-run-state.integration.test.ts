@@ -116,6 +116,30 @@ if (process.env.PROMA_QUEUE_INTEGRATION_TEST_FILE !== import.meta.path) {
       } finally { releaseDrain(); proxySpy.mockRestore(); keySpy.mockRestore(); channelSpy.mockRestore() }
     })
 
+    test('headless persistence acknowledgement is absent on append failure and present before later preflight failure', async () => {
+      const manager = await import('./agent-session-manager')
+      const input = newInput()
+      const fakeSend = sendSpy.getMockImplementation()!
+      sendSpy.mockImplementation(originalSend)
+      let acknowledged = 0
+      const errors: string[] = []
+      const callbacks = { onUserMessagePersisted: () => { acknowledged++ }, onError: (e: string) => { errors.push(e) }, onComplete() {}, onTitleUpdated() {} }
+      const appendSpy = spyOn(manager, 'appendSDKMessages').mockImplementation(() => { throw new Error('fixture cannot append notification') })
+      try {
+        // runAgentHeadless resolves normally even though the notification did not reach JSONL.
+        await service.runAgentHeadless(input, callbacks)
+        expect(acknowledged).toBe(0)
+        expect(errors.some(e => e.includes('消息保存失败'))).toBe(true)
+        expect(manager.getAgentSessionMessages(input.sessionId)).toEqual([])
+        appendSpy.mockRestore()
+        // The nonexistent fixture channel stops before any provider request, after JSONL acceptance.
+        await service.runAgentHeadless(input, callbacks)
+        expect(acknowledged).toBe(1)
+        expect(errors.some(e => e.includes('渠道不存在'))).toBe(true)
+        expect(manager.getAgentSessionMessages(input.sessionId).length).toBeGreaterThan(0)
+      } finally { appendSpy.mockRestore(); sendSpy.mockImplementation(fakeSend) }
+    })
+
     for (const source of ['desktop', 'web-remote'] as const) {
       test(`${source}: long tool + stale queue rejection preserves busy state and queues instead of parallel start`, async () => {
         const input = newInput()

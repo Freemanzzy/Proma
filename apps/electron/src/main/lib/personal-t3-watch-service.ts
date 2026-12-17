@@ -23,13 +23,18 @@ function createService() {
   const wake = createPersonalDelegationWakeController({
     enabled: isPersonalT3WatchEnabled,
     deferWhenRateLimited: true,
+    requireDeliveryConfirmation: true,
     getParentSession: async (id) => await allowed(id) ? (await import('./agent-session-manager')).getAgentSessionMeta(id) : undefined,
     isBusy: async (id) => (await import('./agent-service')).isAgentSessionBusy(id),
-    runAgentHeadless: async (input, callbacks) => (await import('./agent-service')).runAgentHeadless(input, callbacks),
+    runAgentHeadless: async (input, callbacks) => {
+      const service = await import('./agent-service')
+      if (callbacks.isCancelled?.()) return
+      return service.runAgentHeadless(input, callbacks)
+    },
     formatMessage: records => formatT3WakeMessage(records.map(r => r.title)),
     onSettled: (records, reason) => {
       log(`settled reason=${reason} count=${records.length}`)
-      if (reason === 'start-error') { controller.retry(records.map(r => r.delegationId)); return }
+      if (reason === 'start-error' || reason === 'not-delivered') { controller.retry(records.map(r => r.delegationId)); return }
       void controller.acknowledge(records.map(r => r.delegationId)).catch(() => log('WARN acknowledge-failed'))
     },
     log,

@@ -73,10 +73,13 @@ export function createPersonalT3WatchController(d: T3WatchDependencies) {
   let started = false
   let disposed = false
   let writes: Promise<void> = Promise.resolve()
+  let revision = 0
+  let persistedRevision = 0
   const log = (s: string) => d.log?.(s)
   function save(): Promise<void> {
+    const snapshotRevision = ++revision
     const state: T3WatchState = { version: 1, watches: [...watches.values()].map(w => ({ ...w })), notices: [...notices.values()] }
-    const result = writes.then(async () => { await d.save(state); committedNotices = new Set(state.notices.map(n => n.id)) })
+    const result = writes.then(async () => { await d.save(state); committedNotices = new Set(state.notices.map(n => n.id)); persistedRevision = snapshotRevision })
     writes = result.catch(() => { log('WARN persistence-failed') })
     return result
   }
@@ -88,7 +91,8 @@ export function createPersonalT3WatchController(d: T3WatchDependencies) {
   function init(): Promise<void> {
     return loading ??= (async () => {
       const raw = await d.load()
-      if (raw == null) return
+      if (raw === undefined) return
+      if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('T3 监视记录损坏；保留原文件，拒绝覆盖。')
       const state = raw as T3WatchState
       if (state.version !== 1 || !Array.isArray(state.watches) || !Array.isArray(state.notices)) throw new Error('T3 监视记录损坏；保留原文件，拒绝覆盖。')
       // Validate the entire persisted shape before allowing any write.
@@ -193,7 +197,7 @@ export function createPersonalT3WatchController(d: T3WatchDependencies) {
       }
       // A failed persistence attempt never emits an uncommitted notice. Retry the
       // durable outbox next tick without duplicating notices already queued for wake.
-      if ([...notices.keys()].some(id => !dispatched.has(id))) { await save(); dispatch() }
+      if (persistedRevision < revision || [...notices.keys()].some(id => !dispatched.has(id))) { await save(); dispatch() }
     } finally { ticking = false }
   }
   async function start(): Promise<void> {

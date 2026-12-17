@@ -30,6 +30,8 @@ interface WakeCallbacks {
   onError: (error: string) => void
   onComplete: () => void
   onTitleUpdated: (title: string) => void
+  onUserMessagePersisted?: () => void
+  isCancelled?: () => boolean
 }
 
 export interface DelegationWakeDependencies {
@@ -46,6 +48,7 @@ export interface DelegationWakeDependencies {
   /** Optional personal integrations; delegation defaults remain unchanged. */
   formatMessage?: (records: DelegationWakeRecord[]) => string
   deferWhenRateLimited?: boolean
+  requireDeliveryConfirmation?: boolean
   onSettled?: (records: DelegationWakeRecord[], reason: string) => void
 }
 
@@ -64,6 +67,7 @@ export function createPersonalDelegationWakeController(dependencies: DelegationW
     if (/^(?:run-error|start-error|dependency-error)\b/.test(message)) console.warn(`[子任务唤醒] ${message}`)
     else recordPersonalInfo('子任务唤醒', message)
   })
+  let disposed = false
   const consumed = new Set<string>()
   const pending = new Map<string, {
     records: DelegationWakeRecord[]
@@ -92,7 +96,7 @@ export function createPersonalDelegationWakeController(dependencies: DelegationW
 
   async function attempt(parentSessionId: string): Promise<void> {
     const item = pending.get(parentSessionId)
-    if (!item || item.running || now() < item.readyAt) return
+    if (disposed || !item || item.running || now() < item.readyAt) return
     item.running = true
     const log = (reason: string) => logger(`${reason}: parentSessionId=${parentSessionId}`)
     if (!dependencies.enabled()) { log('disabled'); dropPending(parentSessionId, item, 'disabled'); return }
@@ -101,8 +105,11 @@ export function createPersonalDelegationWakeController(dependencies: DelegationW
     let busy: boolean
     try {
       meta = await dependencies.getParentSession(parentSessionId)
+      if (disposed || pending.get(parentSessionId) !== item) return
       busy = await dependencies.isBusy(parentSessionId)
+      if (disposed || pending.get(parentSessionId) !== item) return
     } catch (error) {
+      if (disposed || pending.get(parentSessionId) !== item) return
       item.running = false
       log(`dependency-error ${String(error).slice(0, 160)}`)
       if (!item.polling) item.polling = setInterval(() => { void attempt(parentSessionId) }, pollMs)
@@ -137,6 +144,8 @@ export function createPersonalDelegationWakeController(dependencies: DelegationW
     const notices = ready.map((record) => `- ${record.title}（${record.status}，delegationId=${record.delegationId}）`).join('\n')
     const userMessage = dependencies.formatMessage?.(ready) ?? `【子任务完成·自动通知】以下协作子任务已结束：\n${notices}\n请用 get_delegation_results 读取结果，按原计划复核并继续；若无需继续，简要说明即可。`
     log(`wake count=${ready.length}`)
+    if (disposed) return
+    let deliveryConfirmed = false
     try {
       await dependencies.runAgentHeadless({
         sessionId: parentSessionId,
@@ -156,15 +165,20 @@ export function createPersonalDelegationWakeController(dependencies: DelegationW
         onError: (error) => logger(`run-error: parentSessionId=${parentSessionId} error=${String(error).slice(0, 200)}`),
         onComplete: () => logger(`run-completed: parentSessionId=${parentSessionId}`),
         onTitleUpdated: () => {},
+        onUserMessagePersisted: () => { deliveryConfirmed = true },
+        isCancelled: () => disposed,
       })
-      dependencies.onSettled?.(ready, 'delivered')
+      if (disposed) return
+      dependencies.onSettled?.(ready, !dependencies.requireDeliveryConfirmation || deliveryConfirmed ? 'delivered' : 'not-delivered')
     } catch (error) {
+      if (disposed) return
       logger(`start-error: parentSessionId=${parentSessionId} error=${String(error).slice(0, 200)}`)
-      dependencies.onSettled?.(ready, 'start-error')
+      dependencies.onSettled?.(ready, dependencies.requireDeliveryConfirmation && deliveryConfirmed ? 'delivered' : 'start-error')
     }
   }
 
   function notifyFinished(record: DelegationWakeRecord): void {
+    if (disposed) return
     if (!dependencies.enabled()) { logger(`disabled: delegationId=${record.delegationId}`); return }
     if (consumed.has(record.delegationId)) { logger(`consumed: delegationId=${record.delegationId}`); return }
     let item = pending.get(record.parentSessionId)
@@ -179,6 +193,7 @@ export function createPersonalDelegationWakeController(dependencies: DelegationW
   }
 
   function dispose(): void {
+    disposed = true
     for (const [id, item] of pending) dropPending(id, item)
   }
   return { markConsumed, markRestarted, notifyFinished, dispose }
@@ -197,7 +212,11 @@ const personalController = createPersonalDelegationWakeController({
   enabled: isPersonalDelegationAutoWakeEnabled,
   getParentSession: async (sessionId) => (await import('./agent-session-manager')).getAgentSessionMeta(sessionId),
   isBusy: async (sessionId) => (await import('./agent-service')).isAgentSessionBusy(sessionId),
-  runAgentHeadless: async (input, callbacks) => (await import('./agent-service')).runAgentHeadless(input, callbacks),
+  runAgentHeadless: async (input, callbacks) => {
+    const service = await import('./agent-service')
+    if (callbacks.isCancelled?.()) return
+    return service.runAgentHeadless(input, callbacks)
+  },
 })
 
 export function markPersonalDelegationsConsumed(ids: string[]): void {

@@ -103,6 +103,8 @@ export interface SessionCallbacks {
   onComplete: (messages?: AgentMessage[], opts?: { stoppedByUser?: boolean; startedAt?: number; runGeneration?: number; resultSubtype?: string; resultErrors?: string[]; backgroundTasksPending?: boolean }) => void
   /** 发送标题更新 */
   onTitleUpdated: (title: string) => void
+  /** Accepted user message is on disk, even if a later preflight/model step fails. */
+  onUserMessagePersisted?: () => void
   /** 用户消息已持久化，外部入口可据此通知前端切到实时会话 */
   onRunStarted?: (opts: { startedAt: number; runGeneration: number; userMessage?: string; userMessageUuid?: string }) => void
 }
@@ -713,6 +715,7 @@ export class AgentOrchestrator {
         } : undefined,
       )
       userMessagePersisted = true
+      callbacks.onUserMessagePersisted?.()
     }
 
     // 删除墓碑必须先于并发/预检检查：headless run 可能已进入异步预检，

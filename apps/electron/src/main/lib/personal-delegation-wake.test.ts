@@ -139,4 +139,47 @@ describe('personal delegation auto wake', () => {
       workspaceId: 'workspace-1', permissionModeOverride: 'bypassPermissions',
     })
   })
+  for (const stage of ['parent', 'busy-false', 'busy-true', 'parent-error', 'busy-error'] as const) it(`dispose during delayed ${stage} prevents runs and recreated polling`, async () => {
+    let entered!: () => void
+    const waiting = new Promise<void>(resolve => { entered = resolve })
+    let release!: (value?: any) => void
+    let reject!: (error: Error) => void
+    const gate = new Promise<any>((resolve, fail) => { release = resolve; reject = fail })
+    let parentCalls = 0
+    let busyCalls = 0
+    const h = makeHarness({
+      coalesceMs: 1, pollMs: 2,
+      getParentSession: async () => { parentCalls++; if (stage.startsWith('parent')) { entered(); return gate } return { channelId: 'fixture' } },
+      isBusy: async () => { busyCalls++; entered(); return gate },
+    })
+    h.controller.notifyFinished(record('dispose-delayed'))
+    await waiting
+    h.controller.dispose()
+    if (stage.endsWith('error')) reject(new Error('fixture delayed rejection'))
+    else release(stage === 'parent' ? { channelId: 'fixture' } : stage === 'busy-true')
+    h.controller.notifyFinished(record('dispose-later'))
+    await pause(20)
+    expect(h.calls).toEqual([])
+    expect(parentCalls).toBe(1)
+    expect(busyCalls).toBe(stage.startsWith('parent') ? 0 : 1)
+    expect(h.logs.some(x => /queued|dependency-error|wake count/.test(x))).toBe(false)
+  })
+  it('dispose keeps a delayed headless wrapper cancelled and does not settle the outbox', async () => {
+    let entered!: () => void
+    const waiting = new Promise<void>(resolve => { entered = resolve })
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    let starts = 0
+    const settled: string[] = []
+    const h = makeHarness({ coalesceMs: 1, runAgentHeadless: async (_input, callbacks) => {
+      entered(); await gate
+      if (callbacks.isCancelled?.()) return
+      starts++
+    }, onSettled: (_records, reason) => settled.push(reason) })
+    h.controller.notifyFinished(record('dispose-run-wrapper'))
+    await waiting; h.controller.dispose(); release(); await pause(10)
+    expect(starts).toBe(0)
+    expect(settled).toEqual([])
+  })
+
 })
