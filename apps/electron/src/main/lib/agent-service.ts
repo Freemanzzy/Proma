@@ -674,7 +674,7 @@ export async function submitOrEnqueueAgentMessage(
       // Pi Utility 在 query 结束、renderer 尚未收到 STREAM_COMPLETE 的窗口会拒绝注入。
       // 该消息尚未被 SDK 接受，安全地降级到主进程队列，而非向用户暴露瞬态错误。
       if (!isStaleActiveQueueError(error)) throw error
-      console.warn(`[Agent 服务] 活跃通道已结束，转入 deferred queue: sessionId=${input.sessionId}`)
+      console.warn(`[Agent 服务] 消息未被接收，转入 deferred queue 等待底层运行收束: sessionId=${input.sessionId}`)
     }
   }
 

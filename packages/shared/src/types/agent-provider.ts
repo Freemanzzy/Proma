@@ -62,6 +62,8 @@ export interface AgentProviderAdapter {
    * 与 abort() 的区别：不杀子进程，允许立即续跑新消息。
    */
   interruptQuery?(sessionId: string): Promise<void>
+  /** 初始化、工具执行与停止清理中的会话；仅在底层执行已收束后移除。 */
+  getActiveSessionIds?(): string[]
   /** 释放资源 */
   dispose(): void
   /** 向活跃查询注入队列消息（可选，仅支持队列的 Provider 实现） */
