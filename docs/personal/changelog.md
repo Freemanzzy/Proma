@@ -3035,3 +3035,10 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 - `FilePathChip`/`ResolvableFilePathChip` 新增 `literalPath`：`MarkdownLink` 对 `file://` URL 解码出的路径传 `literalPath`，跳过面向模型文本的 `trim()` 与 `:行:列` 剥离，避免 `report.md%3A2026` 之类合法文件名被改写成另一个文件。普通文本路径行为不变。
 - 本地链接无法解析、未授权或 href 被拒绝时，降级 `<span>` 保留原 Markdown 子节点（图片、加粗等），不再只保留纯文本；链接文字为空（如仅含图片）时 chip 不使用空 label。
 - 验证：typecheck 通过；全量 **1472 pass / 0 fail**；renderer/web-preload 重建后 fixture `desktop:link-dir` 11/11（带 dev CDP 端口）、`iphone:link-dir` 8/8；开发实例已 stop，端口无监听。
+
+## 2026-12-17: 安装 9f560207（链接点击修复 + 目录预览不再记 ERROR，Claude Code）
+
+- 用户在场要求立即安装（11:18–11:46，窗口外例外；原定 12-18 01:10 已取消）。装前复核全部通过：marker=HEAD=origin=9f560207、签名 leaf d993d52c、无 app-update.yml、Electron 43.8.13、1472 pass / 0 fail；包内标记按行计数（grep -c）与申请一致（按出现次数 literalPath 4、不是普通文件 5，同一行多次出现所致）。
+- `install-update.sh --pause-launch-agents` EXIT=0：仅暂停/恢复 `cool.proma.ops-dashboard`，`com.noir.assistant` resident；BACKUP VERIFY PASS 897,683 条目，SNAPSHOT MATCH；5ff3b910 移入废纸篓，previous=3a8ad316；钥匙串弹窗 1 次——弹窗未处理期间主进程阻塞（web-remote 超时），点击后恢复。
+- 健康检查：FATAL/ERROR 0、WARN 0，`scheduler-start enabledTasks=19` 紧跟 `web-remote-start`；任务 54 个 ID、lastSessionId、active、workspaceId 全部不变；会话 2463；routing true；confined bot-1、bot；仅 127.0.0.1:17888。归档 20261215-210321-28224 复核 SNAPSHOT MATCH。
+- 装后约 15 分钟 `NotRegularFileError` 0（旧版累计 29 行）。PDF 点击验收待用户反馈；FIFO 实机验收未获同意，跳过。结果：`handoff/install-result-2026-12-17.md`。
