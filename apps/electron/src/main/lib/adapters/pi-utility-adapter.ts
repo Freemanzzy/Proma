@@ -24,6 +24,7 @@ type PendingQuery = {
   accepted: boolean
   ended: boolean
   runtimeFailed: boolean
+  abortRequested: boolean
 }
 
 type CapabilityRequest = {
@@ -52,7 +53,12 @@ export class PiUtilityAdapter {
   private readonly pendingQueries = new Map<string, PendingQuery>()
   private readonly capabilityAbortControllers = new Map<string, CapabilityRequest>()
 
+  getActiveSessionIds(): string[] {
+    return [...new Set([...this.pendingQueries.values()].map(pending => pending.sessionId))]
+  }
+
   async *query(input: PiAgentQueryOptions): AsyncIterable<SDKMessage> {
+    if (this.findPending(input.sessionId)) throw new Error('会话正在启动或运行中，请等待当前请求结束后再发送。')
     const queryId = randomUUID()
     const client = new AgentRuntimeClient({ sessionId: input.sessionId })
     const pending: PendingQuery = {
@@ -64,6 +70,7 @@ export class PiUtilityAdapter {
       accepted: false,
       ended: false,
       runtimeFailed: false,
+      abortRequested: false,
     }
     this.pendingQueries.set(queryId, pending)
     client.setRequestHandler((request) => this.handleRuntimeRequest(request))
@@ -88,15 +95,14 @@ export class PiUtilityAdapter {
     } finally {
       pending.ended = true
       unsubscribe()
-      this.pendingQueries.delete(queryId)
-      if (pending.accepted && !pending.runtimeFailed) {
+      if (pending.accepted && !pending.runtimeFailed && !pending.abortRequested) {
         await client.call(
           AGENT_RUNTIME_METHODS.QUERY_ABORT,
           { queryId, sessionId: input.sessionId },
           { queryId, timeoutMs: 5_000 },
         ).catch(() => {})
       }
-      await client.stop()
+      await this.stopQueryRuntime(pending)
     }
   }
 
@@ -106,7 +112,13 @@ export class PiUtilityAdapter {
     const aborts: Promise<void>[] = []
     for (const pending of this.pendingQueries.values()) {
       if (pending.sessionId !== sessionId) continue
+      pending.abortRequested = true
       this.abortCapabilitiesForQuery(pending.queryId)
+      if (pending.runtimeFailed || pending.ended) {
+        // A crashed/stopping client must not be restarted just to send QUERY_ABORT.
+        aborts.push(this.stopQueryRuntime(pending))
+        continue
+      }
       aborts.push(pending.client.call<QueryAbortResponse>(
         AGENT_RUNTIME_METHODS.QUERY_ABORT,
         { queryId: pending.queryId, sessionId },
@@ -119,7 +131,7 @@ export class PiUtilityAdapter {
         // QUERY_ABORT confirms the utility query has ended. Close its process
         // before resolving deletion's stop-and-drain barrier instead of relying
         // on the async iterator's later finally block.
-        await pending.client.stop()
+        await this.stopQueryRuntime(pending)
       }).catch(async (error) => {
         console.warn(`[PiUtilityAdapter] abort failed: sessionId=${sessionId}`, error)
         await this.failStoppedQuery(pending, error)
@@ -134,7 +146,15 @@ export class PiUtilityAdapter {
       this.abortCapabilitiesForQuery(pending.queryId)
       pending.queue.fail(error)
     }
+    await this.stopQueryRuntime(pending)
+  }
+
+  private async stopQueryRuntime(pending: PendingQuery): Promise<void> {
+    // Keep the lifecycle witness until shutdown succeeds. Stop must also retire an
+    // abandoned iterator paused at yield; its own finally may never be resumed.
     await pending.client.stop()
+    this.pendingQueries.delete(pending.queryId)
+    pending.queue.end()
   }
 
   private abortCapabilitiesForQuery(queryId: string): void {
@@ -291,7 +311,7 @@ export class PiUtilityAdapter {
         else if (typeof value === 'string' && /^[A-Za-z0-9_.:-]{1,120}$/.test(value)) safePairs.push(`${key}=${value}`)
       }
       // Keep distinct runs from being coalesced by the personal log's 60s deduplication.
-      if (name === 'delegation-checkpoint' || name === 'delegation-checkpoint-followed') safePairs.push(`run=${queryId.slice(0, 8)}`)
+      if (name === 'provider-request' || name === 'delegation-checkpoint' || name === 'delegation-checkpoint-followed') safePairs.push(`run=${queryId.slice(0, 8)}`)
       recordPersonalInfo('Agent 请求', safePairs.join(' '))
       return
     }

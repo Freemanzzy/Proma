@@ -3043,6 +3043,16 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 - 健康检查：FATAL/ERROR 0、WARN 0，`scheduler-start enabledTasks=19` 紧跟 `web-remote-start`；任务 54 个 ID、lastSessionId、active、workspaceId 全部不变；会话 2463；routing true；confined bot-1、bot；仅 127.0.0.1:17888。归档 20261215-210321-28224 复核 SNAPSHOT MATCH。
 - 装后约 15 分钟 `NotRegularFileError` 0（旧版累计 29 行）。PDF 点击验收待用户反馈；FIFO 实机验收未获同意，跳过。结果：`handoff/install-result-2026-12-17.md`。
 
+## 2026-12-18: 修复终态错误遗留 query 与陈旧队列误释放
+
+- **根因与旧基线复现**：orchestrator 手动调用 `.next()` 消费消息，但不可恢复的 assistant 错误直接 `return`，未对 query iterator 调用 `.return()`。utility facade 因而可停在 `yield`，即使底层已发 END，旧 pending 仍保留；后续 `findPending(sessionId)` 先匹配旧 query。旧基线的合成 RPC 复现得到两个 pending：最新 query 仍活着，队列 RPC 却发给已结束的第一个 query 并收到 `agent.query.not_active`。原先仅凭该错误就清理主进程槽位，deferred queue 随后错误地启动并行 query。
+- **修复**：`personal-agent-run-state.ts` 集中生命周期并集、代际匹配的 fail-closed 释放与 IteratorClose 策略。orchestrator 的终态 assistant 错误、消息处理异常与 result-drain 超时先关闭/排空当前 iterator，再报告完成或重试；超时先 abort，避免等待未完成的 `.next()`。准入、运行快照、全局运行检查与回退保护兼顾 adapter 的初始化、工具和关闭状态。队列错误只有在 adapter 确认已无该会话 query 且仍为同一代际时才释放；其余留在 deferred queue 等原 run 结束。
+- **adapter**：两个 Pi adapter 都拒绝重叠 query。in-process iterator 关闭时取消并等待 prompt/tool promise；utility pending 一直保留到进程关闭成功。Stop 在关闭完成后直接移除遗留 pending 并结束消息队列，不依赖已被遗弃的 generator 再被消费；已崩溃/关闭中的 client 不为 abort RPC 重启。provider-request 日志追加脱敏 run 前缀，便于区分同会话不同 query。未新增 IPC、协议字段或持久化格式。
+- **测试**：新增 4 个测试文件，包含 6 个纯策略用例，以及隔离子进程中的 8 个主进程路由/错误出口用例、5 个真实 Pi SDK 用例与 4 个 utility RPC 用例；模型均为合成 transport，无外部模型请求。覆盖桌面 send/legacy queue、Web Remote 共用 submit-or-enqueue、长工具期间注入/排队不并行、真正陈旧释放、迟到代际、孤儿可见且可 Stop、停止排空与实际 Bash PID 退出。旧基线主进程回归明确失败（终态 iterator 未关闭、live run 被误释放）；修复后全部通过。
+- **验证**：基线 `519d1da4` 实测 **1472 pass / 0 fail**；最终 `env -u PROMA_DEV_DATA_DIR_NAME bun test` **1481 pass / 0 fail / 0 error，183 files，6413 expect**（隔离子套件另执行 17 个用例）。6 包 typecheck 通过；main/preload/web-preload/renderer 四项构建及额外 agent-runtime 构建通过，仅既有 renderer chunk-size 提示。依赖安装后 Electron 为 43.8.13；缺失 officecli 从主仓库只读复制，SHA-256 两份一致，未入库。
+- **fixture 实测**：仅隔离 `.proma-dev-fixture`；原 fixture 改名保留。开发实例 full-ui 分级覆盖率 100%；`desktop:quote` 3/3、`iphone:quote` 4/4、`iphone:composer-collapse` 与 `android:composer-collapse` 各 11/11，均无新增动作异常或 HTTP 429。composer 的 Stop/排队展示由原 harness 桩验证，实际运行生命周期由上述 SDK/主进程测试验证，不混称真实模型端到端。开发实例已 stop，临时 Serve、harness 设备/Chrome/profile 已清理，无生产数据写入或生产进程干预。
+- **文档与交付边界**：PERSONAL.md 增加生命周期差异一行，本记录只在末尾追加。现场文件只读核验显示 JSONL 语法完整但存在两条 Pi 对话分支；上下文对账/修复需另获授权，不在本分支自动改历史。Codex 独立审查、合并、推送、打包由父会话继续负责，本执行工未执行这些操作。
+
 
 ## 2026-12-18: T3 线程后台监视与原会话自动回报（功能分支）
 

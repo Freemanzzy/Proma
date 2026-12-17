@@ -44,7 +44,7 @@ import { friendlyErrorMessage, isPromptTooLongError, isThinkingSignatureError, m
 import { getActiveRunRejectionMessage, shouldPersistInitialUserMessage } from './agent-send-message-policy'
 import { isSessionNotFoundError } from './error-patterns'
 import { AgentEventBus } from './agent-event-bus'
-import { isStaleActiveQueueError } from './agent-queue-routing'
+import { personalActiveSessionIds, personalCanReleaseStaleRun, personalCloseAgentIterator } from './personal-agent-run-state'
 import { decryptApiKey, getChannelById, listChannels, persistCodexOAuthCredentials, persistGithubCopilotOAuthCredentials, persistXaiOAuthCredentials, resolveChannelRuntimeApiKey, resolveCodexOAuthCredentials, resolveGithubCopilotOAuthCredentials, resolveXaiOAuthCredentials } from './channel-manager'
 import { getAdapter, fetchTitle } from '@proma/core'
 import pkg from '../../../package.json' with { type: 'json' }
@@ -119,10 +119,6 @@ const EMPTY_RESPONSE_RESULT_SUBTYPE = 'empty_response'
 
 function errorMessageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
-}
-
-function isMissingActiveQueueChannelError(error: unknown): boolean {
-  return isStaleActiveQueueError(error)
 }
 
 function isPartialSDKMessage(message: SDKMessage): boolean {
@@ -731,7 +727,7 @@ export class AgentOrchestrator {
     }
 
     // 0. 并发保护
-    const hasActiveRun = this.activeSessions.has(sessionId)
+    const hasActiveRun = this.isActive(sessionId)
     const shouldPersistUserMessage = shouldPersistInitialUserMessage({ hasActiveRun, retryOfErrorUuid })
     if (hasActiveRun) {
       // 并发请求没有真正启动新的 Agent run，绝不能把它当作新用户输入写入 JSONL。
@@ -1699,11 +1695,12 @@ export class AgentOrchestrator {
         // 回退会清除 queryOptions.resumeSessionId；新建 Pi artifact 不应再触发 prompt replay。
         const wasResuming = !!queryOptions.resumeSessionId
         let shouldRetryFromError = false
+        let queryIterator: AsyncIterator<SDKMessage> | undefined
 
         try {
           // 获取异步迭代器（手动 .next() 以支持 Promise.race 中断）
           const queryIterable = this.adapter.query(queryOptions)
-          const queryIterator = queryIterable[Symbol.asyncIterator]()
+          queryIterator = queryIterable[Symbol.asyncIterator]()
 
           // 手动事件循环：Promise.race（SDKMessage vs result drain timeout）
           let pendingNext: Promise<IteratorResult<SDKMessage>> | null = null
@@ -1740,7 +1737,8 @@ export class AgentOrchestrator {
               console.warn(`[Agent 编排] drain timeout: SDK iterator 在 result 后 ${RESULT_DRAIN_TIMEOUT_MS}ms 内未关闭，强制退出`)
               pendingNext?.catch(() => {})
               pendingNext = null
-              queryIterator.return?.(undefined as never).catch(() => {})
+              await this.adapter.abort(sessionId)
+              await personalCloseAgentIterator(queryIterator)
               break
             }
 
@@ -1916,6 +1914,7 @@ export class AgentOrchestrator {
                 // 透传归一化后的错误消息到前端，避免 SDK 原始 API Error 直接暴露给用户。
                 emitLiveSdkMessage(errorSDKMsg)
                 try { updateAgentSessionMeta(sessionId, {}) } catch { /* 忽略 */ }
+                await personalCloseAgentIterator(queryIterator)
                 completeRun(getAgentSessionMessages(sessionId), { startedAt: streamStartedAt })
                 return
               }
@@ -2077,6 +2076,9 @@ export class AgentOrchestrator {
           return
 
         } catch (error) {
+          // A processing error can leave a manually-consumed iterator paused at yield.
+          // Close that query's own runtime before publishing completion or retrying.
+          await personalCloseAgentIterator(queryIterator)
           // 同一 session 的新 run 可能已在旧 run 的迟到错误之前开始；只要
           // 本代际不再拥有 active slot，就只能收束自己，不能向新 run 泄漏终态。
           if (isAgentSessionDeleting(sessionId) || this.activeSessions.get(sessionId) !== runGeneration) {
@@ -2277,12 +2279,12 @@ export class AgentOrchestrator {
 
   /** 检查指定会话是否正在处理中 */
   isActive(sessionId: string): boolean {
-    return this.activeSessions.has(sessionId)
+    return personalActiveSessionIds(this.activeSessions, this.adapter).includes(sessionId)
   }
 
   /** 返回主进程当前仍在执行的 Agent，会话重载时供 renderer 恢复运行指示。 */
   listActiveSessionSnapshots(): AgentActiveSessionSnapshot[] {
-    return [...this.activeSessions.keys()].map((sessionId) => ({
+    return personalActiveSessionIds(this.activeSessions, this.adapter).map((sessionId) => ({
       sessionId,
       startedAt: this.activeSessionStartedAt.get(sessionId) ?? Date.now(),
       runGeneration: this.activeSessions.get(sessionId),
@@ -2291,7 +2293,7 @@ export class AgentOrchestrator {
 
   /** 是否存在任意运行中 Agent（含后台运行与外部触发的会话）。 */
   hasActiveSessions(): boolean {
-    return this.activeSessions.size > 0
+    return personalActiveSessionIds(this.activeSessions, this.adapter).length > 0
   }
 
   /**
@@ -2327,7 +2329,7 @@ export class AgentOrchestrator {
     sessionId: string,
     assistantMessageUuid: string,
   ): Promise<RewindSessionResult> {
-    if (this.activeSessions.has(sessionId)) {
+    if (this.isActive(sessionId)) {
       throw new Error('会话正在运行中，请停止后再回退')
     }
 
@@ -2387,7 +2389,8 @@ export class AgentOrchestrator {
     mentionedTodoIds?: string[],
     mentionedCalendarEventIds?: string[],
   ): Promise<string> {
-    if (!this.activeSessions.has(sessionId)) {
+    const queuedGeneration = this.activeSessions.get(sessionId)
+    if (queuedGeneration === undefined) {
       throw new Error(`[Agent 编排] 会话未运行，无法追加消息: ${sessionId}`)
     }
 
@@ -2481,8 +2484,8 @@ export class AgentOrchestrator {
     } catch (error) {
       uuids.delete(uuid)
       this.clearPendingUserSkillActivations(sessionId, uuid)
-      if (isMissingActiveQueueChannelError(error)) {
-        console.warn(`[Agent 编排] 队列注入失败且消息通道已失效，释放陈旧运行状态: sessionId=${sessionId}`)
+      if (personalCanReleaseStaleRun(error, this.adapter, sessionId, queuedGeneration, this.activeSessions.get(sessionId))) {
+        console.warn(`[Agent 编排] 队列注入失败且底层运行已收束，释放陈旧运行状态: sessionId=${sessionId}`)
         this.activeSessions.delete(sessionId)
         this.activeSessionStartedAt.delete(sessionId)
         this.sessionPermissionModes.delete(sessionId)

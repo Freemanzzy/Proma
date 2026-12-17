@@ -10,6 +10,8 @@
 
 ## 与上游的差异
 
+- Agent 陈旧队列与运行生命周期修正（2026-12-18，功能分支）：手动消息迭代器的错误/超时出口先关闭并排空底层 query；队列拒绝只表示消息未接收，只有 adapter 确认无活跃或清理中的 query 且代际仍匹配时才释放旧槽位。准入、运行快照与 Stop 同时参考 adapter；两个 Pi adapter 禁止同会话重叠 query。策略在 `personal-agent-run-state.ts`，上游文件仅接入生命周期钩子；无持久化格式变化，详见 changelog 同日记录。
+
 - T3 线程自动回报（2026-12-18，功能分支）：Pi `t3_watch` 登记后由主进程异步监视，复用会话空闲合并唤醒；默认开启，限制、开关与持久化见 [`t3-watch.md`](./docs/personal/t3-watch.md)。
 
 - 本地 file URL 链接（2026-12-17，功能分支第二轮）：只接受本地/localhost 的 file URL，解码一次并走会话授权预览；说明文字与文件 chip 右键菜单保留，未授权/远程链接降级纯文本。桌面 PDF/图片/Markdown/HTML 复用原预览，Web Remote HTML 明确降级为源码，详见 changelog 同日“第二轮”记录。
