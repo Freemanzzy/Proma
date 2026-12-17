@@ -3042,3 +3042,15 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 - `install-update.sh --pause-launch-agents` EXIT=0：仅暂停/恢复 `cool.proma.ops-dashboard`，`com.noir.assistant` resident；BACKUP VERIFY PASS 897,683 条目，SNAPSHOT MATCH；5ff3b910 移入废纸篓，previous=3a8ad316；钥匙串弹窗 1 次——弹窗未处理期间主进程阻塞（web-remote 超时），点击后恢复。
 - 健康检查：FATAL/ERROR 0、WARN 0，`scheduler-start enabledTasks=19` 紧跟 `web-remote-start`；任务 54 个 ID、lastSessionId、active、workspaceId 全部不变；会话 2463；routing true；confined bot-1、bot；仅 127.0.0.1:17888。归档 20261215-210321-28224 复核 SNAPSHOT MATCH。
 - 装后约 15 分钟 `NotRegularFileError` 0（旧版累计 29 行）。PDF 点击验收待用户反馈；FIFO 实机验收未获同意，跳过。结果：`handoff/install-result-2026-12-17.md`。
+
+
+## 2026-12-18: T3 线程后台监视与原会话自动回报（功能分支）
+
+- 新增个人版 `t3_watch`（add/list/cancel），归属取 Pi 当前会话上下文；登记前只读验证线程存在，每会话最多 10 个，note 最多 200 字。confined、read-only、未知访问工作区不注册，执行和异步回包后复核权限。登记后结束本轮，不让 Agent 用 sleep/循环等待。
+- 主进程默认每 60 秒串行异步 execFile 查询；绝对 PATH 查找及用户 `.local/bin/t3` 回退，单次 20 秒、输出上限 8 MiB，不执行真实线程写操作。覆盖停下、pending 上升沿、不存在、归档、12 小时超时；连续查询失败只记限频 WARN，不冒充完成。
+- 复用委派唤醒控制器的 30 秒合并、现有 busy 检查及 external/bridge 启动；新增可选消息格式、完成确认、销毁及限流延期接口，既有协作委派默认行为与消息不变。T3 每小时最多 10 次，超限保留排队；会话删除、归档、停止或受限时丢弃。启动抛异常保留 outbox，下轮重试。
+- `getConfigDir()/personal-t3-watches.json` 原子持久化登记、pending 边沿及通知 outbox；0600 文件、异步独占临时写/fsync/rename。`personal-settings.json` 的 `t3Watch` 缺省开启，false 关闭工具与查询；损坏设置保守关闭，损坏登记不自动覆盖。无新增渲染层 UI、IPC 或上游数据格式变化。
+- 上游 hook 仅 `main/index.ts`（启停）和 `adapters/pi-builtin-tools.ts`（工具接入）；未修改 `agent-orchestrator.ts` 或 `agent-service.ts`，避免与并行队列修正冲突。同步说明：新增 `docs/personal/t3-watch.md`，`PERSONAL.md` 仅增加差异入口。
+- 验证：基线 `519d1da4` 隔离只读快照实测 **1472 pass / 0 fail**；本分支 `env -u PROMA_DEV_DATA_DIR_NAME bun test` **1505 pass / 0 fail / 0 error**（新增 33 项，既有委派 9 项全过）。工作区 typecheck 与 main、agent-runtime、terminal-runtime、preload、renderer、web-preload 六项构建通过。首次全量因 worktree 缺 Electron 二进制失败，安装指定 Electron 43.8.13 后复跑通过；不是产品测试回归。
+- 开发实测：只在 `.proma-dev-fixture` 自建合成会话中恢复登记，临时 PATH 假 T3 第一次返回 running、第二次 completed；真实主进程约 60 秒查询后、再合并 30 秒，注入 **1** 条自动通知，runCount=2，outbox 清空。故意引用不存在的 fixture 渠道，消息注入后以 channel_not_found 预检收口，未请求任何真实模型。full-ui 分级覆盖率 100%；通过 mobile-preview.sh stop 逐 PID 核验停止，开发端口与临时 8443 Serve 已关闭。未做本功能无关的手机 UI harness。
+- 独立 Codex 审查、合并与打包由父会话继续负责；本分支未推送、未合并、未安装。极端崩溃在消息注入与 outbox 确认之间仍可能重复回报，详见功能说明限制。

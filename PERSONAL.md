@@ -10,6 +10,8 @@
 
 ## 与上游的差异
 
+- T3 线程自动回报（2026-12-18，功能分支）：Pi `t3_watch` 登记后由主进程异步监视，复用会话空闲合并唤醒；默认开启，限制、开关与持久化见 [`t3-watch.md`](./docs/personal/t3-watch.md)。
+
 - 本地 file URL 链接（2026-12-17，功能分支第二轮）：只接受本地/localhost 的 file URL，解码一次并走会话授权预览；说明文字与文件 chip 右键菜单保留，未授权/远程链接降级纯文本。桌面 PDF/图片/Markdown/HTML 复用原预览，Web Remote HTML 明确降级为源码，详见 changelog 同日“第二轮”记录。
 
 - 文件名候选链接与目录预览修正（2026-12-17，功能分支第三轮）：常见文件后缀仅作为候选，当前会话授权解析到本地存在文件才升级为 chip，否则保留原外链；粘贴与序列化不删除链接，TipTap paste rule 仅防覆盖已有 href。外链去尾随全角标点；目录文本/PDF/Office 预览返回 null，diff 保留空内容，FIFO/socket/设备文件继续非阻塞拒绝。桌面与 Web Remote 共用组件，详见 changelog 同日“第三轮”记录。
