@@ -25,7 +25,7 @@ if (process.env.PROMA_LOOPBACK_OAUTH_TEST_FILE !== import.meta.path) {
   }))
   mock.module('./oauth-proxy-scope', () => ({ runWithOAuthProxyScope: (operation: () => Promise<unknown>) => operation() }))
   const oauth = await import('./mcp-oauth-service')
-  const { readT3StopSettings } = await import('./personal-t3-stop-sync-service')
+  const { readT3StopSettings, readT3AuthAutoRenewEnabled } = await import('./personal-t3-stop-sync-service')
   let mode = 'valid'
   let registrationCount = 0
   let exchangeCount = 0
@@ -79,6 +79,30 @@ if (process.env.PROMA_LOOPBACK_OAUTH_TEST_FILE !== import.meta.path) {
     await writeFile(path, JSON.stringify({ t3StopSync: false })); expect(readT3StopSettings(path).enabled).toBe(false)
     await writeFile(path, JSON.stringify({ t3StopSync: { workspace: 'other', server: 'custom' } })); expect(readT3StopSettings(path)).toEqual({ enabled: true, workspace: 'other', server: 'custom' })
     await writeFile(path, 'broken'); expect(readT3StopSettings(path).enabled).toBe(false)
+  })
+  test('auto-renew settings default enabled, false and corrupt fail closed', async () => {
+    const path = join(home, 'renew-settings.json')
+    const { writeFile } = await import('node:fs/promises')
+    expect(readT3AuthAutoRenewEnabled(path)).toBe(true)
+    await writeFile(path, '{}'); expect(readT3AuthAutoRenewEnabled(path)).toBe(true)
+    await writeFile(path, '{"t3AuthAutoRenew":false}'); expect(readT3AuthAutoRenewEnabled(path)).toBe(false)
+    await writeFile(path, 'broken'); expect(readT3AuthAutoRenewEnabled(path)).toBe(false)
+  })
+  test('renewal credential bridge is URL-bound, encrypted and compare-and-swap preserves manual auth/removal', async () => {
+    mode = 'valid'
+    await oauth.startMcpOAuth({ ...input, workspaceSlug: 'default' })
+    const previous = oauth.readPersonalT3OAuthCredential(input.serverUrl)!
+    expect(previous.accessToken).toBe('synthetic-token')
+    expect(oauth.readPersonalT3OAuthCredential('http://localhost:1/mcp')).toBeUndefined()
+    const next = { ...previous, accessToken: 'synthetic-renewed-token' }
+    expect(oauth.replacePersonalT3OAuthCredential(previous, next)).toBe(true)
+    expect(await oauth.getMcpOAuthHeaders('default', 't3', input.serverUrl)).toEqual({ Authorization: 'Bearer synthetic-renewed-token' })
+    expect(oauth.replacePersonalT3OAuthCredential(previous, { ...next, accessToken: 'stale-overwrite' })).toBe(false)
+    const { getMcpOAuthCredentialsPath } = await import('./config-paths')
+    const bytes = await (await import('node:fs/promises')).readFile(getMcpOAuthCredentialsPath(), 'utf8')
+    expect(bytes).not.toContain('synthetic-renewed-token')
+    oauth.deleteMcpCredential('default', 't3')
+    expect(oauth.replacePersonalT3OAuthCredential(next, previous)).toBe(false)
   })
   const { afterAll } = await import('bun:test')
   afterAll(() => { server.stop(true); rmSync(home, { recursive: true, force: true }) })

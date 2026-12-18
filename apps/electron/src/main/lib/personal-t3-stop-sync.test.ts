@@ -163,3 +163,36 @@ describe('local OAuth-protected MCP integration', () => {
     expect(isT3InterruptSchema({ type: 'object', properties: { threadId: { $ref: '#/$defs/ThreadId' }, stop: { type: 'boolean' } }, required: ['threadId'] })).toBe('stop')
   })
 })
+
+describe('Stop OAuth auto-renewal', () => {
+  test('MCP 401 renews once, obtains fresh headers and retries interrupt successfully', async () => {
+    const mcp = fakeMcp(); cleanup.push(mcp.close)
+    let renewed = false, renewals = 0, connections = 0
+    const h = harness({
+      connection: async () => { connections++; return { ...mcp.connection, headers: { Authorization: renewed ? 'Bearer synthetic-stop-token' : 'Bearer expired-synthetic-token' } } },
+      interrupt: (c, id) => interruptT3Thread(c, id, 1000),
+      renew: async () => { renewals++; renewed = true; return true },
+    })
+    await h.stop('s1', true)
+    expect(renewals).toBe(1); expect(connections).toBe(2)
+    expect(h.outcomes).toEqual([['interrupted']]); expect(mcp.calls).toEqual(['mcp:mine'])
+  })
+  test('expired credential renews before first interrupt; repeated 401 never loops renewal', async () => {
+    let renewals = 0
+    const h = harness({ connection: async () => { throw new Error('凭据已过期') }, renew: async () => { renewals++; return true } })
+    await h.stop('s1', true)
+    expect(renewals).toBe(1); expect(h.outcomes).toEqual([['reauthorize']])
+  })
+  test('renewal failure and near-expiry warning produce the actionable manual fallback', async () => {
+    const h = harness({ connection: async () => 'reauthorize', renew: async () => false, authWarning: () => true })
+    await h.stop('s1', true)
+    expect(h.outcomes).toEqual([['reauthorize', 'renew-failed']])
+    expect(formatT3StopFeedback(h.outcomes[0]!)).toContain('T3 授权即将/已经过期，自动续约失败，请在 t3 卡片手动授权')
+    expect(formatT3StopFeedback(h.outcomes[0]!)).not.toContain('default')
+  })
+  test('next successful Stop still warns when earlier background renewal failed near expiry', async () => {
+    const h = harness({ authWarning: () => true })
+    await h.stop('s1', true)
+    expect(h.outcomes).toEqual([['interrupted', 'renew-failed']])
+  })
+})

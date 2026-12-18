@@ -32,3 +32,11 @@ test('renderer uses existing sonner interface once and rejects malformed events'
   showPersonalT3StopFeedback({ sessionId: 's', tone: 'warning', message: 'x'.repeat(501) }, toast)
   expect(calls).toHaveLength(1)
 })
+
+test('renewal failure near expiry is actionable in desktop feedback without duplicate reauthorize text', () => {
+  const feedback = buildPersonalT3StopFeedback('fixture', ['interrupted', 'reauthorize', 'renew-failed'])!
+  expect(feedback.tone).toBe('warning')
+  expect(feedback.message).toContain('已中断 T3 线程 1 个')
+  expect(feedback.message).toContain('T3 授权即将/已经过期，自动续约失败，请在 t3 卡片手动授权')
+  expect(feedback.message).not.toContain('default')
+})

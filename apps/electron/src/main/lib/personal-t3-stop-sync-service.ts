@@ -8,6 +8,12 @@ import { createPersonalT3StopSync, formatT3StopFeedback, isT3StopSessionAllowed,
 import { queryT3Thread } from './personal-t3-watch-io'
 import { recordPersonalInfo } from './personal-log-writer'
 
+export function readT3AuthAutoRenewEnabled(path = join(getConfigDir(), 'personal-settings.json')): boolean {
+  try {
+    const settings = readSmallJson(path)
+    return !!settings && typeof settings === 'object' && !Array.isArray(settings) && settings.t3AuthAutoRenew !== false
+  } catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT' }
+}
 function readSmallJson(path: string): any {
   let fd: number | undefined
   try { fd = openRegularFileSync(path); if (fstatSync(fd).size > 256 * 1024) throw new Error('oversize'); return JSON.parse(readFileSync(fd, 'utf8')) }
@@ -22,12 +28,17 @@ export function readT3StopSettings(path = join(getConfigDir(), 'personal-setting
   } catch (error) { return { enabled: (error as NodeJS.ErrnoException).code === 'ENOENT', workspace: 'default', server: 't3' } }
 }
 /** Runtime origin is authoritative for creating a missing connection, never for rebinding credentials. */
-function t3McpUrl(): string {
+export function t3McpUrl(): string {
   try {
     const runtime = readSmallJson(join(homedir(), '.t3', 'userdata', 'server-runtime.json'))
     if (typeof runtime?.origin === 'string' && isPersonalOAuthLoopback(runtime.origin)) return new URL('/mcp', runtime.origin).toString()
   } catch { /* T3 has not started yet; use its documented loopback default. */ }
   return 'http://127.0.0.1:3773/mcp'
+}
+export function isNormalT3McpEntry(entry: any): boolean {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry) || entry.type !== 'http' || typeof entry.url !== 'string' || !isPersonalOAuthLoopback(entry.url)) return false
+  const url = new URL(entry.url)
+  return url.pathname === '/mcp' && !url.search && !url.hash
 }
 /** Inspect raw data before calling a writer that normalizes/drops malformed entries. */
 export async function provisionT3ConnectionIfSafe(path: string, server: string, create: () => Promise<void>, warn: (message: string) => void): Promise<void> {
@@ -36,9 +47,14 @@ export async function provisionT3ConnectionIfSafe(path: string, server: string, 
     if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !raw.servers || typeof raw.servers !== 'object' || Array.isArray(raw.servers)) {
       warn('原始 MCP 配置无效，未补建 T3 连接'); return
     }
-    if (Object.hasOwn(raw.servers, server)) { warn('原始 MCP 已有同名条目，未补建 T3 连接'); return }
     if (Object.values(raw.servers).some(entry => !entry || typeof entry !== 'object' || Array.isArray(entry))) {
-      warn('原始 MCP 含损坏条目，未补建 T3 连接'); return
+      warn(Object.hasOwn(raw.servers, server) && (!raw.servers[server] || typeof raw.servers[server] !== 'object' || Array.isArray(raw.servers[server]))
+        ? '原始 MCP 已有异常同名条目，未补建 T3 连接' : '原始 MCP 含损坏条目，未补建 T3 连接'); return
+    }
+    if (Object.hasOwn(raw.servers, server)) {
+      const entry = raw.servers[server]
+      if (!isNormalT3McpEntry(entry)) warn('原始 MCP 已有异常同名条目，未补建 T3 连接')
+      return
     }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { warn('原始 MCP 配置无法读取或解析，未补建 T3 连接'); return }
@@ -85,6 +101,8 @@ export const requestPersonalT3StopSync = createPersonalT3StopSync({
   take: async id => (await import('./personal-t3-watch-service')).takePersonalT3WatchesForUserStop(id),
   query: id => queryT3Thread(id),
   connection,
+  renew: async () => (await import('./personal-t3-auth-renew-service')).renewPersonalT3AuthForStop(),
+  authWarning: async () => (await import('./personal-t3-auth-renew-service')).personalT3AuthNeedsManualAuthorization(),
   feedback: (_id, outcomes) => {
     const message = formatT3StopFeedback(outcomes)
     if (outcomes.some(o => o !== 'interrupted' && o !== 'idle')) console.warn(`[T3 停止同步] ${message}`)

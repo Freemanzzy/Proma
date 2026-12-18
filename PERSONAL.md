@@ -10,6 +10,8 @@
 
 ## 与上游的差异
 
+- T3 OAuth 自动续约与启动降噪（2026-12-18，功能分支）：首次手动授权后，default:t3 在启动/每 12 小时且距到期不足 3 天时，以本机 pairing + PKCE 自动续约 Supervised 的 read/operate；Stop 401/过期可续约并重试一次，合计限时 30 秒，不阻塞 Stop。正常既有回环 HTTP `/mcp` 条目不再 WARN；异常配置仍保守拒绝。开关、失败回退与安全边界见 [`t3-watch.md`](./docs/personal/t3-watch.md)。
+
 - T3 用户 Stop 同步（2026-12-18，功能分支）：显式桌面/手机 Stop 异步中断本会话已登记的运行中线程并撤销监视与待发通知（含未投递的在途启动）；桌面窗口轻量提示结果；disabled MCP 仅存 OAuth 凭据，支持严格回环 HTTP 授权。配置、安全边界与安装后用户授权见 [`t3-watch.md`](./docs/personal/t3-watch.md)。
 
 - Agent 陈旧队列与运行生命周期修正（2026-12-18，功能分支）：手动消息迭代器的错误/超时出口先关闭并排空底层 query；队列拒绝只表示消息未接收，只有 adapter 确认无活跃或清理中的 query 且代际仍匹配时才释放旧槽位。准入、运行快照与 Stop 同时参考 adapter；两个 Pi adapter 禁止同会话重叠 query。策略在 `personal-agent-run-state.ts`，上游文件仅接入生命周期钩子；无持久化格式变化，详见 changelog 同日记录。
