@@ -34,3 +34,28 @@ test('normal raw entries, empty servers and missing file permit one provisioning
     const h = await fixture(content); await h.run(); expect(h.created()).toBe(1); expect(h.warnings).toEqual([])
   }
 })
+
+test('normal same-name loopback HTTP /mcp entries are silently preserved, enabled or disabled', async () => {
+  for (const url of ['http://127.0.0.1:3773/mcp', 'http://localhost:3773/mcp', 'http://[::1]:3773/mcp']) {
+    for (const enabled of [false, true]) {
+      const raw = JSON.stringify({ servers: { t3: { type: 'http', url, enabled } } })
+      const h = await fixture(raw); await h.run()
+      expect(h.created()).toBe(0); expect(h.warnings).toEqual([])
+      expect(await readFile(h.path, 'utf8')).toBe(raw)
+    }
+  }
+})
+test('same-name remote, wrong path/type, URL query or deceptive host still warns', async () => {
+  for (const entry of [
+    { type: 'http', url: 'https://remote.invalid/mcp' }, { type: 'http', url: 'http://127.0.0.1:3773/other' },
+    { type: 'stdio', url: 'http://127.0.0.1:3773/mcp' }, { type: 'http', url: 'http://127.0.0.1:3773/mcp?x=y' },
+    { type: 'http', url: 'http://127.1:3773/mcp' },
+  ]) {
+    const h = await fixture(JSON.stringify({ servers: { t3: entry } })); await h.run()
+    expect(h.created()).toBe(0); expect(h.warnings).toHaveLength(1)
+  }
+})
+test('healthy t3 cannot hide another damaged server', async () => {
+  const h = await fixture(JSON.stringify({ servers: { t3: { type: 'http', url: 'http://127.0.0.1:3773/mcp' }, damaged: null } }))
+  await h.run(); expect(h.created()).toBe(0); expect(h.warnings[0]).toContain('损坏')
+})

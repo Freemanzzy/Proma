@@ -118,6 +118,7 @@ import {
 } from './lib/bridge-registry'
 import { startScheduler, stopScheduler } from './lib/automation-scheduler'
 import { ensurePersonalT3StopConnection } from './lib/personal-t3-stop-sync-service'
+import { startPersonalT3AuthRenewal, stopPersonalT3AuthRenewal } from './lib/personal-t3-auth-renew-service'
 import { startPersonalT3Watch, stopPersonalT3Watch } from './lib/personal-t3-watch-service'
 import { startPersonalHealthCheck, stopPersonalHealthCheck } from './lib/personal-health-check'
 import { startPersonalQuitWatchdog } from './lib/personal-quit-watchdog'
@@ -798,7 +799,7 @@ async function bootstrap(): Promise<void> {
   safeRun('startScheduler', startScheduler)
   safeRun('startPersonalHealthCheck', startPersonalHealthCheck)
   safeRun('startPersonalT3Watch', startPersonalT3Watch)
-  void ensurePersonalT3StopConnection().catch(() => console.warn('[T3 停止同步] 初始化连接失败，保留既有配置'))
+  void ensurePersonalT3StopConnection().catch(() => console.warn('[T3 停止同步] 初始化连接失败，保留既有配置')).then(() => startPersonalT3AuthRenewal())
 
   if (fullUiBridge) {
     const counts = fullUiBridge.getRegistrationCounts()
@@ -1014,6 +1015,7 @@ app.on('before-quit', () => {
   // 停止定时任务调度器
   stopScheduler()
   stopPersonalHealthCheck()
+  stopPersonalT3AuthRenewal()
   stopPersonalT3Watch()
   stopPlanningReminderScheduler()
   stopPlanningNativeSyncCoordinator()

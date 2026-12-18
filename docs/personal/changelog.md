@@ -3135,3 +3135,16 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 ## 2026-12-18: T3 停止同步真实验收通过
 
 14:50 GMT+8 新建 T3 测试线程（v2Claude Sonnet low，只执行后台 `sleep 900`，状态 `waiting`、`activeRunId=null`）。用户在新 RockMount 会话用 `t3_watch` 登记后，于该会话运行中点停止：桌面提示“已中断 T3 线程 1 个”，main.log `[T3 停止同步] 成功中断 1 个`（06:52:38Z）；2 秒后线程变为 `completed`，后台 sleep 已结束，`personal-t3-watches.json` 监视与 outbox 均为 0。确认真实 interrupt 以 `{ threadId, stop: true }` 生效，`waiting` 状态按运行中处理正确。遗留：启动时已有同名 `t3` 条目也记 WARN，属噪音，待下批改为补建形态时不记。
+
+## 2026-12-18: T3 OAuth 自动续约与正常既有连接启动降噪
+
+- `personal-t3-auth-renew.ts` / `personal-t3-auth-renew-service.ts`：已授权的 default:t3 在启动与每 12 小时检查、距到期不足 3 天时，使用本机短时 pairing、PKCE S256、随机 state 与 T3 approval/decision API 无浏览器续约。Supervised 的实际协议值是 `approval-required`，其 scope 恰好为 `orchestration:read orchestration:operate`；不申请 full-access、不使用浏览器会话或 CSRF、不自动首次授权。`t3AuthAutoRenew` 缺省开启，损坏设置保守关闭。
+- 仅允许与 T3 runtime origin 一致的 default:t3 回环 HTTP(S) `/mcp`；OAuth 请求与 revoke 均禁止重定向和 Cookie。令牌 scope、回调地址、state、issuer 与响应体大小均校验。CLI 异步 execFile、固定 argv、有限时与输出上限，错误及日志不含 pairing/authorization code、token 或 clientId。现有凭据在保存前比较并复核当前连接；继续 safeStorage 加密保存，成功后才 revoke 旧 token，未保存的新 token 与 pairing 均尽力清理。
+- 同原因 WARN 24 小时去重，原因与时间戳通过 `personal-t3-auth-renew-warnings.json` 持久化（无秘密；写失败仍保留进程内去重）。续约失败且距到期不足 1 天时，下次 Stop 提示在 t3 卡片手动授权，不弹窗。
+- Stop 遇到 401/凭据过期时可续约一次并重新取凭据重试一次，连接、续约与重试合计最多 30 秒；Stop 仍不等待后台同步，后台和 Stop 共用 single-flight。新增桌面失败提示，无新增 IPC 通道或 Web Remote 授权变更。
+- 连接补建：正常既有回环 HTTP `/mcp` 条目静默保留，不再每次启动 WARN；异常同名条目、损坏 servers 与解析失败继续 WARN 并保留文件。
+- 真实 T3 v0.1.16 单次演练（隔离 dev fixture）：DCR 201、approval 200、decision 200、token 200；得到 2 个限定 scope 与 2,592,000 秒有效期。仅 fixture 保存了 safeStorage 加密凭据；新 token 已 revoke（200），随后只读 MCP 探测为 401；pairing 已确认不再活跃。未读取/解密正式凭据，未调用 thread 写操作，未修改 T3 设置。
+- 验证：Electron 43.8.13；补齐 Electron 运行文件后基线 1599 pass / 0 fail，最终 `env -u PROMA_DEV_DATA_DIR_NAME bun test` 为 1623 pass / 0 fail（191 文件），新增本地假 OAuth 服务器与假 CLI 测试覆盖 PKCE/state、成功更新与旧 token revoke、decision/token/CLI 失败、敏感日志断言、回调/重定向/范围拒绝、CAS、WARN 跨控制器去重、Stop 401 续约重试与降噪分类。`bun run typecheck` 及 main/preload/renderer/web-preload 四项构建通过。
+- fixture 开发实例烟测：17889 `/app/` 返回 200，full-ui 覆盖率 100%（invoke=386、event=8）；没有首次自动授权、没有旧同名 WARN 或续约失败。已通过独立 PID 文件 stop 并确认 17889/5173 无监听，保留安装版 17888 路由。officecli 仅从主仓库复制，SHA-256 相同。
+- 同步文档：`PERSONAL.md` 差异摘要、`docs/personal/t3-watch.md` 首次授权/续约触发/权限/失败回退。无现有配置或索引格式升级；新增开关与非敏感诊断时间戳文件。父会话后续负责独立 Codex 审查、合并与打包，本执行分支不推送、不安装。
+- Codex 首审 1×P2（非规范 t3 URL，如 `:03773`，在续约保存时与凭据的规范化绑定比较恒失败，导致每次签发的新令牌被撤销），父会话修复：`targetUrl()` 返回 `new URL().toString()` 规范化结果，与 `mcp-oauth-service` 一致；补测试。typecheck 通过，全量 **1624 pass / 0 fail**。

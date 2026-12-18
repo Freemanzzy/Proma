@@ -43,7 +43,7 @@ interface TokenResponse {
   expires_in?: unknown
 }
 
-interface McpOAuthCredential {
+export interface McpOAuthCredential {
   provider: McpOAuthProvider
   serverUrl: string
   /** RFC 8707 resource indicator, retained as non-secret credential metadata. */
@@ -395,6 +395,18 @@ function saveCredential(workspaceSlug: string, serverName: string, credential: M
 function readCredential(workspaceSlug: string, serverName: string): McpCredential | undefined {
   const encrypted = readCredentialFile().credentials[credentialKey(workspaceSlug, serverName)]
   return encrypted ? decryptCredential(encrypted) : undefined
+}
+
+/** Main-process-only personal renewal bridge; never exposes credentials over IPC. */
+export function readPersonalT3OAuthCredential(serverUrl: string): McpOAuthCredential | undefined {
+  const credential = readCredential('default', 't3')
+  return credential && isMcpOAuthCredential(credential) && credential.serverUrl === normalizeMcpResource(serverUrl) ? credential : undefined
+}
+export function replacePersonalT3OAuthCredential(previous: McpOAuthCredential, next: McpOAuthCredential): boolean {
+  const current = readPersonalT3OAuthCredential(previous.serverUrl)
+  if (!current || current.accessToken !== previous.accessToken || current.clientId !== previous.clientId || next.serverUrl !== previous.serverUrl) return false
+  saveCredential('default', 't3', next)
+  return true
 }
 
 export function saveMcpOAuthClientSecret(input: {

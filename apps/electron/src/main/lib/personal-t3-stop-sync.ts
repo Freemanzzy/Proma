@@ -7,7 +7,7 @@ export function isT3StopSessionAllowed(meta: { archived?: boolean; parentSession
   return !!meta && !meta.archived && !meta.parentSessionId && !meta.sourceDelegationId && !meta.sourceAutomationId && !!meta.workspaceId && isT3WorkspaceAllowed(workspace)
 }
 
-export type T3StopOutcome = 'interrupted' | 'idle' | 'not-configured' | 'reauthorize' | 'offline' | 'timeout' | 'schema-mismatch' | 'failed'
+export type T3StopOutcome = 'interrupted' | 'idle' | 'not-configured' | 'reauthorize' | 'renew-failed' | 'offline' | 'timeout' | 'schema-mismatch' | 'failed'
 export interface T3StopConnection { url: string; headers: Record<string, string> }
 export interface T3StopDependencies {
   enabled: () => boolean
@@ -16,6 +16,8 @@ export interface T3StopDependencies {
   query: (threadId: string) => Promise<T3Query>
   connection: () => Promise<T3StopConnection | T3StopOutcome>
   interrupt?: (connection: T3StopConnection, threadId: string) => Promise<T3StopOutcome>
+  renew?: () => Promise<boolean>
+  authWarning?: () => boolean | Promise<boolean>
   feedback: (sessionId: string, outcomes: T3StopOutcome[]) => void
 }
 /**
@@ -42,7 +44,7 @@ export function classifyT3StopError(error: unknown): T3StopOutcome {
   if (/timeout|timed out|超时/i.test(e?.message ?? '') || e?.name === 'TimeoutError') return 'timeout'
   return 'offline'
 }
-/** Entire handshake + tools/list + interrupt is bounded, with no OAuth auto-login. */
+/** Entire handshake + tools/list + interrupt is bounded; renewal is controlled by the caller. */
 export async function interruptT3Thread(connection: T3StopConnection, threadId: string, timeoutMs = 15_000, stillAllowed: () => boolean | Promise<boolean> = () => true): Promise<T3StopOutcome> {
   const abort = new AbortController()
   const client = new Client({ name: 'proma-personal-t3-stop', version: '1' })
@@ -91,19 +93,39 @@ export function createPersonalT3StopSync(d: T3StopDependencies) {
         const ids = await d.take(sessionId)
         if (!ids.length) return
         let connection: T3StopConnection | T3StopOutcome | undefined
+        let renewalAttempted = false
         for (const id of ids) {
           if (!await d.allowed(sessionId)) break
           let result: T3Query
           try { result = await d.query(id) } catch { outcomes.push('offline'); continue }
           if (result.kind === 'missing' || result.thread.archived || !isT3ThreadActive(result.thread)) { outcomes.push('idle'); continue }
-          connection ??= await d.connection()
-          if (typeof connection === 'string') { outcomes.push(connection); break }
-          if (!await d.allowed(sessionId)) break
-          outcomes.push(await (d.interrupt ?? ((c, threadId) => interruptT3Thread(c, threadId, 15_000, () => d.enabled() && d.allowed(sessionId))))(connection, id))
+          const deadline = Date.now() + 30_000
+          const bounded = async <T>(operation: () => Promise<T>): Promise<T> => {
+            let timer: ReturnType<typeof setTimeout> | undefined
+            try {
+              return await Promise.race([operation(), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('T3 Stop timeout')), Math.max(0, deadline - Date.now())) })])
+            } finally { if (timer) clearTimeout(timer) }
+          }
+          const connect = async () => { try { return await bounded(d.connection) } catch (e) { return classifyT3StopError(e) } }
+          const attempt = async (): Promise<T3StopOutcome> => {
+            connection ??= await connect()
+            if (typeof connection === 'string') return connection
+            if (!await d.allowed(sessionId) || !d.enabled()) return 'failed'
+            return bounded(() => d.interrupt ? d.interrupt(connection as T3StopConnection, id)
+              : interruptT3Thread(connection as T3StopConnection, id, Math.min(15_000, Math.max(1, deadline - Date.now())), () => d.enabled() && d.allowed(sessionId)))
+          }
+          let outcome = await attempt()
+          if (outcome === 'reauthorize' && d.renew && !renewalAttempted && d.enabled() && await d.allowed(sessionId)) {
+            renewalAttempted = true
+            if (await bounded(d.renew)) { connection = undefined; outcome = await attempt() }
+          }
+          outcomes.push(outcome)
+          if (outcome === 'reauthorize' || outcome === 'not-configured') break
         }
       } catch (error) { outcomes.push(classifyT3StopError(error)) }
       finally {
         if (outcomes.length) {
+          try { if (await d.authWarning?.()) outcomes.push('renew-failed') } catch { /* Feedback must not break Stop. */ }
           try { d.feedback(sessionId, outcomes) } finally { onResult?.(outcomes) }
         }
       }
@@ -115,7 +137,8 @@ export function createPersonalT3StopSync(d: T3StopDependencies) {
 export function formatT3StopFeedback(outcomes: T3StopOutcome[]): string {
   const labels: Record<T3StopOutcome, string> = {
     interrupted: '成功中断', idle: '已空闲或不存在', 'not-configured': '未配置 T3 连接', reauthorize: 'T3 授权缺失或过期，请在 default 工作区 MCP 卡片重新授权',
+    'renew-failed': 'T3 授权即将/已经过期，自动续约失败，请在 t3 卡片手动授权',
     offline: 'T3 未运行或不可达', timeout: 'T3 中断超时', 'schema-mismatch': 'T3 interrupt schema 不匹配，未调用', failed: 'T3 中断失败',
   }
-  return [...new Set(outcomes)].map(o => `${labels[o]} ${outcomes.filter(x => x === o).length} 个`).join('；')
+  return [...new Set(outcomes)].filter(o => o !== 'reauthorize' || !outcomes.includes('renew-failed')).map(o => `${labels[o]} ${outcomes.filter(x => x === o).length} 个`).join('；')
 }
