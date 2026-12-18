@@ -3148,3 +3148,10 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 - fixture 开发实例烟测：17889 `/app/` 返回 200，full-ui 覆盖率 100%（invoke=386、event=8）；没有首次自动授权、没有旧同名 WARN 或续约失败。已通过独立 PID 文件 stop 并确认 17889/5173 无监听，保留安装版 17888 路由。officecli 仅从主仓库复制，SHA-256 相同。
 - 同步文档：`PERSONAL.md` 差异摘要、`docs/personal/t3-watch.md` 首次授权/续约触发/权限/失败回退。无现有配置或索引格式升级；新增开关与非敏感诊断时间戳文件。父会话后续负责独立 Codex 审查、合并与打包，本执行分支不推送、不安装。
 - Codex 首审 1×P2（非规范 t3 URL，如 `:03773`，在续约保存时与凭据的规范化绑定比较恒失败，导致每次签发的新令牌被撤销），父会话修复：`targetUrl()` 返回 `new URL().toString()` 规范化结果，与 `mcp-oauth-service` 一致；补测试。typecheck 通过，全量 **1624 pass / 0 fail**。
+
+## 2026-12-18: 安装 96ece4fd（T3 授权自动续约 + 启动 WARN 降噪，Claude Code）
+
+- 用户明确要求立即安装（16:35–17:03，窗口外例外）。装前复核全部通过：marker=HEAD=origin=96ece4fd、签名 leaf d993d52c、无 app-update.yml、1624 pass / 0 fail、包内标记一致；装前备份凭据为 `mcp-oauth-credentials.json.bak-20261218-renew`。
+- `install-update.sh --pause-launch-agents` EXIT=0：仅暂停/恢复 `cool.proma.ops-dashboard`；BACKUP VERIFY PASS 899,320 条目，SNAPSHOT MATCH；3181eb0d 移入废纸篓，previous=fdee8757；钥匙串弹窗 1 次。
+- 健康检查：FATAL/ERROR 0；任务 54 个 ID、lastSessionId、active、workspaceId 全部不变；会话 2484；routing true；仅 127.0.0.1:17888。归档 20261218-141513-81572 复核 SNAPSHOT MATCH。
+- 装后只读：不再出现“未补建 T3 连接” WARN；无 `[T3 授权]` 日志、未触发续约；凭据文件与 `mcp.json` SHA-256 装前装后相同，`t3` 仍 enabled=false。FIFO 实机验收未获同意，跳过。结果：`handoff/install-result-2026-12-18-3.md`。
