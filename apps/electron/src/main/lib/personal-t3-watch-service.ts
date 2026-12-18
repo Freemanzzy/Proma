@@ -24,6 +24,7 @@ function createService() {
     enabled: isPersonalT3WatchEnabled,
     deferWhenRateLimited: true,
     requireDeliveryConfirmation: true,
+    cancelConsumedBeforeDelivery: true,
     getParentSession: async (id) => await allowed(id) ? (await import('./agent-session-manager')).getAgentSessionMeta(id) : undefined,
     isBusy: async (id) => (await import('./agent-service')).isAgentSessionBusy(id),
     runAgentHeadless: async (input, callbacks) => {

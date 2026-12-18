@@ -74,7 +74,7 @@ export async function interruptT3Thread(connection: T3StopConnection, threadId: 
 /** Called only by explicit desktop/remote Stop, never by run completion or teardown. */
 export function createPersonalT3StopSync(d: T3StopDependencies) {
   const inFlight = new Map<string, Promise<void>>()
-  return (sessionId: string, userInitiated: boolean): Promise<void> => {
+  return (sessionId: string, userInitiated: boolean, onResult?: (outcomes: T3StopOutcome[]) => void): Promise<void> => {
     // Settings readers may fail; a Stop must always remain usable.
     try { if (!userInitiated || !d.enabled()) return Promise.resolve() } catch { return Promise.resolve() }
     const existing = inFlight.get(sessionId)
@@ -98,7 +98,11 @@ export function createPersonalT3StopSync(d: T3StopDependencies) {
           outcomes.push(await (d.interrupt ?? ((c, threadId) => interruptT3Thread(c, threadId, 15_000, () => d.enabled() && d.allowed(sessionId))))(connection, id))
         }
       } catch (error) { outcomes.push(classifyT3StopError(error)) }
-      finally { if (outcomes.length) d.feedback(sessionId, outcomes) }
+      finally {
+        if (outcomes.length) {
+          try { d.feedback(sessionId, outcomes) } finally { onResult?.(outcomes) }
+        }
+      }
     })().catch(() => { /* Feedback/dependency errors must never reach Stop. */ }).finally(() => { inFlight.delete(sessionId) })
     inFlight.set(sessionId, run)
     return run

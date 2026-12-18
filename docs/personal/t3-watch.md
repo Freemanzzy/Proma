@@ -73,13 +73,15 @@
 
 中断只经 MCP `t3_thread_interrupt({ threadId })`，每线程连接、工具发现与调用合计最多 15 秒。调用前核对 `tools/list` 的输入 schema，只接受单个必需字符串参数 `threadId`（支持长度约束）；未知约束或 schema 不符就不调用。不会调用 `force_stop`、`send`、`start` 或自动授权，也不把 MCP 工具交给 Agent。连续点击同会话 Stop 在本次同步结束前合并。
 
+T3 的 wake 实例额外启用投递前 consumed 检查：即使通知已出队，Stop 仍能在进入 headless 调用前及异步启动包装层取消未投递消息。合并批次中有取消项时不发送旧的合并正文，其余仍存在的 outbox 项下一轮重排；已经获得持久化回执的通知视为已投递，不回滚。协作委派实例不启用这项可选行为。
+
 ### 安装后授权（由用户完成）
 
-1. 启动 T3，再启动新版 Proma。默认在 **default 工作区**补建名为 **t3** 的 HTTP MCP，地址从 T3 本机 runtime 的 `origin` 得到（缺失时使用本机默认端口 3773 的 `/mcp`）。只补缺项；已有同名配置、损坏配置或受限工作区不覆盖。
+1. 启动 T3，再启动新版 Proma。默认在 **default 工作区**补建名为 **t3** 的 HTTP MCP，地址从 T3 本机 runtime 的 `origin` 得到（缺失时使用本机默认端口 3773 的 `/mcp`）。只补缺项；原始 `mcp.json` 中存在同名条目（无论形态如何）、任意非对象损坏条目、不可解析内容或受限工作区时，均不调用会规范化回写的补建流程，并对配置拒绝记录 WARN。
 2. 打开 **Proma 设置 → default 工作区 MCP → t3 卡片 → OAuth 授权**，亲自在浏览器允许 `orchestration:read` 与 `orchestration:operate`。**保持该 MCP 关闭（disabled）**：卡片授权现已保留原启用状态，不因授权暴露 Agent 工具。
 3. 完成后回到普通会话使用 `t3_watch`。T3 当前 access token 约 30 天有效且没有 refresh token；到期请回到同一卡片重新授权。Proma 不后台代为登录。端口或地址变动须更新连接并重新授权，旧凭据按 URL 绑定，不自动转移。
 
-当前反馈复用主进程 `main.log`：成功/空闲为 INFO；未配置、缺少或过期授权、T3 不可达、超时及 schema 不符为 WARN，并统计结果数量。不启动模型生成反馈；目前没有新增会话消息或通用 toast 事件。
+有登记线程时，发起 Stop 的桌面窗口会收到一次轻量 sonner 提示（如“已中断 T3 线程 N 个”、未配置、缺少/过期授权或 T3 不可达）；无登记不提示，窗口关闭后不转发到其他窗口。它是独立只读事件，不写入会话历史，也不启动模型。Web Remote 没有现成的主进程 toast 事件，本轮只在桌面显示，新增结果事件在 full-ui 明确 denied，避免向手机广播桌面提示。主进程 `main.log` 继续记录成功/空闲 INFO 与错误 WARN。
 
 ### 开关与连接覆盖
 

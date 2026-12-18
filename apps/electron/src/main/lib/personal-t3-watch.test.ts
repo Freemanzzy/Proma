@@ -300,6 +300,71 @@ describe('T3 wake integration', () => {
     expect(starts).toBe(2)
     expect(h.state()?.notices).toEqual([])
   })
+  it('Stop during dequeued T3 startup cancels delivery in the wrapper, without starting a run', async () => {
+    let release!: () => void
+    let entered!: () => void
+    const gate = new Promise<void>(r => { release = r })
+    const started = new Promise<void>(r => { entered = r })
+    let persisted = 0, runs = 0
+    const wake = createPersonalDelegationWakeController({
+      enabled: () => true, getParentSession: () => ({ channelId: 'fixture' }), isBusy: () => false,
+      cancelConsumedBeforeDelivery: true, requireDeliveryConfirmation: true,
+      runAgentHeadless: async (_input, callbacks) => {
+        entered(); await gate
+        // Same cancellation contract as the dynamic-import wrapper in T3 service.
+        if (callbacks.isCancelled?.()) return
+        runs++; persisted++; callbacks.onUserMessagePersisted?.()
+      },
+      onSettled: (records, reason) => { const ids = records.map(r => r.delegationId); if (reason === 'not-delivered') h.controller.retry(ids); else void h.controller.acknowledge(ids) },
+      coalesceMs: 2, log: () => {},
+    })
+    cleanup.push(() => wake.dispose())
+    const h = harness({ notify: n => wake.notifyFinished({ delegationId: n.id, parentSessionId: n.sessionId, title: 'fixture', status: n.kind, channelId: 'fixture' }), cancelNotice: id => wake.markConsumed([id]) })
+    await add(h); h.setThread({ status: 'completed', activeRunId: null }); await h.controller.tick()
+    await started
+    await h.controller.takeForUserStop('session-1')
+    release(); await delay(10); await h.controller.tick(); await delay(10)
+    expect(runs).toBe(0); expect(persisted).toBe(0); expect(h.state()?.notices).toEqual([])
+  })
+  it('T3 cancellation immediately before runAgentHeadless prevents invoking the wrapper', async () => {
+    let calls = 0
+    const wake = createPersonalDelegationWakeController({
+      enabled: () => true, getParentSession: () => ({ channelId: 'fixture' }), isBusy: () => false,
+      cancelConsumedBeforeDelivery: true,
+      formatMessage: records => { wake.markConsumed(records.map(r => r.delegationId)); return 'fixture' },
+      runAgentHeadless: async () => { calls++ }, coalesceMs: 2, log: () => {},
+    })
+    cleanup.push(() => wake.dispose())
+    wake.notifyFinished({ delegationId: 'notice', parentSessionId: 'session-1', title: 'fixture', status: 'stopped', channelId: 'fixture' })
+    await delay(10); expect(calls).toBe(0)
+  })
+  it('a received persistence receipt remains delivered even if Stop consumes the notice later', async () => {
+    const reasons: string[] = []
+    let cancelled: boolean | undefined
+    const wake = createPersonalDelegationWakeController({
+      enabled: () => true, getParentSession: () => ({ channelId: 'fixture' }), isBusy: () => false,
+      cancelConsumedBeforeDelivery: true, requireDeliveryConfirmation: true,
+      runAgentHeadless: async (_input, callbacks) => {
+        callbacks.onUserMessagePersisted?.()
+        wake.markConsumed(['delivered'])
+        cancelled = callbacks.isCancelled?.()
+      }, onSettled: (_records, reason) => reasons.push(reason), coalesceMs: 2, log: () => {},
+    })
+    cleanup.push(() => wake.dispose())
+    wake.notifyFinished({ delegationId: 'delivered', parentSessionId: 'session-1', title: 'fixture', status: 'stopped', channelId: 'fixture' })
+    await delay(10); expect(cancelled).toBe(false); expect(reasons).toEqual(['delivered'])
+  })
+  it('default collaboration delivery does not acquire T3 consumed-cancellation semantics', async () => {
+    let cancelled: boolean | undefined
+    const wake = createPersonalDelegationWakeController({
+      enabled: () => true, getParentSession: () => ({ channelId: 'fixture' }), isBusy: () => false,
+      runAgentHeadless: async (_input, callbacks) => { wake.markConsumed(['delegation']); cancelled = callbacks.isCancelled?.() },
+      coalesceMs: 2, log: () => {},
+    })
+    cleanup.push(() => wake.dispose())
+    wake.notifyFinished({ delegationId: 'delegation', parentSessionId: 'session-1', title: 'fixture', status: 'completed', channelId: 'fixture' })
+    await delay(10); expect(cancelled).toBe(false)
+  })
   it('cancel also cancels an already queued notice', async () => {
     const h = integration(); h.setBusy(true); await add(h)
     h.setThread({ status: 'completed', activeRunId: null }); await h.controller.tick()

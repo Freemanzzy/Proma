@@ -98,6 +98,16 @@ describe('T3 stop synchronization', () => {
     await expect(add).rejects.toThrow('正在停止')
     blocked = false; await watch.tick(); expect(state?.notices.some(n => n.sessionId === 's1')).toBe(false)
   })
+  test('origin-window result callback fires once, never for no watches or duplicate Stop', async () => {
+    const reports: T3StopOutcome[][] = []
+    let release!: () => void
+    const h = harness({ query: async id => { await new Promise<void>(r => { release = r }); return { kind: 'thread', thread: thread(id) } } })
+    const one = h.stop('s1', true, r => reports.push(r)), two = h.stop('s1', true, r => reports.push(r))
+    await new Promise(r => setTimeout(r, 1)); release(); await Promise.all([one, two])
+    expect(reports).toEqual([['interrupted']])
+    const empty = harness({ take: async () => [] }); await empty.stop('s1', true, r => reports.push(r))
+    expect(reports).toHaveLength(1)
+  })
   test('feedback includes actionable failure labels and never starts a model', () => {
     const s = formatT3StopFeedback(['interrupted', 'interrupted', 'reauthorize', 'not-configured', 'offline'])
     expect(s).toContain('成功中断 2 个'); expect(s).toContain('重新授权'); expect(s).toContain('未配置'); expect(s).toContain('T3 未运行')

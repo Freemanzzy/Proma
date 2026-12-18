@@ -65,7 +65,7 @@ if (process.env.PROMA_T3_STOP_INTEGRATION_FILE !== import.meta.path) {
   const sync = createPersonalT3StopSync({ enabled: () => true, allowed: () => true, take: id => controller.takeForUserStop(id),
     query: id => queryT3Thread(id, { resolve: async () => executable }), connection: async () => ({ url: `http://127.0.0.1:${server.port}/mcp`, headers: { Authorization: 'Bearer synthetic-stop-token' } }), feedback: (_id, outcomes) => feedback.push(...outcomes) })
   const work: Promise<void>[] = []
-  mock.module('./personal-t3-stop-sync-service', () => ({ requestPersonalT3StopSync: (id: string, user: boolean) => { const p = sync(id, user); work.push(p); return p } }))
+  mock.module('./personal-t3-stop-sync-service', () => ({ requestPersonalT3StopSync: (id: string, user: boolean, report?: Parameters<typeof sync>[2]) => { const p = sync(id, user, report); work.push(p); return p } }))
   const service = await import('./agent-service')
   try {
     for (const source of ['desktop', 'web-remote']) test(`${source}: actual service Stop returns before CLI/MCP and detaches only owned watch`, async () => {
@@ -73,10 +73,12 @@ if (process.env.PROMA_T3_STOP_INTEGRATION_FILE !== import.meta.path) {
       await controller.action(sessionId, { action: 'add', threadIds: [`mcp:${source}`] })
       await controller.action('other', { action: 'add', threadIds: ['mcp:other'] })
       const before = calls
-      expect(service.stopAgent(sessionId, true)).toBeUndefined()
+      const results: unknown[] = []
+      expect(service.stopAgent(sessionId, true, outcomes => { results.push(outcomes) })).toBeUndefined()
       expect(calls).toBe(before)
       await Promise.all(work)
       expect(calls).toBe(before + 1)
+      expect(results).toEqual([['interrupted']])
       expect(await controller.action(sessionId, { action: 'list' })).toEqual([])
       expect(await controller.action('other', { action: 'list' })).toHaveLength(1)
       await controller.tick()

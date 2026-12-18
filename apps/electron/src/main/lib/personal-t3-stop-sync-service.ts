@@ -29,28 +29,39 @@ function t3McpUrl(): string {
   } catch { /* T3 has not started yet; use its documented loopback default. */ }
   return 'http://127.0.0.1:3773/mcp'
 }
+/** Inspect raw data before calling a writer that normalizes/drops malformed entries. */
+export async function provisionT3ConnectionIfSafe(path: string, server: string, create: () => Promise<void>, warn: (message: string) => void): Promise<void> {
+  try {
+    const raw = readSmallJson(path)
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !raw.servers || typeof raw.servers !== 'object' || Array.isArray(raw.servers)) {
+      warn('原始 MCP 配置无效，未补建 T3 连接'); return
+    }
+    if (Object.hasOwn(raw.servers, server)) { warn('原始 MCP 已有同名条目，未补建 T3 连接'); return }
+    if (Object.values(raw.servers).some(entry => !entry || typeof entry !== 'object' || Array.isArray(entry))) {
+      warn('原始 MCP 含损坏条目，未补建 T3 连接'); return
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { warn('原始 MCP 配置无法读取或解析，未补建 T3 连接'); return }
+  }
+  await create()
+}
 /** Install-time/startup registration is non-secret, disabled, no network or browser authorization. */
 export async function ensurePersonalT3StopConnection(): Promise<void> {
   const settings = readT3StopSettings()
   if (!settings.enabled) return
-  const { getAgentWorkspaceBySlug, getWorkspaceMcpConfig } = await import('./agent-workspace-manager')
+  const { getAgentWorkspaceBySlug } = await import('./agent-workspace-manager')
   const workspace = getAgentWorkspaceBySlug(settings.workspace)
   if (!workspace || (workspace.externalAccess !== undefined && workspace.externalAccess !== 'read-write')) return
-  // The upstream reader falls back to empty config on corruption. Never use that
-  // fallback to auto-overwrite a damaged user MCP file.
-  try {
-    const raw = readSmallJson(getWorkspaceMcpPath(settings.workspace))
-    if (!raw || typeof raw !== 'object' || !raw.servers || typeof raw.servers !== 'object' || Array.isArray(raw.servers)) return
-  } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return }
-  if (getWorkspaceMcpConfig(settings.workspace).servers[settings.server]) return
-  const url = t3McpUrl()
   const { configureWorkspaceMcp } = await import('./mcp-configuration-service')
-  await configureWorkspaceMcp(settings.workspace, {
-    name: settings.server, type: 'http', url, enabled: false,
-    // Leave authorize/token to discovery: validates issuer, all endpoints and supported grants.
-    oauth: { provider: 't3', registrationEndpoint: new URL('/oauth/mcp/register', url).toString(), scopes: ['orchestration:read', 'orchestration:operate'] },
-  })
-  recordPersonalInfo('T3 停止同步', '已添加 disabled T3 MCP；请由用户从卡片完成授权，保持关闭')
+  await provisionT3ConnectionIfSafe(getWorkspaceMcpPath(settings.workspace), settings.server, async () => {
+    const url = t3McpUrl()
+    await configureWorkspaceMcp(settings.workspace, {
+      name: settings.server, type: 'http', url, enabled: false,
+      // Leave authorize/token to discovery: validates issuer, all endpoints and supported grants.
+      oauth: { provider: 't3', registrationEndpoint: new URL('/oauth/mcp/register', url).toString(), scopes: ['orchestration:read', 'orchestration:operate'] },
+    })
+    recordPersonalInfo('T3 停止同步', '已添加 disabled T3 MCP；请由用户从卡片完成授权，保持关闭')
+  }, message => console.warn(`[T3 停止同步] ${message}`))
 }
 async function allowed(sessionId: string): Promise<boolean> {
   const { getAgentSessionMeta } = await import('./agent-session-manager')

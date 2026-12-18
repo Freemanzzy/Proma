@@ -49,6 +49,8 @@ export interface DelegationWakeDependencies {
   formatMessage?: (records: DelegationWakeRecord[]) => string
   deferWhenRateLimited?: boolean
   requireDeliveryConfirmation?: boolean
+  /** T3 only: consumed notices also cancel a dequeued, not-yet-persisted delivery. */
+  cancelConsumedBeforeDelivery?: boolean
   onSettled?: (records: DelegationWakeRecord[], reason: string) => void
 }
 
@@ -146,6 +148,8 @@ export function createPersonalDelegationWakeController(dependencies: DelegationW
     log(`wake count=${ready.length}`)
     if (disposed) return
     let deliveryConfirmed = false
+    const isCancelled = () => disposed || (!deliveryConfirmed && dependencies.cancelConsumedBeforeDelivery === true && ready.some(record => consumed.has(record.delegationId)))
+    if (isCancelled()) { dependencies.onSettled?.(ready, 'not-delivered'); return }
     try {
       await dependencies.runAgentHeadless({
         sessionId: parentSessionId,
@@ -171,11 +175,11 @@ export function createPersonalDelegationWakeController(dependencies: DelegationW
           deliveryConfirmed = true
           if (dependencies.requireDeliveryConfirmation) dependencies.onSettled?.(ready, 'delivered')
         },
-        isCancelled: () => disposed,
+        isCancelled,
       })
       if (disposed) return
       if (dependencies.requireDeliveryConfirmation && deliveryConfirmed) return
-      dependencies.onSettled?.(ready, !dependencies.requireDeliveryConfirmation || deliveryConfirmed ? 'delivered' : 'not-delivered')
+      dependencies.onSettled?.(ready, !isCancelled() && (!dependencies.requireDeliveryConfirmation || deliveryConfirmed) ? 'delivered' : 'not-delivered')
     } catch (error) {
       if (disposed) return
       logger(`start-error: parentSessionId=${parentSessionId} error=${String(error).slice(0, 200)}`)
