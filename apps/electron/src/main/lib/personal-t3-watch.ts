@@ -42,6 +42,15 @@ export interface T3WatchDependencies {
   timeoutMs?: number
   log?: (message: string) => void
 }
+/**
+ * T3 v0.1.16 线程状态 = `idle` + run 状态（preparing/queued/starting/running/waiting/
+ * completed/interrupted/failed/cancelled/rolled_back）。`waiting` 表示等待后台任务，
+ * 此时 activeRunId 可能为 null，但线程并未停下。未知状态按仍在运行处理（继续监视）。
+ */
+const T3_SETTLED_STATUSES = new Set(['idle', 'completed', 'interrupted', 'failed', 'cancelled', 'rolled_back'])
+export function isT3ThreadActive(t: Pick<T3Thread, 'status' | 'activeRunId'>): boolean {
+  return !!t.activeRunId || !T3_SETTLED_STATUSES.has(t.status)
+}
 export function validT3ThreadId(value: unknown): value is string {
   return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9:_-]{0,159}$/.test(value)
 }
@@ -163,7 +172,7 @@ export function createPersonalT3WatchController(d: T3WatchDependencies) {
     const t = result.kind === 'thread' ? result.thread : undefined
     if (!t) kind = 'missing'
     else if (t.archived) kind = 'archived'
-    else if (t.status !== 'running' && !t.activeRunId) kind = 'stopped'
+    else if (!isT3ThreadActive(t)) kind = 'stopped'
     else if (now() - w.addedAt >= (d.timeoutMs ?? 12 * 60 * 60 * 1000)) kind = 'timeout'
     else if (t.pendingRequestCount > 0 && !w.pending) kind = 'pending'
     const wasPending = w.pending

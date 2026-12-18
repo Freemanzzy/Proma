@@ -3115,3 +3115,12 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 
 - `t3-watch.md` 安装后授权补充首次实操记录：先 `t3 auth pairing create`，粘贴 `Token:` 行的 12 位码（不是 UUID）；code 10 分钟过期、Proma 回调 5 分钟超时，先生成 code 再点授权；选 Supervised；T3 Connect 中继提示可取消。
 - `backlog.md` 当前安装更新为 `3181eb0d`（原条目停在 `5ff3b910`），移除已安装的 FIFO 待装条目，列出待验收项（真实 interrupt schema 与 Stop 效果）。
+
+## 2026-12-18: T3 真实状态与 interrupt schema 适配
+
+安装 `3181eb0d` 后做真实 T3 验收前，父会话从 T3 v0.1.16 安装包核实了线程状态枚举与 `t3_thread_interrupt` 输入，发现两处与实现不符，均会导致功能在真实环境失效：
+
+- **状态判断**：线程状态是 `idle` + run 状态（preparing/queued/starting/running/waiting/completed/interrupted/failed/cancelled/rolled_back）。测试线程把命令转到后台后为 `waiting` 且 `activeRunId=null`，原逻辑（`status !== 'running' && !activeRunId`）会把它当作“已停下”——`t3_watch` 提前回报，Stop 同步则当作空闲跳过。新增 `isT3ThreadActive`：有 `activeRunId`，或状态不在 idle/completed/interrupted/failed/cancelled/rolled_back 中，即视为运行中（未知状态继续监视）；监视与 Stop 共用。
+- **interrupt schema**：真实输入为 `{ environmentId?, threadId, runId?, reason?, stop?, clientRequestId? }`，原“恰好一个属性 threadId”的严格核对会判为 schema-mismatch 而永不调用。改为：根为普通 object、必需参数恰好只有 `threadId`（类型若声明须为 string，不展开品牌/格式约束，由服务器校验）；声明布尔 `stop` 时以 `{ threadId, stop: true }` 调用（T3 Stop 按钮语义，含后台与委派任务）。
+- 测试：新增真实 schema、`$ref` threadId、waiting 被中断、idle 不中断、waiting/queued/starting/未知状态继续监视；旧测试中“starting + 无 activeRunId = 已停下”的断言改为继续监视。
+- Codex 首审 1×P2（放宽后的核对会接受 `threadId` 为组合/缺类型/非对象的 schema），父会话修复：`threadId` 必须是对象 schema，且为显式 `type: 'string'` 或单个 `$ref`，任何 anyOf/oneOf/allOf/not 组合都拒绝；补 4 个负例。typecheck 通过，全量 **1599 pass / 0 fail**。

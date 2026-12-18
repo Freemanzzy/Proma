@@ -1,7 +1,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { isT3WorkspaceAllowed } from './personal-t3-watch-io'
-import type { T3Query } from './personal-t3-watch'
+import { isT3ThreadActive, type T3Query } from './personal-t3-watch'
 
 export function isT3StopSessionAllowed(meta: { archived?: boolean; parentSessionId?: string; sourceDelegationId?: string; sourceAutomationId?: string; workspaceId?: string } | undefined, workspace: { externalAccess?: string } | undefined): boolean {
   return !!meta && !meta.archived && !meta.parentSessionId && !meta.sourceDelegationId && !meta.sourceAutomationId && !!meta.workspaceId && isT3WorkspaceAllowed(workspace)
@@ -18,20 +18,23 @@ export interface T3StopDependencies {
   interrupt?: (connection: T3StopConnection, threadId: string) => Promise<T3StopOutcome>
   feedback: (sessionId: string, outcomes: T3StopOutcome[]) => void
 }
-/** Fail closed unless the server advertises exactly the expected call shape. */
-export function isT3InterruptSchema(schema: unknown, threadId?: string): boolean {
+/**
+ * 真实 T3 v0.1.16 的 interrupt 输入为 { environmentId?, threadId, runId?, reason?, stop?, clientRequestId? }。
+ * 只要求：根为普通 object、必需参数恰好只有 threadId、声明了 threadId；不展开 threadId 的品牌/格式约束
+ * （服务器会校验）。声明了布尔 `stop` 时返回 'stop'，按 T3 Stop 按钮语义调用（含后台/委派任务）。
+ */
+export function isT3InterruptSchema(schema: unknown): false | 'stop' | 'interrupt' {
   if (!schema || typeof schema !== 'object') return false
   const s = schema as Record<string, any>
-  const p = s.properties?.threadId
-  const rootKeys = ['type', 'properties', 'required', 'additionalProperties', '$schema', 'title', 'description']
-  const stringKeys = ['type', 'title', 'description', 'minLength', 'maxLength']
-  return Object.keys(s).every(k => rootKeys.includes(k)) && !!p && Object.keys(p).every(k => stringKeys.includes(k))
-    && (p.minLength === undefined || (Number.isSafeInteger(p.minLength) && p.minLength >= 0 && (threadId === undefined || threadId.length >= p.minLength)))
-    && (p.maxLength === undefined || (Number.isSafeInteger(p.maxLength) && p.maxLength >= 0 && (threadId === undefined || threadId.length <= p.maxLength)))
-    && s.type === 'object' && !s.oneOf && !s.anyOf && !s.allOf && !s.$ref
-    && Array.isArray(s.required) && s.required.length === 1 && s.required[0] === 'threadId'
-    && s.properties && Object.keys(s.properties).length === 1
-    && s.properties.threadId?.type === 'string' && !s.properties.threadId.$ref
+  if (s.type !== 'object' || s.oneOf || s.anyOf || s.allOf || s.not || s.$ref) return false
+  if (!s.properties || typeof s.properties !== 'object' || !s.properties.threadId) return false
+  if (!Array.isArray(s.required) || s.required.length !== 1 || s.required[0] !== 'threadId') return false
+  // threadId 必须是对象 schema：显式 string，或单个 $ref（T3 的品牌 ID）；其余（组合、缺类型、非对象）拒绝。
+  const t = s.properties.threadId
+  if (!t || typeof t !== 'object' || Array.isArray(t)) return false
+  if (t.anyOf || t.oneOf || t.allOf || t.not) return false
+  if (t.type === undefined ? typeof t.$ref !== 'string' : t.type !== 'string') return false
+  return s.properties.stop?.type === 'boolean' ? 'stop' : 'interrupt'
 }
 export function classifyT3StopError(error: unknown): T3StopOutcome {
   const e = error as { code?: unknown; message?: string; name?: string }
@@ -54,10 +57,11 @@ export async function interruptT3Thread(connection: T3StopConnection, threadId: 
         await client.connect(transport)
         const tools = await client.listTools({}, { signal: abort.signal, timeout: timeoutMs })
         const tool = tools.tools.find(t => t.name === 't3_thread_interrupt')
-        if (!tool || !isT3InterruptSchema(tool.inputSchema, threadId)) return 'schema-mismatch'
+        const shape = tool ? isT3InterruptSchema(tool.inputSchema) : false
+        if (!shape) return 'schema-mismatch'
         if (!await stillAllowed()) return 'failed'
         if (abort.signal.aborted) return 'timeout'
-        const result = await client.callTool({ name: 't3_thread_interrupt', arguments: { threadId } }, undefined, { signal: abort.signal, timeout: timeoutMs })
+        const result = await client.callTool({ name: 't3_thread_interrupt', arguments: shape === 'stop' ? { threadId, stop: true } : { threadId } }, undefined, { signal: abort.signal, timeout: timeoutMs })
         return result.isError ? 'failed' : 'interrupted'
       })(),
       new Promise<T3StopOutcome>(resolve => { timer = setTimeout(() => { abort.abort(); resolve('timeout') }, timeoutMs) }),
@@ -91,7 +95,7 @@ export function createPersonalT3StopSync(d: T3StopDependencies) {
           if (!await d.allowed(sessionId)) break
           let result: T3Query
           try { result = await d.query(id) } catch { outcomes.push('offline'); continue }
-          if (result.kind === 'missing' || result.thread.archived || (result.thread.status !== 'running' && !result.thread.activeRunId)) { outcomes.push('idle'); continue }
+          if (result.kind === 'missing' || result.thread.archived || !isT3ThreadActive(result.thread)) { outcomes.push('idle'); continue }
           connection ??= await d.connection()
           if (typeof connection === 'string') { outcomes.push(connection); break }
           if (!await d.allowed(sessionId)) break

@@ -31,7 +31,7 @@
 - 登记前异步查一次线程是否存在；不存在则拒绝整批登记。工具只等待这次状态查询与落盘，不等待任务完成。批量查询串行，因此登记耗时取决于 T3 响应速度。
 - 默认每 60 秒尝试一轮串行查询，上一轮未结束不叠加。`intervalMs`、时钟、runner 与存储均可在测试中注入，不新增设置 UI。
 - 执行 `execFile(绝对路径, ['thread', 'show', ID, '--json'])`，不经 shell、不使用同步子进程；每次超时 20 秒，输出上限 8 MiB。按绝对 PATH 项查找可执行普通文件，再回退用户目录的 `.local/bin/t3`，适用于 GUI PATH 不包含该目录的情况。
-- 按顺序判断：线程明确不存在、已归档 → 通知一次并移除；`status !== 'running'` 且 `activeRunId` 为空 → “已停下”，通知并移除；仍未停下且登记满 12 小时 → “仍未完成”，通知并移除；`pendingRequestCount` 从 0 变为正数 → “在等回答”，通知但继续监视。pending 回到 0 后允许下一次上升沿再次通知。
+- 按顺序判断：线程明确不存在、已归档 → 通知一次并移除；`activeRunId` 为空且状态为 `idle`/`completed`/`interrupted`/`failed`/`cancelled`/`rolled_back` → “已停下”（`preparing`/`queued`/`starting`/`running`/`waiting` 及未知状态都按仍在运行继续监视；`waiting` 是在等后台任务，此时 `activeRunId` 也可能为空），通知并移除；仍未停下且登记满 12 小时 → “仍未完成”，通知并移除；`pendingRequestCount` 从 0 变为正数 → “在等回答”，通知但继续监视。pending 回到 0 后允许下一次上升沿再次通知。
 - 查询失败、超时、服务不可用、格式错误和输出超限都不是完成。连续失败第 3 次及之后每 60 次记一次 WARN，不发会话通知；成功后重置失败计数。无法查到状态时不会推断“已完成”或“仍在运行”。
 - 通知包含标题、ID、status、runCount、branch 与 worktreePath；不保存 T3 `messages` 正文，也不执行 `send`、`start` 或 `configure`。
 
@@ -69,9 +69,9 @@
 
 用户在桌面或 Web Remote 主动停止普通会话时，主进程同时异步尝试中断该会话 `t3_watch` 登记的线程。Stop 本身不等待 CLI 或 MCP；正常结束、出错、删除/退出、程序内部停止、Automation 来源与委派子会话均不触发，受限/只读/未知工作区也不触发。
 
-登记表仍是唯一归属来源：先摘取本会话的监视登记、撤销尚未投递的通知，再逐个用 `t3 thread show` 确认仍在运行（`status === 'running'` 或有 `activeRunId`）；空闲、已归档或不存在的线程不调用中断。查询失败不会猜测运行状态。即使 T3 不可达或授权失效，这次 Stop 也不再为这些登记自动回报；需继续监视时重新登记。摘取会使正在返回的旧查询与 Stop 之前尚未完成的 add 失效，不影响其他会话。
+登记表仍是唯一归属来源：先摘取本会话的监视登记、撤销尚未投递的通知，再逐个用 `t3 thread show` 确认仍在运行（有 `activeRunId`，或状态不是 `idle`/`completed`/`interrupted`/`failed`/`cancelled`/`rolled_back`；`waiting` 表示在等后台任务，算运行中）；空闲、已归档或不存在的线程不调用中断。查询失败不会猜测运行状态。即使 T3 不可达或授权失效，这次 Stop 也不再为这些登记自动回报；需继续监视时重新登记。摘取会使正在返回的旧查询与 Stop 之前尚未完成的 add 失效，不影响其他会话。
 
-中断只经 MCP `t3_thread_interrupt({ threadId })`，每线程连接、工具发现与调用合计最多 15 秒。调用前核对 `tools/list` 的输入 schema，只接受单个必需字符串参数 `threadId`（支持长度约束）；未知约束或 schema 不符就不调用。不会调用 `force_stop`、`send`、`start` 或自动授权，也不把 MCP 工具交给 Agent。连续点击同会话 Stop 在本次同步结束前合并。
+中断只经 MCP `t3_thread_interrupt`，每线程连接、工具发现与调用合计最多 15 秒。T3 v0.1.16 的实际输入为 `{ environmentId?, threadId, runId?, reason?, stop?, clientRequestId? }`（2026-12-18 从 T3 安装包核实）。调用前核对 `tools/list`：根须为普通 object、必需参数恰好只有 `threadId`；声明了布尔 `stop` 时以 `{ threadId, stop: true }` 调用，等同 T3 界面的 Stop 按钮（中断当前运行、挂起排队消息、停止它委派的任务和后台任务），否则只传 `threadId`。不符就不调用。不会调用 `force_stop`、`send`、`start` 或自动授权，也不把 MCP 工具交给 Agent。连续点击同会话 Stop 在本次同步结束前合并。
 
 T3 的 wake 实例额外启用投递前 consumed 检查：即使通知已出队，Stop 仍能在进入 headless 调用前及异步启动包装层取消未投递消息。合并批次中有取消项时不发送旧的合并正文，其余仍存在的 outbox 项下一轮重排；已经获得持久化回执的通知视为已投递，不回滚。协作委派实例不启用这项可选行为。
 
@@ -107,7 +107,7 @@ DCR 依据 discovery 的 `grant_types_supported` 请求支持的 grant；只支�
 ## 限制与验证
 
 - Proma 必须运行；休眠、离线、批量查询延迟和正在运行的 Agent 都会推迟回报。限流窗口仅在当前进程内计数，重启后重置。
-- 这是状态变化通知，不代表代码已通过审查；“已停下”可以是 failed、cancelled 或其他非 running 状态，原会话必须自行审核。
+- 这是状态变化通知，不代表代码已通过审查；“已停下”可以是 completed、failed、cancelled、interrupted、rolled_back 或 idle，原会话必须自行审核。
 - 持久化与模型轮次不是跨系统事务。极端崩溃发生在通知注入后、outbox 确认前，重启可能重复回报；不承诺 exactly-once。
 - 当前环境的线程 ID 才能被默认 CLI 查询；另一个 T3 环境的线程不自动切换环境。
 - 测试覆盖工具与访问限制、状态边沿、错误去噪、取消并发、合并、忙碌等待、限流延期、落盘恢复、开关及 PATH 回退。开发实测用临时假 T3 与自建 fixture 会话，验证真实主进程恢复登记、60 秒查询、30 秒合并与消息注入；刻意使用不存在的 fixture 渠道，在预检处停止，不调用真实模型。
