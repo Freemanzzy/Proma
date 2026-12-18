@@ -3131,3 +3131,7 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 - `install-update.sh --pause-launch-agents` EXIT=0：仅暂停/恢复 `cool.proma.ops-dashboard`；BACKUP VERIFY PASS 899,020 条目，SNAPSHOT MATCH；9f560207 移入废纸篓，previous=3181eb0d；钥匙串弹窗 1 次。
 - 健康检查：FATAL/ERROR 0；任务 54 个 ID、lastSessionId、active、workspaceId 全部不变；会话 2481；routing true；仅 127.0.0.1:17888。归档 20261218-123418-26582 复核 SNAPSHOT MATCH。
 - 装后只读：`t3` 仍 enabled=false，`default:t3` 凭据仍在，`mcp.json` 与凭据文件 SHA-256 装前装后相同。运行期 1 条 WARN“原始 MCP 已有同名条目，未补建 T3 连接”属预期但每次启动都会出现，建议降级。真实 T3 中断验收由维护会话安排；FIFO 实机验收未获同意，跳过。结果：`handoff/install-result-2026-12-18-2.md`。
+
+## 2026-12-18: T3 停止同步真实验收通过
+
+14:50 GMT+8 新建 T3 测试线程（v2Claude Sonnet low，只执行后台 `sleep 900`，状态 `waiting`、`activeRunId=null`）。用户在新 RockMount 会话用 `t3_watch` 登记后，于该会话运行中点停止：桌面提示“已中断 T3 线程 1 个”，main.log `[T3 停止同步] 成功中断 1 个`（06:52:38Z）；2 秒后线程变为 `completed`，后台 sleep 已结束，`personal-t3-watches.json` 监视与 outbox 均为 0。确认真实 interrupt 以 `{ threadId, stop: true }` 生效，`waiting` 状态按运行中处理正确。遗留：启动时已有同名 `t3` 条目也记 WARN，属噪音，待下批改为补建形态时不记。
