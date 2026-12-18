@@ -70,6 +70,15 @@ describe('T3 watch state machine', () => {
     expect(h.state()).toBeUndefined()
     expect(h.notices).toEqual([])
   })
+  it('waiting/queued/starting (no activeRunId) keep watching; idle and unknown-vs-settled are classified', async () => {
+    const h = harness(); await add(h)
+    for (const status of ['waiting', 'queued', 'starting', 'preparing', 'some-future-status']) {
+      h.setThread({ status, activeRunId: null }); await h.controller.tick()
+    }
+    expect(h.notices).toEqual([])
+    h.setThread({ status: 'idle', activeRunId: null }); await h.controller.tick()
+    expect(h.notices.map(n => n.kind)).toEqual(['stopped'])
+  })
   it('running → completed is notified once with status, title, run count and locations', async () => {
     const h = harness(); await add(h)
     h.setThread({ status: 'completed', activeRunId: null, runCount: 3 })
@@ -86,6 +95,9 @@ describe('T3 watch state machine', () => {
     await h.controller.tick()
     expect(h.notices).toEqual([])
     h.setThread({ activeRunId: null })
+    await h.controller.tick()
+    expect(h.notices).toEqual([])
+    h.setThread({ status: 'completed' })
     await h.controller.tick()
     expect(h.notices[0]?.kind).toBe('stopped')
   })

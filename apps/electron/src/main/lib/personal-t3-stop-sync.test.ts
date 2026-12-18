@@ -5,8 +5,9 @@ import { createPersonalT3WatchController, type T3WatchState, type T3Thread } fro
 const thread = (id: string): T3Thread => ({ threadId: id, title: 'fixture', status: 'running', activeRunId: 'fixture-run', runCount: 1, pendingRequestCount: 0, archived: false })
 const cleanup: Array<() => unknown> = []
 afterEach(() => { for (const f of cleanup.splice(0)) f() })
-export function fakeMcp(mode: 'ok' | '401' | 'schema' | 'timeout' | 'error' = 'ok') {
+export function fakeMcp(mode: 'ok' | '401' | 'schema' | 'timeout' | 'error' | 'real' = 'ok') {
   const calls: string[] = []
+  const args: any[] = []
   const methods: string[] = []
   const server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
     if (mode === '401' || request.headers.get('Authorization') !== 'Bearer synthetic-stop-token') return new Response('Unauthorized', { status: 401 })
@@ -17,12 +18,12 @@ export function fakeMcp(mode: 'ok' | '401' | 'schema' | 'timeout' | 'error' = 'o
     if (mode === 'timeout' && body.method === 'tools/list') await new Promise(resolve => setTimeout(resolve, 150))
     let result: any
     if (body.method === 'initialize') result = { protocolVersion: body.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'fixture', version: '1' } }
-    else if (body.method === 'tools/list') result = { tools: [{ name: 't3_thread_interrupt', inputSchema: { type: 'object', properties: mode === 'schema' ? { taskId: { type: 'string' } } : { threadId: { type: 'string' } }, required: [mode === 'schema' ? 'taskId' : 'threadId'] } }] }
-    else if (body.method === 'tools/call') { calls.push(body.params.arguments.threadId); result = { content: [{ type: 'text', text: 'fixture-only' }], isError: mode === 'error' } }
+    else if (body.method === 'tools/list') result = { tools: [{ name: 't3_thread_interrupt', inputSchema: { type: 'object', properties: mode === 'schema' ? { taskId: { type: 'string' } } : mode === 'real' ? { environmentId: { type: 'string' }, threadId: { type: 'string' }, runId: { type: 'string' }, reason: { type: 'string' }, stop: { type: 'boolean' }, clientRequestId: { type: 'string' } } : { threadId: { type: 'string' } }, required: [mode === 'schema' ? 'taskId' : 'threadId'] } }] }
+    else if (body.method === 'tools/call') { calls.push(body.params.arguments.threadId); args.push(body.params.arguments); result = { content: [{ type: 'text', text: 'fixture-only' }], isError: mode === 'error' } }
     else return new Response(null, { status: 400 })
     return Response.json({ jsonrpc: '2.0', id: body.id, result })
   } })
-  return { calls, methods, connection: { url: `http://127.0.0.1:${server.port}/mcp`, headers: { Authorization: 'Bearer synthetic-stop-token' } }, close: () => server.stop(true) }
+  return { calls, args, methods, connection: { url: `http://127.0.0.1:${server.port}/mcp`, headers: { Authorization: 'Bearer synthetic-stop-token' } }, close: () => server.stop(true) }
 }
 function harness(overrides: Partial<T3StopDependencies> = {}) {
   const outcomes: T3StopOutcome[][] = []
@@ -120,6 +121,21 @@ describe('local OAuth-protected MCP integration', () => {
     expect(mcp.calls).toEqual(['ok', 'error'].includes(mode) ? ['mcp:mine'] : [])
     if (mode === 'ok') expect(mcp.methods).toContain('tools/list')
   })
+  test('real T3 shape calls interrupt with Stop-button semantics', async () => {
+    const mcp = fakeMcp('real'); cleanup.push(mcp.close)
+    expect(await interruptT3Thread(mcp.connection, 'mcp:mine', 1000)).toBe('interrupted')
+    expect(mcp.args).toEqual([{ threadId: 'mcp:mine', stop: true }])
+  })
+  test('waiting thread (background task, no activeRunId) is still stopped', async () => {
+    const h = harness({ query: async id => ({ kind: 'thread', thread: { ...thread(id), status: 'waiting', activeRunId: null } }) })
+    await h.stop('s1', true)
+    expect(h.calls).toEqual(['mcp:mine'])
+  })
+  test('idle/completed thread is not interrupted', async () => {
+    const h = harness({ query: async id => ({ kind: 'thread', thread: { ...thread(id), status: 'idle', activeRunId: null } }) })
+    await h.stop('s1', true)
+    expect(h.calls).toEqual([])
+  })
   test('permission revoked during tools/list prevents the call', async () => {
     const mcp = fakeMcp(); cleanup.push(mcp.close)
     expect(await interruptT3Thread(mcp.connection, 'mcp:mine', 1000, () => false)).toBe('failed')
@@ -127,8 +143,19 @@ describe('local OAuth-protected MCP integration', () => {
   })
   test('refuses a schema with extra required arguments/composition', () => {
     expect(isT3InterruptSchema({ type: 'object', properties: { threadId: { type: 'string' } }, required: ['threadId', 'force'] })).toBe(false)
-    expect(isT3InterruptSchema({ type: 'object', properties: { threadId: { type: 'string', enum: ['wrong'] } }, required: ['threadId'] })).toBe(false)
-    expect(isT3InterruptSchema({ type: 'object', properties: { threadId: { type: 'string', minLength: 200 } }, required: ['threadId'] }, 'mcp:mine')).toBe(false)
+    expect(isT3InterruptSchema({ type: 'object', properties: { threadId: { type: 'number' } }, required: ['threadId'] })).toBe(false)
+    expect(isT3InterruptSchema({ type: 'object', properties: { taskId: { type: 'string' } }, required: ['taskId'] })).toBe(false)
     expect(isT3InterruptSchema({ type: 'object', oneOf: [], properties: { threadId: { type: 'string' } }, required: ['threadId'] })).toBe(false)
+    expect(isT3InterruptSchema({ type: 'object', properties: { threadId: { type: 'string' } } })).toBe(false)
+  })
+  test('accepts the real T3 v0.1.16 interrupt shape and prefers Stop-button semantics', () => {
+    const real = { type: 'object', properties: {
+      environmentId: { type: 'string', description: 'Linked environment to act in.' },
+      threadId: { type: 'string', pattern: '^\\S' }, runId: { type: 'string' },
+      reason: { type: 'string', maxLength: 2000 }, stop: { type: 'boolean' }, clientRequestId: { type: 'string' },
+    }, required: ['threadId'], additionalProperties: false }
+    expect(isT3InterruptSchema(real)).toBe('stop')
+    expect(isT3InterruptSchema({ type: 'object', properties: { threadId: { type: 'string' } }, required: ['threadId'] })).toBe('interrupt')
+    expect(isT3InterruptSchema({ type: 'object', properties: { threadId: { $ref: '#/$defs/ThreadId' }, stop: { type: 'boolean' } }, required: ['threadId'] })).toBe('stop')
   })
 })
