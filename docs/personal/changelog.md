@@ -3103,3 +3103,10 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 - 新增只读 `agent:personal-t3-stop-feedback` 事件，捕获真实桌面 Stop 的 sender，向同一窗口显示一次 sonner 结果；无登记不提示，关闭窗口不转发，不写历史、不启动模型。full-ui 没有现成的通用主进程 toast 事件，本轮按允许范围仅桌面显示；新事件明确 denied，手机 Stop 仍可同步并记录日志，不向其他设备广播提示。
 - `PERSONAL.md` 与 `t3-watch.md` 同步，新增配置保护、在途取消、目标窗口/关闭/空登记反馈测试。相关测试 104 pass；最终全量从 1576 增至 1594 pass / 0 fail / 0 error（190 文件），typecheck 与 main/agent-runtime/terminal-runtime/preload/renderer/web-preload/CLI 七项构建通过。
 - fixture 重跑：full-ui 分级覆盖率 100%；等待真实桌面 UI 就绪后 Stop IPC 1 ms 返回，假 MCP 本轮收到一次 interrupt，窗口出现“已中断 T3 线程 1 个”（截图已保存在本次临时实测目录）。登记和 outbox 清除，无历史消息或模型调用；synthetic 凭据清除、MCP 配置恢复、开发实例和假服务器按 PID 停止。首次自动化脚本在 renderer listener 挂载前触发，调整为等待 UI 就绪后复测通过；未对真实 T3 写入或授权。
+
+## 2026-12-18: 安装 3181eb0d（并行任务修复 + T3 自动回报 + 停止同步中断 T3，Claude Code）
+
+- 用户在场要求立即安装（12:34–13:00，窗口外例外；原定 12-19 01:10 已取消）。装前复核全部通过：marker=HEAD=origin=3181eb0d、签名 leaf d993d52c、无 app-update.yml、Electron 43.8.13、1594 pass / 0 fail，包内标记按行计数一致。
+- 装前备份 default `mcp.json` → `mcp.json.bak-20261218-t3`（SHA-256 一致）。`install-update.sh --pause-launch-agents` EXIT=0：仅暂停/恢复 `cool.proma.ops-dashboard`；BACKUP VERIFY PASS 898,994 条目，SNAPSHOT MATCH；3a8ad316 移入废纸篓，previous=9f560207；钥匙串弹窗 1 次（未点前 web-remote 超时）。
+- 健康检查：FATAL/ERROR 0、WARN 0，`scheduler-start enabledTasks=19` 紧跟 `web-remote-start`；任务 54 个 ID、lastSessionId、active、workspaceId 全部不变；会话 2481；routing true；confined bot-1、bot；仅 127.0.0.1:17888。归档 20261217-111859-79307 复核 SNAPSHOT MATCH。
+- 装后只读：`mcp.json` 仅新增 disabled 的 `t3`（http，127.0.0.1:3773/mcp，oauth 仅配置无 token）；`personal-t3-watches.json` 已以空骨架创建；无 `T3 监视` WARN、无新增“队列注入失败”。T3 授权待用户操作；FIFO 实机验收未获同意，跳过。结果：`handoff/install-result-2026-12-18.md`。
