@@ -3124,3 +3124,10 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 - **interrupt schema**：真实输入为 `{ environmentId?, threadId, runId?, reason?, stop?, clientRequestId? }`，原“恰好一个属性 threadId”的严格核对会判为 schema-mismatch 而永不调用。改为：根为普通 object、必需参数恰好只有 `threadId`（类型若声明须为 string，不展开品牌/格式约束，由服务器校验）；声明布尔 `stop` 时以 `{ threadId, stop: true }` 调用（T3 Stop 按钮语义，含后台与委派任务）。
 - 测试：新增真实 schema、`$ref` threadId、waiting 被中断、idle 不中断、waiting/queued/starting/未知状态继续监视；旧测试中“starting + 无 activeRunId = 已停下”的断言改为继续监视。
 - Codex 首审 1×P2（放宽后的核对会接受 `threadId` 为组合/缺类型/非对象的 schema），父会话修复：`threadId` 必须是对象 schema，且为显式 `type: 'string'` 或单个 `$ref`，任何 anyOf/oneOf/allOf/not 组合都拒绝；补 4 个负例。typecheck 通过，全量 **1599 pass / 0 fail**。
+
+## 2026-12-18: 安装 fdee8757（T3 真实状态与 interrupt schema 适配，Claude Code）
+
+- 用户明确要求立即安装（14:15–14:41，窗口外例外）。装前复核全部通过：marker=HEAD=origin=fdee8757、签名 leaf d993d52c、无 app-update.yml、Electron 43.8.13、1599 pass / 0 fail、包内标记一致。
+- `install-update.sh --pause-launch-agents` EXIT=0：仅暂停/恢复 `cool.proma.ops-dashboard`；BACKUP VERIFY PASS 899,020 条目，SNAPSHOT MATCH；9f560207 移入废纸篓，previous=3181eb0d；钥匙串弹窗 1 次。
+- 健康检查：FATAL/ERROR 0；任务 54 个 ID、lastSessionId、active、workspaceId 全部不变；会话 2481；routing true；仅 127.0.0.1:17888。归档 20261218-123418-26582 复核 SNAPSHOT MATCH。
+- 装后只读：`t3` 仍 enabled=false，`default:t3` 凭据仍在，`mcp.json` 与凭据文件 SHA-256 装前装后相同。运行期 1 条 WARN“原始 MCP 已有同名条目，未补建 T3 连接”属预期但每次启动都会出现，建议降级。真实 T3 中断验收由维护会话安排；FIFO 实机验收未获同意，跳过。结果：`handoff/install-result-2026-12-18-2.md`。
