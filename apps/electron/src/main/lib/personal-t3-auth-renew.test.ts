@@ -199,3 +199,9 @@ test('WARN timestamps survive controller restart without storing secrets', async
   time += DAY; await create().renew(); expect(warnings).toHaveLength(2)
   expect(JSON.stringify(persisted)).not.toContain(oldToken)
 })
+
+import { normalizeT3McpUrl as normalizeForTest } from './personal-t3-auth-renew'
+test('non-canonical t3 URL normalizes to the credential binding form', () => {
+  expect(normalizeForTest('http://127.0.0.1:03773/mcp')).toBe(new URL('http://127.0.0.1:3773/mcp').toString())
+  expect(normalizeForTest('http://LOCALHOST:3773/mcp')).toBe('http://localhost:3773/mcp')
+})

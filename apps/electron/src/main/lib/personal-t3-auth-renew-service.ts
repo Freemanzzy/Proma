@@ -5,7 +5,7 @@ import { openRegularFileSync } from './personal-safe-file-read'
 import { writeTextFileAtomic } from './safe-file'
 import { getAgentWorkspaceBySlug, getWorkspaceMcpConfig } from './agent-workspace-manager'
 import { readPersonalT3OAuthCredential, replacePersonalT3OAuthCredential } from './mcp-oauth-service'
-import { createT3AuthRenewal, T3_AUTH_CHECK_INTERVAL } from './personal-t3-auth-renew'
+import { createT3AuthRenewal, normalizeT3McpUrl, T3_AUTH_CHECK_INTERVAL } from './personal-t3-auth-renew'
 import { isNormalT3McpEntry, readT3AuthAutoRenewEnabled, readT3StopSettings, t3McpUrl } from './personal-t3-stop-sync-service'
 import { recordPersonalInfo } from './personal-log-writer'
 
@@ -17,7 +17,8 @@ function targetUrl(): string | undefined {
   const entry = getWorkspaceMcpConfig('default').servers.t3
   // No renewal for arbitrary loopback services, custom aliases or changed URL bindings.
   if (!isNormalT3McpEntry(entry) || entry?.oauth?.provider !== 't3' || new URL(entry.url!).origin !== new URL(t3McpUrl()).origin) return undefined
-  return entry.url
+  // 与 mcp-oauth-service 的凭据绑定一致（new URL().toString()），否则非规范写法会导致保存恒失败。
+  return normalizeT3McpUrl(entry.url!)
 }
 const controller = createT3AuthRenewal({
   enabled: () => !disposed && readT3AuthAutoRenewEnabled(),

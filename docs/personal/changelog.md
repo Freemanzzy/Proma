@@ -3147,3 +3147,4 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 - 验证：Electron 43.8.13；补齐 Electron 运行文件后基线 1599 pass / 0 fail，最终 `env -u PROMA_DEV_DATA_DIR_NAME bun test` 为 1623 pass / 0 fail（191 文件），新增本地假 OAuth 服务器与假 CLI 测试覆盖 PKCE/state、成功更新与旧 token revoke、decision/token/CLI 失败、敏感日志断言、回调/重定向/范围拒绝、CAS、WARN 跨控制器去重、Stop 401 续约重试与降噪分类。`bun run typecheck` 及 main/preload/renderer/web-preload 四项构建通过。
 - fixture 开发实例烟测：17889 `/app/` 返回 200，full-ui 覆盖率 100%（invoke=386、event=8）；没有首次自动授权、没有旧同名 WARN 或续约失败。已通过独立 PID 文件 stop 并确认 17889/5173 无监听，保留安装版 17888 路由。officecli 仅从主仓库复制，SHA-256 相同。
 - 同步文档：`PERSONAL.md` 差异摘要、`docs/personal/t3-watch.md` 首次授权/续约触发/权限/失败回退。无现有配置或索引格式升级；新增开关与非敏感诊断时间戳文件。父会话后续负责独立 Codex 审查、合并与打包，本执行分支不推送、不安装。
+- Codex 首审 1×P2（非规范 t3 URL，如 `:03773`，在续约保存时与凭据的规范化绑定比较恒失败，导致每次签发的新令牌被撤销），父会话修复：`targetUrl()` 返回 `new URL().toString()` 规范化结果，与 `mcp-oauth-service` 一致；补测试。typecheck 通过，全量 **1624 pass / 0 fail**。

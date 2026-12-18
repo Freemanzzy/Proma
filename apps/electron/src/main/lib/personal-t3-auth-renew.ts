@@ -184,3 +184,8 @@ export function createT3AuthRenewal(d: T3AuthRenewDependencies) {
     },
   }
 }
+
+/** 与 mcp-oauth-service 凭据绑定相同的规范化（例如 `:03773` → `:3773`）。 */
+export function normalizeT3McpUrl(url: string): string {
+  return new URL(url).toString()
+}
