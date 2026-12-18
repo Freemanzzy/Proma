@@ -80,6 +80,7 @@ import {
   type PreviewFile,
 } from '@/atoms/preview-atoms'
 import type { NotificationSoundType } from '@/types/settings'
+import { showPersonalT3StopFeedback } from '../lib/personal-t3-stop-feedback'
 import { toast } from 'sonner'
 import type { AgentStreamEvent, AgentStreamCompletePayload, AgentEvent, AgentStreamPayload, AgentAssistantDelta, AgentAssistantDeltaPayload, AgentStreamErrorPayload, SDKAssistantMessage, SDKMessage, SDKUserMessage, SDKSystemMessage, PromaEvent, AgentSessionMeta, ProviderType, SDKContentBlock, SDKUserContentBlock } from '@proma/shared'
 import { inferContextWindow } from '@proma/shared'
@@ -582,6 +583,7 @@ function payloadToLegacyEvents(payload: AgentStreamPayload): AgentEvent[] {
 }
 
 export function useGlobalAgentListeners(): void {
+  useEffect(() => window.electronAPI.onPersonalT3StopFeedback(value => showPersonalT3StopFeedback(value, toast)), [])
   const store = useStore()
 
   useEffect(() => {

@@ -65,6 +65,7 @@ export function createPersonalT3WatchController(d: T3WatchDependencies) {
   const watches = new Map<string, T3Watch>()
   const notices = new Map<string, T3Notice>()
   const failures = new Map<string, number>()
+  const stopGenerations = new Map<string, number>()
   const dispatched = new Set<string>()
   let committedNotices = new Set<string>()
   const key = (sessionId: string, threadId: string) => JSON.stringify([sessionId, threadId])
@@ -112,6 +113,7 @@ export function createPersonalT3WatchController(d: T3WatchDependencies) {
     if (!d.enabled() || !await d.allowed(sessionId)) throw new Error('当前会话不支持 T3 监视（已关闭、会话不存在或工作区受限）。')
   }
   async function action(sessionId: string, input: { action: string; threadIds?: unknown; note?: unknown }) {
+    const generation = stopGenerations.get(sessionId) ?? 0
     await check(sessionId)
     await init()
     await check(sessionId)
@@ -138,7 +140,7 @@ export function createPersonalT3WatchController(d: T3WatchDependencies) {
       found.push(result)
     }
     await check(sessionId)
-    if (disposed) throw new Error('T3 监视器正在停止。')
+    if (disposed || generation !== (stopGenerations.get(sessionId) ?? 0)) throw new Error('T3 监视器或会话正在停止。')
     if (new Set([...existing().map(w => w.threadId), ...threadIds]).size > 10) throw new Error('每会话最多监视 10 个 T3 线程。')
     const added: T3Watch[] = []
     for (const id of threadIds) {
@@ -215,6 +217,19 @@ export function createPersonalT3WatchController(d: T3WatchDependencies) {
       void tick().catch(() => log('WARN tick-failed'))
     } catch (error) { started = false; throw error }
   }
+  /** Atomically detach this session before network I/O; bypass stoppedByUser/feature checks.
+   * Removing object identities also invalidates in-flight poll results. */
+  async function takeForUserStop(sessionId: string): Promise<string[]> {
+    stopGenerations.set(sessionId, (stopGenerations.get(sessionId) ?? 0) + 1)
+    await init()
+    const threadIds = [...watches.values()].filter(w => w.sessionId === sessionId).map(w => w.threadId)
+    for (const id of threadIds) { watches.delete(key(sessionId, id)); failures.delete(key(sessionId, id)) }
+    for (const n of notices.values()) if (n.sessionId === sessionId) {
+      notices.delete(n.id); dispatched.delete(n.id); d.cancelNotice?.(n.id)
+    }
+    await save()
+    return threadIds
+  }
   async function acknowledge(noticeIds: string[]): Promise<void> {
     await init()
     for (const id of noticeIds) { notices.delete(id); dispatched.delete(id) }
@@ -222,7 +237,7 @@ export function createPersonalT3WatchController(d: T3WatchDependencies) {
   }
   function retry(noticeIds: string[]): void { for (const id of noticeIds) dispatched.delete(id) }
   function stop(): void { disposed = true; if (timer) clearInterval(timer); timer = undefined }
-  return { action, tick, start, stop, acknowledge, retry }
+  return { action, tick, start, stop, acknowledge, retry, takeForUserStop }
 }
 
 export function isT3Thread(value: unknown, expectedId: string): value is T3Thread {

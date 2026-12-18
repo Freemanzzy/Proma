@@ -363,9 +363,12 @@ export function AgentSkillsView({
         serverUrl: entry.url,
         oauth: entry.oauth,
       })
-      const verification = await data.toggleMcp(name, true)
-      if (!verification.success) throw new Error(verification.message || 'OAuth 已完成，但 MCP 握手或工具发现失败')
-      toast.success(`${name} 已完成授权`, { description: 'OAuth token 已安全保存，并已通过真实连接验证。' })
+      // Personal credential-only MCP connections must remain hidden from Agent tools.
+      if (entry.enabled) {
+        const verification = await data.toggleMcp(name, true)
+        if (!verification.success) throw new Error(verification.message || 'OAuth 已完成，但 MCP 握手或工具发现失败')
+      }
+      toast.success(`${name} 已完成授权`, { description: entry.enabled ? 'OAuth token 已安全保存，并已通过真实连接验证。' : 'OAuth token 已安全保存；MCP 保持关闭，不向 Agent 暴露工具。' })
     } catch (error) {
       console.error(`[Agent 技能] ${name} OAuth 失败:`, error)
       toast.error(`${name} 授权失败`, { description: error instanceof Error ? error.message : '请检查 OAuth 配置后重试' })

@@ -1,3 +1,4 @@
+import { PERSONAL_T3_STOP_CHANNELS, type PersonalT3StopFeedback } from '../types/personal-t3-stop-feedback'
 import { PERSONAL_ROUTING_CHANNELS, type WorkspaceMoveBanner } from '../types/personal-workspace-routing'
 /**
  * Preload 脚本
@@ -660,6 +661,7 @@ export interface ElectronAPI {
   preparePersonalNewWorkspaceMove: (sessionId: string) => Promise<AgentWorkspace>
   getPersonalWorkspaceMove: (sessionId: string) => Promise<WorkspaceMoveBanner | null>
   dismissPersonalWorkspaceMove: (sessionId: string) => Promise<void>
+  onPersonalT3StopFeedback: (callback: (event: PersonalT3StopFeedback) => void) => () => void
   onPersonalWorkspaceMoveChanged: (callback: (event: { sessionId: string; suggestion: WorkspaceMoveBanner | null }) => void) => () => void
   moveAgentSessionToWorkspace: (input: MoveSessionToWorkspaceInput) => Promise<AgentSessionMeta>
 
@@ -1982,6 +1984,11 @@ const electronAPI = {
   preparePersonalNewWorkspaceMove: (sessionId: string) => ipcRenderer.invoke(PERSONAL_ROUTING_CHANNELS.create, { sessionId }),
   getPersonalWorkspaceMove: (sessionId: string) => ipcRenderer.invoke(PERSONAL_ROUTING_CHANNELS.get, { sessionId }),
   dismissPersonalWorkspaceMove: (sessionId: string) => ipcRenderer.invoke(PERSONAL_ROUTING_CHANNELS.dismiss, { sessionId }),
+  onPersonalT3StopFeedback: (callback: (event: PersonalT3StopFeedback) => void) => {
+    const listener = (_event: unknown, value: PersonalT3StopFeedback) => callback(value)
+    ipcRenderer.on(PERSONAL_T3_STOP_CHANNELS.feedback, listener)
+    return () => ipcRenderer.removeListener(PERSONAL_T3_STOP_CHANNELS.feedback, listener)
+  },
   onPersonalWorkspaceMoveChanged: (callback: (event: { sessionId: string; suggestion: WorkspaceMoveBanner | null }) => void) => {
     const listener = (_event: unknown, value: { sessionId: string; suggestion: WorkspaceMoveBanner | null }) => callback(value)
     ipcRenderer.on(PERSONAL_ROUTING_CHANNELS.changed, listener)

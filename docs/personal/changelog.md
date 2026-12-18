@@ -3084,3 +3084,22 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 - 通知进入 30 秒合并队列后若 `t3Watch` 被关闭，唤醒控制器以 `disabled` 收口；T3 服务现在把 `disabled` 与 `start-error`/`not-delivered` 同样视为可重试，保留 outbox，重新开启后补发，不再被确认清空。
 - 启用 `requireDeliveryConfirmation` 时，收到 `onUserMessagePersisted` 回执即以 `delivered` 收口并触发 outbox 确认，不再等整轮模型运行结束；随后运行正常结束、抛错或应用退出（dispose）都不会再次收口。协作委派（未启用确认）行为不变。
 - 新增 3 个唤醒控制器测试（回执后 dispose、回执后抛错只收口一次、合并期间关闭不启动 run 并以 disabled 收口）。typecheck 通过；全量 **1532 pass / 0 fail**。
+
+## 2026-12-18: T3 用户 Stop 同步与本机 MCP OAuth
+
+- 新增 `personal-t3-stop-sync.ts` / `personal-t3-stop-sync-service.ts`：只由明确用户 Stop 触发，桌面及 full-ui 走 `agent:stop`，旧 Web Remote REST Stop 显式标记同一入口。普通程序停止、正常结束/出错、退出、删除 drain、Automation 来源、委派子会话、受限/只读工作区均不触发。主进程异步处理，Stop 不等待网络。
+- 监视控制器新增 `takeForUserStop`：仅摘取本会话登记，立即取消监视及待发通知，并用代际和对象身份阻止旧 add/查询回包重新登记或回报。先查询 CLI，确认运行中才调用 MCP `t3_thread_interrupt`；工具 schema 不符、无授权、401、服务不可达或超时一律反馈错误、不调用其他写工具。单线程 MCP 握手/发现/调用合计 15 秒。
+- 新增 `personal-mcp-loopback-oauth.ts`：HTTP OAuth 只允许精确回环 MCP 与回环端点，不接受相似域、数字简写、尾点、映射地址和 userinfo。discovery、issuer、authorize、token、register、revoke 均校验，回环连接不允许混用远端 HTTPS；后台请求禁止重定向。远端继续 HTTPS，回调仍为随机回环端口 + state + PKCE S256。DCR 尊重支持的 grant，不向只支持 authorization code 的 T3 请求 refresh token；无 refresh token 时到期提示用户重授权。
+- 启动时在 default 工作区仅补建缺失的 disabled `t3` HTTP MCP（runtime origin 优先）；不覆盖已有同名或损坏配置，不授权、不自动启用工具。MCP 卡片授权后保留原启用状态；原为 disabled 的服务只安全保存凭据。新增缺省开启的 `t3StopSync` 设置与连接覆盖。
+- 反馈暂使用 `main.log` INFO/WARN，不新增模型轮次或通用 UI 事件；安装后须用户从 default 工作区 t3 卡片授权。说明与限制集中在 `docs/personal/t3-watch.md`，`PERSONAL.md` 只加差异索引；无持久化 schema/version 迁移。
+- 真实 T3 仅执行一次未授权 DCR 兼容测试：authorization-code-only + native 回环 callback + auth method none，HTTP 201；未打开浏览器、未换 token、未操作真实线程。真实工具 schema 待安装后授权读取，运行时不匹配会拒绝调用。
+- 验证：基线 `fcecf797` 全量 1532 pass / 0 fail；新增测试后 1576 pass / 0 fail（四个新增测试文件，隔离子进程另含 9 项场景）。typecheck、main/agent-runtime/terminal-runtime/preload/renderer/web-preload/CLI 构建通过。新增覆盖严格回环与混合端点、假 OAuth discovery/DCR/PKCE/过期无刷新、实际 agent-service Stop + 假 CLI/MCP、单会话归属/通知取消、空闲不调用、401/未配置/超时/离线/schema/权限变化等。
+- 隔离开发实例：仅 `.proma-dev-fixture`，通过真实桌面 Stop IPC，15 ms 返回；假服务器收到一次 interrupt，登记与 outbox 清除，INFO 记录“成功中断 1 个”。没有请求真实模型或真实 T3 写工具；临时 synthetic 凭据与连接在测试后清理/恢复，实例按 PID 停止。独立 Codex 审查、合并与打包由父会话继续，不在执行工范围。
+
+## 2026-12-18: T3 Stop 第二轮——原始配置保护、在途取消与桌面提示
+
+- 采纳 Codex 首审两项 P2。启动补建先检查原始 MCP JSON：同名条目无论形态、任意 null/字符串/数组等非对象条目、无效根结构或解析失败均 WARN 并退出，不调用会规范化回写的配置服务。正常空配置、正常其他条目或文件不存在才允许补建；回归检查拒绝路径原文件字节不变。
+- wake 控制器新增仅 T3 启用的 `cancelConsumedBeforeDelivery`。ready 出队后、调用 headless 前及动态启动包装层的 `isCancelled` 均复查 consumed；取消的旧合并正文不再投递，其他仍存在的 outbox 项允许下一轮重排。收到持久化回执后视为已投递，不回滚；协作委派缺省行为不变。
+- 新增只读 `agent:personal-t3-stop-feedback` 事件，捕获真实桌面 Stop 的 sender，向同一窗口显示一次 sonner 结果；无登记不提示，关闭窗口不转发，不写历史、不启动模型。full-ui 没有现成的通用主进程 toast 事件，本轮按允许范围仅桌面显示；新事件明确 denied，手机 Stop 仍可同步并记录日志，不向其他设备广播提示。
+- `PERSONAL.md` 与 `t3-watch.md` 同步，新增配置保护、在途取消、目标窗口/关闭/空登记反馈测试。相关测试 104 pass；最终全量从 1576 增至 1594 pass / 0 fail / 0 error（190 文件），typecheck 与 main/agent-runtime/terminal-runtime/preload/renderer/web-preload/CLI 七项构建通过。
+- fixture 重跑：full-ui 分级覆盖率 100%；等待真实桌面 UI 就绪后 Stop IPC 1 ms 返回，假 MCP 本轮收到一次 interrupt，窗口出现“已中断 T3 线程 1 个”（截图已保存在本次临时实测目录）。登记和 outbox 清除，无历史消息或模型调用；synthetic 凭据清除、MCP 配置恢复、开发实例和假服务器按 PID 停止。首次自动化脚本在 renderer listener 挂载前触发，调整为等待 UI 就绪后复测通过；未对真实 T3 写入或授权。

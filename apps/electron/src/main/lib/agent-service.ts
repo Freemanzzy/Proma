@@ -10,6 +10,8 @@
  * 所有业务逻辑已委托给 AgentOrchestrator。
  */
 
+import type { T3StopOutcome } from './personal-t3-stop-sync'
+import { requestPersonalT3StopSync } from './personal-t3-stop-sync-service'
 import { dirname, isAbsolute, join, relative, resolve, sep, win32 } from 'node:path'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { mkdir as mkdirAsync, writeFile as writeFileAsync } from 'node:fs/promises'
@@ -554,7 +556,8 @@ export async function generateAgentTitle(input: AgentGenerateTitleInput): Promis
 /**
  * 中止指定会话的 Agent 执行
  */
-export function stopAgent(sessionId: string): void {
+export function stopAgent(sessionId: string, userInitiated = false, onT3StopResult?: (outcomes: T3StopOutcome[]) => void): void {
+  void requestPersonalT3StopSync(sessionId, userInitiated, onT3StopResult)
   // SEND_MESSAGE reserves this slot before the async bridge setup reaches the
   // orchestrator. Remember a stop in that window so the later run is never
   // allowed to create an uncancellable adapter query.

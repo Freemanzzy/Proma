@@ -24,6 +24,7 @@ function createService() {
     enabled: isPersonalT3WatchEnabled,
     deferWhenRateLimited: true,
     requireDeliveryConfirmation: true,
+    cancelConsumedBeforeDelivery: true,
     getParentSession: async (id) => await allowed(id) ? (await import('./agent-session-manager')).getAgentSessionMeta(id) : undefined,
     isBusy: async (id) => (await import('./agent-service')).isAgentSessionBusy(id),
     runAgentHeadless: async (input, callbacks) => {
@@ -67,4 +68,10 @@ export function startPersonalT3Watch(): void {
 export function stopPersonalT3Watch(): void {
   service?.controller.stop()
   service?.wake.dispose()
+}
+
+/** User Stop must cancel the durable outbox even after meta.stoppedByUser becomes true. */
+export async function takePersonalT3WatchesForUserStop(sessionId: string): Promise<string[]> {
+  service ??= createService()
+  return service.controller.takeForUserStop(sessionId)
 }
