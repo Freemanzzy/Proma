@@ -3110,3 +3110,8 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 - 装前备份 default `mcp.json` → `mcp.json.bak-20261218-t3`（SHA-256 一致）。`install-update.sh --pause-launch-agents` EXIT=0：仅暂停/恢复 `cool.proma.ops-dashboard`；BACKUP VERIFY PASS 898,994 条目，SNAPSHOT MATCH；3a8ad316 移入废纸篓，previous=9f560207；钥匙串弹窗 1 次（未点前 web-remote 超时）。
 - 健康检查：FATAL/ERROR 0、WARN 0，`scheduler-start enabledTasks=19` 紧跟 `web-remote-start`；任务 54 个 ID、lastSessionId、active、workspaceId 全部不变；会话 2481；routing true；confined bot-1、bot；仅 127.0.0.1:17888。归档 20261217-111859-79307 复核 SNAPSHOT MATCH。
 - 装后只读：`mcp.json` 仅新增 disabled 的 `t3`（http，127.0.0.1:3773/mcp，oauth 仅配置无 token）；`personal-t3-watches.json` 已以空骨架创建；无 `T3 监视` WARN、无新增“队列注入失败”。T3 授权待用户操作；FIFO 实机验收未获同意，跳过。结果：`handoff/install-result-2026-12-18.md`。
+
+## 2026-12-18: 文档 — T3 授权实际步骤与 backlog 当前安装
+
+- `t3-watch.md` 安装后授权补充首次实操记录：先 `t3 auth pairing create`，粘贴 `Token:` 行的 12 位码（不是 UUID）；code 10 分钟过期、Proma 回调 5 分钟超时，先生成 code 再点授权；选 Supervised；T3 Connect 中继提示可取消。
+- `backlog.md` 当前安装更新为 `3181eb0d`（原条目停在 `5ff3b910`），移除已安装的 FIFO 待装条目，列出待验收项（真实 interrupt schema 与 Stop 效果）。

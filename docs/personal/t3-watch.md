@@ -79,6 +79,7 @@ T3 的 wake 实例额外启用投递前 consumed 检查：即使通知已出队�
 
 1. 启动 T3，再启动新版 Proma。默认在 **default 工作区**补建名为 **t3** 的 HTTP MCP，地址从 T3 本机 runtime 的 `origin` 得到（缺失时使用本机默认端口 3773 的 `/mcp`）。只补缺项；原始 `mcp.json` 中存在同名条目（无论形态如何）、任意非对象损坏条目、不可解析内容或受限工作区时，均不调用会规范化回写的补建流程，并对配置拒绝记录 WARN。
 2. 打开 **Proma 设置 → default 工作区 MCP → t3 卡片 → OAuth 授权**，亲自在浏览器允许 `orchestration:read` 与 `orchestration:operate`。**保持该 MCP 关闭（disabled）**：卡片授权现已保留原启用状态，不因授权暴露 Agent 工具。
+   - 实际流程（2026-12-18 首次授权记录）：T3 授权页要求 pairing code。先在终端运行 `t3 auth pairing create`，粘贴输出中 **`Token:` 那一行的 12 位大写码**（不是同时打印的 UUID 形式 ID）；code 10 分钟过期。Proma 回调最多等待 5 分钟（`CALLBACK_TIMEOUT_MS`），所以先生成 code 再点卡片上的授权。权限级别选 **Supervised**。中途弹出的“安装中继客户端（T3 Connect）”提示可取消，本机直连不需要中继。
 3. 完成后回到普通会话使用 `t3_watch`。T3 当前 access token 约 30 天有效且没有 refresh token；到期请回到同一卡片重新授权。Proma 不后台代为登录。端口或地址变动须更新连接并重新授权，旧凭据按 URL 绑定，不自动转移。
 
 有登记线程时，发起 Stop 的桌面窗口会收到一次轻量 sonner 提示（如“已中断 T3 线程 N 个”、未配置、缺少/过期授权或 T3 不可达）；无登记不提示，窗口关闭后不转发到其他窗口。它是独立只读事件，不写入会话历史，也不启动模型。Web Remote 没有现成的主进程 toast 事件，本轮只在桌面显示，新增结果事件在 full-ui 明确 denied，避免向手机广播桌面提示。主进程 `main.log` 继续记录成功/空闲 INFO 与错误 WARN。
