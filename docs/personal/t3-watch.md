@@ -65,6 +65,42 @@
 
 `confined`、`read-only`、未知访问模式及不存在的工作区不注册该工具；执行、查询回包后与最终唤醒均复核当前权限。工具不能指定目标会话，归属来自 Pi 运行上下文。
 
+## 用户 Stop 同步中断 T3（2026-12-18）
+
+用户在桌面或 Web Remote 主动停止普通会话时，主进程同时异步尝试中断该会话 `t3_watch` 登记的线程。Stop 本身不等待 CLI 或 MCP；正常结束、出错、删除/退出、程序内部停止、Automation 来源与委派子会话均不触发，受限/只读/未知工作区也不触发。
+
+登记表仍是唯一归属来源：先摘取本会话的监视登记、撤销尚未投递的通知，再逐个用 `t3 thread show` 确认仍在运行（`status === 'running'` 或有 `activeRunId`）；空闲、已归档或不存在的线程不调用中断。查询失败不会猜测运行状态。即使 T3 不可达或授权失效，这次 Stop 也不再为这些登记自动回报；需继续监视时重新登记。摘取会使正在返回的旧查询与 Stop 之前尚未完成的 add 失效，不影响其他会话。
+
+中断只经 MCP `t3_thread_interrupt({ threadId })`，每线程连接、工具发现与调用合计最多 15 秒。调用前核对 `tools/list` 的输入 schema，只接受单个必需字符串参数 `threadId`（支持长度约束）；未知约束或 schema 不符就不调用。不会调用 `force_stop`、`send`、`start` 或自动授权，也不把 MCP 工具交给 Agent。连续点击同会话 Stop 在本次同步结束前合并。
+
+### 安装后授权（由用户完成）
+
+1. 启动 T3，再启动新版 Proma。默认在 **default 工作区**补建名为 **t3** 的 HTTP MCP，地址从 T3 本机 runtime 的 `origin` 得到（缺失时使用本机默认端口 3773 的 `/mcp`）。只补缺项；已有同名配置、损坏配置或受限工作区不覆盖。
+2. 打开 **Proma 设置 → default 工作区 MCP → t3 卡片 → OAuth 授权**，亲自在浏览器允许 `orchestration:read` 与 `orchestration:operate`。**保持该 MCP 关闭（disabled）**：卡片授权现已保留原启用状态，不因授权暴露 Agent 工具。
+3. 完成后回到普通会话使用 `t3_watch`。T3 当前 access token 约 30 天有效且没有 refresh token；到期请回到同一卡片重新授权。Proma 不后台代为登录。端口或地址变动须更新连接并重新授权，旧凭据按 URL 绑定，不自动转移。
+
+当前反馈复用主进程 `main.log`：成功/空闲为 INFO；未配置、缺少或过期授权、T3 不可达、超时及 schema 不符为 WARN，并统计结果数量。不启动模型生成反馈；目前没有新增会话消息或通用 toast 事件。
+
+### 开关与连接覆盖
+
+`t3StopSync` 缺省开启；主设置损坏时保守关闭。不改变 `t3Watch` 原有开关。
+
+```json
+{ "t3StopSync": false }
+```
+
+需要引用另一条仅保存凭据的本机连接时，可用对象形式：
+
+```json
+{ "t3StopSync": { "enabled": true, "workspace": "default", "server": "t3" } }
+```
+
+### OAuth 安全边界
+
+HTTP 例外只认 URL 中精确的 `127.0.0.1`、`::1`（URL 写为 `[::1]`）与 `localhost`，不做 DNS/后缀推断，不接受用户名密码、数字简写、映射 IPv6、尾点或相似域名。只有 MCP 服务器与 OAuth 端点均为这些回环地址时才能使用 HTTP。回环 MCP 的 discovery、所有声明的授权服务器、authorize、token、register、revoke 必须留在回环地址，即便远端端点使用 HTTPS 也拒绝混用；非回环 MCP/OAuth 仍只允许 HTTPS。OAuth 后台请求不跟随重定向，避免绕过端点校验。回调服务器维持原有随机端口、绑定回环、state 校验与 PKCE S256，凭据继续由 Keychain 加密保存，不进入 `mcp.json`。
+
+DCR 依据 discovery 的 `grant_types_supported` 请求支持的 grant；只支持 authorization code 时不再请求 refresh token。显式配置的回环 DCR 无 discovery 信息时仅请求 authorization code，远端既有默认行为不变。无 refresh token 的过期凭据沿用“请重新授权”。
+
 ## 限制与验证
 
 - Proma 必须运行；休眠、离线、批量查询延迟和正在运行的 Agent 都会推迟回报。限流窗口仅在当前进程内计数，重启后重置。

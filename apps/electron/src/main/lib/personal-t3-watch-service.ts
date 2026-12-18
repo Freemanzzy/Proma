@@ -68,3 +68,9 @@ export function stopPersonalT3Watch(): void {
   service?.controller.stop()
   service?.wake.dispose()
 }
+
+/** User Stop must cancel the durable outbox even after meta.stoppedByUser becomes true. */
+export async function takePersonalT3WatchesForUserStop(sessionId: string): Promise<string[]> {
+  service ??= createService()
+  return service.controller.takeForUserStop(sessionId)
+}

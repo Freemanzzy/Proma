@@ -14,6 +14,8 @@ import { getMcpOAuthCredentialsPath } from './config-paths'
 import { writeJsonFileAtomic } from './safe-file'
 import { runWithOAuthProxyScope } from './oauth-proxy-scope'
 
+import { isPersonalOAuthLoopback, requirePersonalOAuthUrl } from './personal-mcp-loopback-oauth'
+
 const CALLBACK_PATH = '/callback'
 const CALLBACK_TIMEOUT_MS = 5 * 60 * 1000
 const EXPIRY_SKEW_MS = 60 * 1000
@@ -27,6 +29,8 @@ interface OAuthAuthorizationServerMetadata {
   authorization_endpoint?: unknown
   token_endpoint?: unknown
   registration_endpoint?: unknown
+  revocation_endpoint?: unknown
+  grant_types_supported?: unknown
 }
 
 interface OAuthClientRegistration {
@@ -84,6 +88,7 @@ interface AuthorizationConfiguration {
   registrationEndpoint?: string
   clientId?: string
   scopes: string[]
+  grantTypes?: string[]
 }
 
 function credentialKey(workspaceSlug: string, serverName: string): string {
@@ -105,23 +110,12 @@ function parseString(value: unknown, fieldName: string): string {
   return value
 }
 
-function ensureHttpsUrl(value: string, fieldName: string): string {
-  let parsed: URL
-  try {
-    parsed = new URL(value)
-  } catch {
-    throw new Error(`OAuth ${fieldName} 不是有效 URL`)
-  }
-  if (parsed.protocol !== 'https:') throw new Error(`OAuth ${fieldName} 必须使用 HTTPS`)
-  return parsed.toString()
-}
-
 function parseStringArray(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string' && item.length > 0) : []
 }
 
 async function fetchJson<T>(url: string, message: string): Promise<T> {
-  const response = await fetch(url, { headers: { Accept: 'application/json' } })
+  const response = await fetch(url, { headers: { Accept: 'application/json' }, redirect: 'error' })
   if (!response.ok) throw new Error(`${message}（HTTP ${response.status}）`)
   return response.json() as Promise<T>
 }
@@ -145,22 +139,26 @@ export function authorizationServerMetadataUrl(authorizationServer: string): str
 
 async function discoverAuthorizationConfiguration(serverUrl: string): Promise<AuthorizationConfiguration> {
   const protectedResource = await fetchJson<OAuthProtectedResourceMetadata>(
-    protectedResourceMetadataUrl(serverUrl),
+    requirePersonalOAuthUrl(protectedResourceMetadataUrl(serverUrl), 'resource discovery', serverUrl),
     '无法读取 MCP OAuth 资源元数据',
   )
-  const authorizationServer = ensureHttpsUrl(
-    parseString(parseStringArray(protectedResource.authorization_servers)[0], 'authorization_servers'),
-    'authorization server',
+  const authorizationServers = parseStringArray(protectedResource.authorization_servers)
+  for (const issuer of authorizationServers) requirePersonalOAuthUrl(issuer, 'authorization server', serverUrl)
+  const authorizationServer = requirePersonalOAuthUrl(
+    parseString(authorizationServers[0], 'authorization_servers'),
+    'authorization server', serverUrl,
   )
-  const metadataUrl = authorizationServerMetadataUrl(authorizationServer)
+  const metadataUrl = requirePersonalOAuthUrl(authorizationServerMetadataUrl(authorizationServer), 'authorization discovery', serverUrl)
   const metadata = await fetchJson<OAuthAuthorizationServerMetadata>(metadataUrl, '无法读取 OAuth 授权服务器元数据')
   const registrationEndpoint = typeof metadata.registration_endpoint === 'string' && metadata.registration_endpoint
-    ? ensureHttpsUrl(metadata.registration_endpoint, 'registration_endpoint')
+    ? requirePersonalOAuthUrl(metadata.registration_endpoint, 'registration_endpoint', serverUrl)
     : undefined
 
+  if (typeof metadata.revocation_endpoint === 'string') requirePersonalOAuthUrl(metadata.revocation_endpoint, 'revocation_endpoint', serverUrl)
   return {
-    authorizationEndpoint: ensureHttpsUrl(parseString(metadata.authorization_endpoint, 'authorization_endpoint'), 'authorization_endpoint'),
-    tokenEndpoint: ensureHttpsUrl(parseString(metadata.token_endpoint, 'token_endpoint'), 'token_endpoint'),
+    grantTypes: parseStringArray(metadata.grant_types_supported),
+    authorizationEndpoint: requirePersonalOAuthUrl(parseString(metadata.authorization_endpoint, 'authorization_endpoint'), 'authorization_endpoint', serverUrl),
+    tokenEndpoint: requirePersonalOAuthUrl(parseString(metadata.token_endpoint, 'token_endpoint'), 'token_endpoint', serverUrl),
     ...(registrationEndpoint ? { registrationEndpoint } : {}),
     scopes: parseStringArray(protectedResource.scopes_supported),
   }
@@ -183,23 +181,25 @@ async function resolveAuthorizationConfiguration(
   }
   const scopes = configured?.scopes?.filter(Boolean) ?? discovered?.scopes ?? []
   return {
-    authorizationEndpoint: ensureHttpsUrl(authorizationEndpoint, 'authorizationEndpoint'),
-    tokenEndpoint: ensureHttpsUrl(tokenEndpoint, 'tokenEndpoint'),
-    ...(configured?.registrationEndpoint ? { registrationEndpoint: ensureHttpsUrl(configured.registrationEndpoint, 'registrationEndpoint') } : discovered?.registrationEndpoint ? { registrationEndpoint: discovered.registrationEndpoint } : {}),
+    authorizationEndpoint: requirePersonalOAuthUrl(authorizationEndpoint, 'authorizationEndpoint', serverUrl),
+    tokenEndpoint: requirePersonalOAuthUrl(tokenEndpoint, 'tokenEndpoint', serverUrl),
+    ...(configured?.registrationEndpoint ? { registrationEndpoint: requirePersonalOAuthUrl(configured.registrationEndpoint, 'registrationEndpoint', serverUrl) } : discovered?.registrationEndpoint ? { registrationEndpoint: discovered.registrationEndpoint } : {}),
     ...(configured?.clientId?.trim() ? { clientId: configured.clientId.trim() } : {}),
     scopes,
+    grantTypes: discovered?.grantTypes ?? (isPersonalOAuthLoopback(serverUrl) ? ['authorization_code'] : undefined),
   }
 }
 
-async function registerClient(registrationEndpoint: string, redirectUri: string): Promise<string> {
+async function registerClient(registrationEndpoint: string, redirectUri: string, grantTypes?: string[]): Promise<string> {
   const response = await fetch(registrationEndpoint, {
     method: 'POST',
+    redirect: 'error',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({
       client_name: 'Proma',
       application_type: 'native',
       redirect_uris: [redirectUri],
-      grant_types: ['authorization_code', 'refresh_token'],
+      grant_types: grantTypes?.length ? ['authorization_code', ...(grantTypes.includes('refresh_token') ? ['refresh_token'] : [])] : ['authorization_code', 'refresh_token'],
       response_types: ['code'],
       token_endpoint_auth_method: 'none',
     }),
@@ -298,6 +298,7 @@ export async function exchangeAuthorizationCode(input: {
   if (input.clientSecret) body.set('client_secret', input.clientSecret)
   const response = await fetch(input.tokenEndpoint, {
     method: 'POST',
+    redirect: 'error',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
     body,
   })
@@ -420,8 +421,9 @@ export function deleteMcpCredential(workspaceSlug: string, serverName: string): 
 
 export async function refreshCredential(credential: McpOAuthCredential): Promise<McpOAuthCredential> {
   if (!credential.refreshToken) throw new Error('MCP OAuth 凭据已过期，请重新授权')
-  const response = await fetch(credential.tokenEndpoint, {
+  const response = await fetch(requirePersonalOAuthUrl(credential.tokenEndpoint, 'tokenEndpoint', credential.serverUrl), {
     method: 'POST',
+    redirect: 'error',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
     body: (() => {
       const body = new URLSearchParams({ grant_type: 'refresh_token', client_id: credential.clientId, refresh_token: credential.refreshToken })
@@ -460,7 +462,7 @@ export async function startMcpOAuth(input: StartMcpOAuthInput): Promise<McpOAuth
       const configuration = await resolveAuthorizationConfiguration(input.serverUrl, input.oauth)
       const clientId = configuration.clientId
         ?? (configuration.registrationEndpoint
-          ? await registerClient(configuration.registrationEndpoint, callback.redirectUri)
+          ? await registerClient(configuration.registrationEndpoint, callback.redirectUri, configuration.grantTypes)
           : undefined)
       if (!clientId) {
         throw new Error('OAuth 服务未提供动态客户端注册；请让 Agent 依据官方文档写入公开 clientId，或在 MCP 卡片中补全 OAuth 配置后重试')

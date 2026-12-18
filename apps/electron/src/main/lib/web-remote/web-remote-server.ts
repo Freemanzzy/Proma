@@ -400,7 +400,7 @@ export class WebRemoteServer {
     if (method === 'POST' && stopMatch) {
       const sessionId = decodeURIComponent(stopMatch[1]!)
       if (!this.sessionAllowed(sessionId)) { json(res, 404, { error: 'session not found' }); return }
-      ;(this.options.stopSession ?? stopAgent)(sessionId)
+      ;(this.options.stopSession ?? ((id: string) => stopAgent(id, true)))(sessionId)
       json(res, 202, { stopped: true })
       return
     }

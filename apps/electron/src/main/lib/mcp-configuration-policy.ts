@@ -5,6 +5,7 @@
  */
 
 import type { McpOAuthConfiguration, McpServerEntry, McpTransportType } from '@proma/shared'
+import { requirePersonalOAuthUrl } from './personal-mcp-loopback-oauth'
 import { RESERVED_BUILTIN_KEYS } from './builtin-mcp/baseline'
 
 export interface ConfigureWorkspaceMcpInput {
@@ -31,18 +32,11 @@ export function requireWorkspaceMcpServerName(name: string): string {
   return normalized
 }
 
-function normalizeOAuthConfiguration(oauth: McpOAuthConfiguration | undefined): McpOAuthConfiguration | undefined {
+function normalizeOAuthConfiguration(oauth: McpOAuthConfiguration | undefined, serverUrl: string): McpOAuthConfiguration | undefined {
   if (!oauth) return undefined
   const normalizeUrl = (value: string | undefined, field: string): string | undefined => {
     if (!value?.trim()) return undefined
-    let parsed: URL
-    try {
-      parsed = new URL(value.trim())
-    } catch {
-      throw new Error(`OAuth ${field} 不是有效 URL`)
-    }
-    if (parsed.protocol !== 'https:') throw new Error(`OAuth ${field} 必须使用 HTTPS`)
-    return parsed.toString()
+    return requirePersonalOAuthUrl(value.trim(), field, serverUrl)
   }
   const provider = oauth.provider?.trim()
   const clientId = oauth.clientId?.trim()
@@ -65,7 +59,7 @@ function normalizeOAuthConfiguration(oauth: McpOAuthConfiguration | undefined): 
 /** 将 Agent 输入收敛为无凭据的 MCP transport 配置。 */
 export function buildWorkspaceMcpEntry(input: ConfigureWorkspaceMcpInput): McpServerEntry {
   const timeout = input.timeout == null ? undefined : Math.max(1, Math.floor(input.timeout))
-  const oauth = normalizeOAuthConfiguration(input.oauth)
+  const oauth = normalizeOAuthConfiguration(input.oauth, input.url?.trim() ?? 'https://stdio.invalid')
   if (input.type === 'stdio') {
     const command = input.command?.trim()
     if (!command) throw new Error('stdio MCP 需要 command')
