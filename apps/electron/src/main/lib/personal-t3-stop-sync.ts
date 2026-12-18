@@ -29,8 +29,11 @@ export function isT3InterruptSchema(schema: unknown): false | 'stop' | 'interrup
   if (s.type !== 'object' || s.oneOf || s.anyOf || s.allOf || s.not || s.$ref) return false
   if (!s.properties || typeof s.properties !== 'object' || !s.properties.threadId) return false
   if (!Array.isArray(s.required) || s.required.length !== 1 || s.required[0] !== 'threadId') return false
+  // threadId 必须是对象 schema：显式 string，或单个 $ref（T3 的品牌 ID）；其余（组合、缺类型、非对象）拒绝。
   const t = s.properties.threadId
-  if (t.type !== undefined && t.type !== 'string') return false
+  if (!t || typeof t !== 'object' || Array.isArray(t)) return false
+  if (t.anyOf || t.oneOf || t.allOf || t.not) return false
+  if (t.type === undefined ? typeof t.$ref !== 'string' : t.type !== 'string') return false
   return s.properties.stop?.type === 'boolean' ? 'stop' : 'interrupt'
 }
 export function classifyT3StopError(error: unknown): T3StopOutcome {

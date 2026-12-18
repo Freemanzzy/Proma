@@ -147,6 +147,10 @@ describe('local OAuth-protected MCP integration', () => {
     expect(isT3InterruptSchema({ type: 'object', properties: { taskId: { type: 'string' } }, required: ['taskId'] })).toBe(false)
     expect(isT3InterruptSchema({ type: 'object', oneOf: [], properties: { threadId: { type: 'string' } }, required: ['threadId'] })).toBe(false)
     expect(isT3InterruptSchema({ type: 'object', properties: { threadId: { type: 'string' } } })).toBe(false)
+    expect(isT3InterruptSchema({ type: 'object', properties: { threadId: { anyOf: [{ type: 'number' }, { type: 'object' }] } }, required: ['threadId'] })).toBe(false)
+    expect(isT3InterruptSchema({ type: 'object', properties: { threadId: 'not-a-schema' }, required: ['threadId'] })).toBe(false)
+    expect(isT3InterruptSchema({ type: 'object', properties: { threadId: {} }, required: ['threadId'] })).toBe(false)
+    expect(isT3InterruptSchema({ type: 'object', properties: { threadId: { type: 'string', anyOf: [{ type: 'number' }] } }, required: ['threadId'] })).toBe(false)
   })
   test('accepts the real T3 v0.1.16 interrupt shape and prefers Stop-button semantics', () => {
     const real = { type: 'object', properties: {
