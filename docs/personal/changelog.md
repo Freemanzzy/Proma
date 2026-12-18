@@ -3155,3 +3155,7 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 - `install-update.sh --pause-launch-agents` EXIT=0：仅暂停/恢复 `cool.proma.ops-dashboard`；BACKUP VERIFY PASS 899,320 条目，SNAPSHOT MATCH；3181eb0d 移入废纸篓，previous=fdee8757；钥匙串弹窗 1 次。
 - 健康检查：FATAL/ERROR 0；任务 54 个 ID、lastSessionId、active、workspaceId 全部不变；会话 2484；routing true；仅 127.0.0.1:17888。归档 20261218-141513-81572 复核 SNAPSHOT MATCH。
 - 装后只读：不再出现“未补建 T3 连接” WARN；无 `[T3 授权]` 日志、未触发续约；凭据文件与 `mcp.json` SHA-256 装前装后相同，`t3` 仍 enabled=false。FIFO 实机验收未获同意，跳过。结果：`handoff/install-result-2026-12-18-3.md`。
+
+## 2026-12-18: backlog 当前安装更新为 96ece4fd
+
+`96ece4fd`（T3 授权自动续约 + 启动 WARN 降噪）17:03 安装完成；启动不再出现“未补建 T3 连接”，本次启动未触发续约、凭据哈希不变。backlog 记录首次真实续约预计 2027-01-14 前后，届时核对。
