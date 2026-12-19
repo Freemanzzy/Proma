@@ -3159,3 +3159,20 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 ## 2026-12-18: backlog 当前安装更新为 96ece4fd
 
 `96ece4fd`（T3 授权自动续约 + 启动 WARN 降噪）17:03 安装完成；启动不再出现“未补建 T3 连接”，本次启动未触发续约、凭据哈希不变。backlog 记录首次真实续约预计 2027-01-14 前后，届时核对。
+
+## 2026-12-20: 定时任务对话切换模型（单条与批量）
+
+为支持在主会话中通过自然语言查询、单条修改或批量切换定时任务执行模型（例如将所有 Claude 定时任务切到 GPT），且确保从下一次调度起自动生效，完成以下改动（无前端改动、无持久化索引版本升级）：
+
+- **纯逻辑模块 `adapters/automation-model.ts`**：集中实现 `toAutomationChannels`（剥离 `apiKey`/`baseUrl` 等凭据）、`listAvailableAutomationModels`（仅含已启用渠道与已启用模型）、`describeAutomationModel`（返回 `channelName`/`modelName`/`channelAvailable`/`modelAvailable`，解决代理渠道 `claude-` 前缀别名指向 GPT/DeepSeek 的误伤，并兼容已删/停用渠道优雅降级）、`resolveAutomationModelSelection`（严格校验渠道与模型归属和启用状态，显式传 `channelId` 时强制成对传 `modelId`）、`assertAutomationModelChangeAllowed`、`normalizeBatchAutomationIds` 与 `isAutomationSessionModelAligned`。
+- **底层存储与调度防复用**：
+  - `automation-manager.ts`：`updateAutomation` 在 `channelId` 或 `modelId` 变化时清空 `lastSessionId`；新增 `batchUpdateAutomationModels(ids, channelId, modelId)`，单次 `readIndex` → 更新 → `writeIndex` 原子批量切换，保留原调度时间、启用状态与运行配额，返回 `updated`/`skippedUnchanged`/`notFound`。
+  - `automation-scheduler.ts`：`runAutomation` 校验旧会话 `lastSessionMeta` 的 `channelId`/`modelId` 是否与当前任务一致，不一致时自动开启新会话，防止 `daily`/`reuse` 复用旧模型会话或在途运行写入旧会话后被下一次复用。
+- **内置 MCP 工具 `pi-builtin-tools.ts` & `automation-tool-schema.ts`**：
+  - 新增 `mcp__automation__list_models`（只读返回安全模型目录）与 `mcp__automation__batch_update_models`（显式 `ids` 原子批量换模并广播）。
+  - `list_automations`/`get_automation` 补充 `channelId`/`channelName`/`channelProvider`/`channelAvailable`/`modelId`/`modelName`/`modelAvailable`。
+  - `create_automation`/`update_automation` 支持可选 `channelId`/`modelId` 并经校验；单条/批量更新模型后调用 `broadcastAutomationsChanged()`。
+- **Skill SOP**：同步更新仓库 `apps/electron/default-skills/automation/SKILL.md` 与本机 `~/.proma/shared-skills/automation/SKILL.md`（版本 `1.0.15`），规范换模前必调 `list_models`、`modelName` 优先防代理别名误伤、跨渠道/启用+暂停混杂范围先确认、批量走 `batch_update_models`。
+- **Codex 独立审查与修复（1 轮非阻断，CLI `0.179.0-alpha.5.1`）**：
+  - 审查发现 1 条 P0（**采纳并修复**）：自动任务创建协作子 Agent 后，`personal-delegation-wake.ts` 以 `triggeredBy: 'external'` 唤醒带 `sourceAutomationId` 的父会话，仅拦截 `triggeredBy === 'automation' | 'delegation'` 会被该唤醒路径绕过。已升级 `assertAutomationModelChangeAllowed` 与 `assertSessionCanModifyAutomationModel`：同时检查会话元数据 `sourceAutomationId`（非 `user` 主动发言一律拒绝）与 `sourceDelegationId`（始终拒绝），并补齐单元与端到端工具测试。其余改动无阻断项。
+- **验证**：`bun run typecheck` 通过；`env -u PROMA_DEV_DATA_DIR_NAME bun test` 全量 **1633 pass / 0 fail**（192 文件，新增 `automation-model.test.ts` 9 个测试 / 64 assertions）。未验证项：真机安装包启动后的真实 LLM Prompt Cache `cache_read` 命中率与真实对话切换演练（交接安装后实测）。

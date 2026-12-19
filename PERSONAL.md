@@ -10,6 +10,8 @@
 
 ## 与上游的差异
 
+- 定时任务对话切换模型（2026-12-20，功能分支）：新增 `adapters/automation-model.ts`，为 `mcp__automation__` 扩展 `list_models`、`batch_update_models`，并在 `list_automations`/`get_automation` 补充 `channelName`/`modelName`/`channelAvailable`/`modelAvailable`，支持 `create_automation`/`update_automation` 指定并校验渠道与模型（禁止定时任务自动执行与协作子 Agent 修改模型）；模型变化时清空 `lastSessionId` 且调度器核对旧会话模型一致性，防止 `daily`/`reuse` 复用旧模型会话；同步更新内嵌 `automation` Skill（`1.0.15`）。无持久化格式或前端改动，详见 changelog 同日记录。
+
 - T3 OAuth 自动续约与启动降噪（2026-12-18，功能分支）：首次手动授权后，default:t3 在启动/每 12 小时且距到期不足 3 天时，以本机 pairing + PKCE 自动续约 Supervised 的 read/operate；Stop 401/过期可续约并重试一次，合计限时 30 秒，不阻塞 Stop。正常既有回环 HTTP `/mcp` 条目不再 WARN；异常配置仍保守拒绝。开关、失败回退与安全边界见 [`t3-watch.md`](./docs/personal/t3-watch.md)。
 
 - T3 用户 Stop 同步（2026-12-18，功能分支）：显式桌面/手机 Stop 异步中断本会话已登记的运行中线程并撤销监视与待发通知（含未投递的在途启动）；桌面窗口轻量提示结果；disabled MCP 仅存 OAuth 凭据，支持严格回环 HTTP 授权。配置、安全边界与安装后用户授权见 [`t3-watch.md`](./docs/personal/t3-watch.md)。

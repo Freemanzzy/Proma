@@ -35,6 +35,7 @@ import { createAgentSession, updateAgentSessionMeta, getAgentSessionMeta } from 
 import { getSessionContextUsageRatio } from './agent-session-usage'
 import { runAgentHeadless, isAgentSessionActive } from './agent-service'
 import { notifyAutomationRunFinished } from './automation-notification-service'
+import { isAutomationSessionModelAligned } from './adapters/automation-model'
 import { recordPersonalInfo } from './personal-log-writer'
 import { shouldWriteSchedulerHeartbeat } from './personal-health-check-core'
 
@@ -162,6 +163,8 @@ export async function runAutomation(automation: Automation, manual = false): Pro
     if (automation.lastSessionId && lastSessionMeta && !lastSessionMeta.automationGraduated) {
       if (lastSessionMeta.workspaceId !== automation.workspaceId) {
         console.warn(`[定时任务] ${automation.name} 上次会话项目已变化，本次自动开新会话`)
+      } else if (!isAutomationSessionModelAligned(lastSessionMeta, automation)) {
+        console.log(`[定时任务] ${automation.name} 上次会话模型已变化，本次自动开新会话`)
       } else if (sessionMode === 'reuse') {
         reuseSessionId = automation.lastSessionId
       } else if (

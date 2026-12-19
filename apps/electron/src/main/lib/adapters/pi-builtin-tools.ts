@@ -21,6 +21,7 @@ import type {
 import { realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 import {
+  batchUpdateAutomationModels,
   createAutomation,
   deleteAutomation,
   getAutomation,
@@ -29,6 +30,7 @@ import {
   listAutomations,
   updateAutomation,
 } from '../automation-manager'
+import { listChannels } from '../channel-manager'
 import {
   broadcastChanged as broadcastAutomationsChanged,
   runAutomationNow,
@@ -38,6 +40,15 @@ import { getMainWindow } from '../main-window-store'
 import { getMainRepoRoot, listWorktrees } from '../git-diff-service'
 import { getWorktreeRepos, getAgentWorkspace, listAgentWorkspaces, listAgentWorkspacesWithProjectRootStatus } from '../agent-workspace-manager'
 import { resolveAutomationWorkspace, summarizeAutomationWorkspace } from './automation-workspace'
+import {
+  assertAutomationModelChangeAllowed,
+  describeAutomationModel,
+  listAvailableAutomationModels,
+  normalizeBatchAutomationIds,
+  resolveAutomationModelSelection,
+  toAutomationChannels,
+  type AutomationChannel,
+} from './automation-model'
 import { downloadInstaller, launchInstaller } from '../installer-downloader'
 import { fetchInstallerManifest, findInstallerSource } from '../installer-manifest'
 import { shouldOfferWindowsShellInstaller } from './windows-shell-installer'
@@ -241,15 +252,31 @@ interface AutomationSummary {
   [key: string]: unknown
 }
 
+function buildAutomationChannelsMap(): Map<string, AutomationChannel> {
+  return new Map(toAutomationChannels(listChannels()).map((channel) => [channel.id, channel]))
+}
+
+function assertSessionCanModifyAutomationModel(ctx: PiBuiltinToolsContext): void {
+  const sessionMeta = getAgentSessionMeta(ctx.sessionId)
+  assertAutomationModelChangeAllowed({
+    triggeredBy: ctx.triggeredBy,
+    sourceAutomationId: sessionMeta?.sourceAutomationId,
+    sourceDelegationId: sessionMeta?.sourceDelegationId,
+  })
+}
+
 function summarizeAutomation(
   a: import('@proma/shared').Automation,
   includeHistory: boolean,
   workspacesById?: ReadonlyMap<string, AgentWorkspace>,
+  channelsById?: ReadonlyMap<string, AutomationChannel>,
 ): AutomationSummary {
   // 列表使用本次请求的索引快照；失效归属也不回退逐项磁盘读取。
   const workspace = a.workspaceId
     ? (workspacesById ? workspacesById.get(a.workspaceId) : getAgentWorkspace(a.workspaceId))
     : undefined
+  const resolvedChannelsById = channelsById ?? buildAutomationChannelsMap()
+  const modelInfo = describeAutomationModel(a, resolvedChannelsById)
   return {
     id: a.id,
     name: a.name,
@@ -267,6 +294,7 @@ function summarizeAutomation(
     runCount: a.runCount ?? 0,
     completedAt: a.completedAt,
     sessionMode: a.sessionMode,
+    ...modelInfo,
     workspaceId: a.workspaceId,
     workspaceName: workspace?.name,
     workspaceSlug: workspace?.slug,
@@ -352,9 +380,20 @@ function buildAutomationTools(sdk: PiSdk, ctx: PiBuiltinToolsContext): ToolDefin
       },
     }),
     sdk.defineTool({
+      name: 'mcp__automation__list_models',
+      label: '列出定时任务可用模型',
+      description: '按渠道分组列出所有已启用且可用于定时任务的渠道与模型（不含凭据）。在创建或切换定时任务的 channelId/modelId 前必须先调用此工具获取精确 ID。',
+      parameters: Type.Object({}),
+      async execute() {
+        return jsonToolResult(
+          listAvailableAutomationModels(toAutomationChannels(listChannels()), ctx.channelId, ctx.modelId),
+        )
+      },
+    }),
+    sdk.defineTool({
       name: 'mcp__automation__list_automations',
       label: '列出定时任务',
-      description: '列出 Proma 持久化定时任务。用于查看已有长期反复任务、判断是否需要新建任务、检查运行状态和最近失败情况。',
+      description: '列出 Proma 持久化定时任务（含执行渠道与模型名称/ID）。用于查看已有长期反复任务、筛选需切换模型的任务、判断是否需要新建任务或检查运行状态。',
       parameters: Type.Object({
         active: Type.Optional(Type.Boolean({ description: '只列出启用或暂停任务；不传则列出全部' })),
         includeHistory: Type.Optional(Type.Boolean({ description: '是否包含运行历史，默认 false' })),
@@ -362,9 +401,10 @@ function buildAutomationTools(sdk: PiSdk, ctx: PiBuiltinToolsContext): ToolDefin
       async execute(_toolCallId: string, params: unknown) {
         const args = params as { active?: boolean; includeHistory?: boolean }
         const workspacesById = new Map(listAgentWorkspaces().map((workspace) => [workspace.id, workspace]))
+        const channelsById = buildAutomationChannelsMap()
         const items = listAutomations()
           .filter((a) => args.active === undefined || a.active === args.active)
-          .map((a) => summarizeAutomation(a, args.includeHistory === true, workspacesById))
+          .map((a) => summarizeAutomation(a, args.includeHistory === true, workspacesById, channelsById))
         return jsonToolResult({ automations: items })
       },
     }),
@@ -395,6 +435,17 @@ function buildAutomationTools(sdk: PiSdk, ctx: PiBuiltinToolsContext): ToolDefin
           throw new Error('当前是定时任务自动执行，禁止递归创建新的定时任务')
         }
         const targetWorkspace = resolveAutomationWorkspace(args.workspaceId, ctx.workspaceId, getAgentWorkspace)
+        if (args.channelId !== undefined || args.modelId !== undefined) {
+          assertSessionCanModifyAutomationModel(ctx)
+        }
+        const channels = toAutomationChannels(listChannels())
+        const selectedModel = resolveAutomationModelSelection({
+          channels,
+          fallbackChannelId: ctx.channelId,
+          fallbackModelId: ctx.modelId,
+          requestedChannelId: args.channelId,
+          requestedModelId: args.modelId,
+        })
         const input: CreateAutomationInput = {
           name: assertNonBlank(args.name as string, 'name'),
           prompt: assertNonBlank(args.prompt as string, 'prompt'),
@@ -408,8 +459,8 @@ function buildAutomationTools(sdk: PiSdk, ctx: PiBuiltinToolsContext): ToolDefin
           dayOfMonth: args.dayOfMonth as number | undefined,
           scheduledAt: args.scheduledAt as number | undefined,
           maxRuns: args.maxRuns as number | null | undefined,
-          channelId: ctx.channelId,
-          modelId: ctx.modelId,
+          channelId: selectedModel.channelId ?? ctx.channelId,
+          modelId: selectedModel.modelId,
           workspaceId: targetWorkspace?.id,
           sessionMode: args.sessionMode as 'daily' | 'reuse' | undefined,
           sourceSessionId: ctx.sessionId,
@@ -452,11 +503,13 @@ function buildAutomationTools(sdk: PiSdk, ctx: PiBuiltinToolsContext): ToolDefin
     sdk.defineTool({
       name: 'mcp__automation__update_automation',
       label: '修改定时任务',
-      description: '修改 Proma 定时任务，包括名称、执行提示词、频率和启用状态。定时任务自动执行中可以省略 id 来修改当前任务。',
+      description: '修改 Proma 定时任务，包括名称、执行提示词、频率、启用状态，以及执行渠道与模型（修改 channelId/modelId 前必须先调 list_models；定时任务自动执行或协作子 Agent 中禁止修改模型）。定时任务自动执行中可以省略 id 来修改当前任务。',
       parameters: Type.Object({
         id: Type.Optional(Type.String({ description: '定时任务 ID；定时任务自动执行中可省略以更新当前任务' })),
         name: Type.Optional(Type.String({ description: '新的任务名' })),
         prompt: Type.Optional(Type.String({ description: '新的执行提示词' })),
+        channelId: Type.Optional(Type.String({ description: '新的执行渠道 ID，来自 list_models；指定时必须同时提供 modelId' })),
+        modelId: Type.Optional(Type.String({ description: '新的执行模型 ID，来自 list_models；仅传 modelId 时在任务当前渠道内校验' })),
         scheduleType: Type.Optional(Type.Union([
           Type.Literal('interval'),
           Type.Literal('daily'),
@@ -504,6 +557,18 @@ function buildAutomationTools(sdk: PiSdk, ctx: PiBuiltinToolsContext): ToolDefin
         if (input.prompt !== undefined) assertNonBlank(input.prompt, 'prompt')
         const existing = getAutomation(id)
         if (!existing) throw new Error(`定时任务不存在: ${id}`)
+        if (args.channelId !== undefined || args.modelId !== undefined) {
+          assertSessionCanModifyAutomationModel(ctx)
+          const selectedModel = resolveAutomationModelSelection({
+            channels: toAutomationChannels(listChannels()),
+            fallbackChannelId: existing.channelId,
+            fallbackModelId: existing.modelId,
+            requestedChannelId: args.channelId,
+            requestedModelId: args.modelId,
+          })
+          input.channelId = selectedModel.channelId
+          input.modelId = selectedModel.modelId
+        }
         const scheduleType = input.scheduleType ?? existing.scheduleType
         discardInapplicableAutomationScheduleFields(input, scheduleType)
         validateScheduleFields(input)
@@ -537,6 +602,64 @@ function buildAutomationTools(sdk: PiSdk, ctx: PiBuiltinToolsContext): ToolDefin
         if (!automation) throw new Error(`定时任务不存在: ${id}`)
         broadcastAutomationsChanged()
         return jsonToolResult({ automation: summarizeAutomation(automation, true) })
+      },
+    }),
+    sdk.defineTool({
+      name: 'mcp__automation__batch_update_models',
+      label: '批量切换定时任务模型',
+      description: '将指定 ID 列表的定时任务一次性原子切换到目标渠道与模型（下一次运行时自动使用新模型并开启新会话，不影响正在执行的当次运行）。调用前必须先用 list_automations 核对 modelName/modelId 与启用状态，并用 list_models 获取精确的 channelId 与 modelId。定时任务自动执行或协作子 Agent 中禁止调用。',
+      parameters: Type.Object({
+        ids: Type.Array(Type.String({ minLength: 1, description: '要切换模型的定时任务 ID' }), {
+          minItems: 1,
+          description: '目标定时任务 ID 列表（显式传入，避免误伤同名代理别名）',
+        }),
+        channelId: Type.String({ minLength: 1, description: '目标渠道 ID，来自 list_models' }),
+        modelId: Type.String({ minLength: 1, description: '目标模型 ID，来自 list_models' }),
+      }),
+      async execute(_toolCallId: string, params: unknown) {
+        const args = params as { ids?: unknown; channelId?: unknown; modelId?: unknown }
+        assertSessionCanModifyAutomationModel(ctx)
+        const ids = normalizeBatchAutomationIds(args.ids)
+        const channels = toAutomationChannels(listChannels())
+        const selectedModel = resolveAutomationModelSelection({
+          channels,
+          requestedChannelId: args.channelId,
+          requestedModelId: args.modelId,
+          requireExplicitPair: true,
+        })
+        const channelsById = new Map(channels.map((channel) => [channel.id, channel]))
+        const result = batchUpdateAutomationModels(ids, selectedModel.channelId!, selectedModel.modelId!)
+        if (result.updated.length > 0) {
+          broadcastAutomationsChanged()
+        }
+        return jsonToolResult({
+          target: {
+            channelId: selectedModel.channelId,
+            channelName: selectedModel.channelName,
+            channelProvider: selectedModel.channelProvider,
+            modelId: selectedModel.modelId,
+            modelName: selectedModel.modelName,
+          },
+          updatedCount: result.updated.length,
+          updated: result.updated.map((item) => {
+            const prev = describeAutomationModel(
+              { channelId: item.previousChannelId, modelId: item.previousModelId },
+              channelsById,
+            )
+            return {
+              id: item.id,
+              name: item.name,
+              active: item.active,
+              nextRunAt: item.nextRunAt,
+              previousChannelId: prev.channelId,
+              previousChannelName: prev.channelName,
+              previousModelId: prev.modelId,
+              previousModelName: prev.modelName,
+            }
+          }),
+          skippedUnchanged: result.skippedUnchanged,
+          notFound: result.notFound,
+        })
       },
     }),
     sdk.defineTool({

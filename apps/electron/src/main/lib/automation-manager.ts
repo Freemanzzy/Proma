@@ -493,8 +493,14 @@ export function updateAutomation(input: UpdateAutomationInput): Automation | und
   const now = Date.now()
   if (input.name !== undefined) target.name = input.name
   if (input.prompt !== undefined) target.prompt = input.prompt
-  if (input.channelId !== undefined) target.channelId = input.channelId
-  if (input.modelId !== undefined) target.modelId = input.modelId
+  const nextChannelId = input.channelId !== undefined ? input.channelId : target.channelId
+  const nextModelId = input.modelId !== undefined ? input.modelId : target.modelId
+  if (nextChannelId !== target.channelId || nextModelId !== target.modelId) {
+    target.channelId = nextChannelId
+    target.modelId = nextModelId
+    // 模型或渠道变化后清空旧会话绑定，避免下一次执行复用旧模型/跨供应商的会话上下文。
+    target.lastSessionId = undefined
+  }
   // workspaceId 允许设为空字符串表示「无工作区」；用 undefined 区分「不修改」
   if (input.workspaceId !== undefined) {
     const nextWorkspaceId = input.workspaceId || undefined
@@ -636,4 +642,76 @@ export function setLastSessionId(id: string, sessionId: string): void {
   if (!target) return
   target.lastSessionId = sessionId
   writeIndex(index)
+}
+
+export interface BatchUpdateAutomationModelItem {
+  id: string
+  name: string
+  active: boolean
+  previousChannelId: string
+  previousModelId?: string
+  nextRunAt: number
+}
+
+export interface BatchUpdateAutomationModelsResult {
+  updated: BatchUpdateAutomationModelItem[]
+  skippedUnchanged: Array<{ id: string; name: string; active: boolean }>
+  notFound: string[]
+}
+
+/**
+ * 一次性原子批量切换指定定时任务的执行渠道与模型。
+ * 仅修改 channelId / modelId / lastSessionId / updatedAt，不动调度计划、启用状态与运行配额。
+ */
+export function batchUpdateAutomationModels(
+  ids: readonly string[],
+  channelId: string,
+  modelId: string,
+): BatchUpdateAutomationModelsResult {
+  const index = readIndex()
+  const byId = new Map(index.automations.map((automation) => [automation.id, automation]))
+  const seen = new Set<string>()
+  const now = Date.now()
+
+  const updated: BatchUpdateAutomationModelItem[] = []
+  const skippedUnchanged: Array<{ id: string; name: string; active: boolean }> = []
+  const notFound: string[] = []
+
+  for (const rawId of ids) {
+    const id = rawId.trim()
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+
+    const target = byId.get(id)
+    if (!target) {
+      notFound.push(id)
+      continue
+    }
+
+    if (target.channelId === channelId && target.modelId === modelId) {
+      skippedUnchanged.push({ id: target.id, name: target.name, active: target.active })
+      continue
+    }
+
+    updated.push({
+      id: target.id,
+      name: target.name,
+      active: target.active,
+      previousChannelId: target.channelId,
+      previousModelId: target.modelId,
+      nextRunAt: target.nextRunAt,
+    })
+
+    target.channelId = channelId
+    target.modelId = modelId
+    target.lastSessionId = undefined
+    target.updatedAt = now
+  }
+
+  if (updated.length > 0) {
+    writeIndex(index)
+    console.log(`[定时任务] 批量切换模型完成: 更新 ${updated.length} 条 → ${channelId}/${modelId}`)
+  }
+
+  return { updated, skippedUnchanged, notFound }
 }

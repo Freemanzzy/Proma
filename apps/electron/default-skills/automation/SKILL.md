@@ -1,8 +1,8 @@
 ---
 name: automation
-description: Proma 内嵌自动任务与定时任务 Skill，属于 Proma 自带能力而不是用户临时安装的外部 Skill。触发要非常宽泛、非常冗余：只要用户的话里出现任何“未来还要做”“以后继续看”“重复做”“再跑一次也有价值”“定期/周期/每天/每周/每月/每隔一段时间”“持续关注/持续观察/长期跟进/长期监控”“自动检查/自动汇总/自动生成/自动复盘/自动维护”“无人值守”“有变化告诉我”“异常时提醒我”“结果不好就调整”“查看运行记录”“优化已有任务”“暂停/恢复/删除/立即运行任务”等迹象，就应该触发此 Skill，先判断是否适合 Proma 定时任务。也要覆盖一次性与有限次的延时执行信号：“X 小时/天后跑一次”“过一会儿/晚点/稍后自动做”“到某个具体时间点执行一次”“跑几次/连续观察 N 次就停”——这类未来无人值守的延时任务现在同样适合 Proma 定时任务（用 once 或 maxRuns），不要再一概当成不支持。模糊场景也可以触发：例行报告、日报周报、项目状态、GitHub/邮件/飞书/文件/发布/CI/价格/竞品/数据源的反复检查，重复研究流程，定期整理知识，自动化工作流维护。高频触发不代表必须创建任务；纯提醒/闹钟/倒计时、需要用户实时参与判断、或结果没有任何留存价值的事，要明确说明不推荐创建 Proma 定时任务，并给出替代做法。
+description: Proma 内嵌自动任务与定时任务 Skill，属于 Proma 自带能力而不是用户临时安装的外部 Skill。触发要非常宽泛、非常冗余：只要用户的话里出现任何“未来还要做”“以后继续看”“重复做”“再跑一次也有价值”“定期/周期/每天/每周/每月/每隔一段时间”“持续关注/持续观察/长期跟进/长期监控”“自动检查/自动汇总/自动生成/自动复盘/自动维护”“无人值守”“有变化告诉我”“异常时提醒我”“结果不好就调整”“查看运行记录”“优化已有任务”“暂停/恢复/删除/立即运行任务”“切换定时任务模型/改定时任务模型/批量换模型”等迹象，就应该触发此 Skill，先判断是否适合 Proma 定时任务或维护已有定时任务。也要覆盖一次性与有限次的延时执行信号：“X 小时/天后跑一次”“过一会儿/晚点/稍后自动做”“到某个具体时间点执行一次”“跑几次/连续观察 N 次就停”——这类未来无人值守的延时任务现在同样适合 Proma 定时任务（用 once 或 maxRuns），不要再一概当成不支持。模糊场景也可以触发：例行报告、日报周报、项目状态、GitHub/邮件/飞书/文件/发布/CI/价格/竞品/数据源的反复检查，重复研究流程，定期整理知识，自动化工作流维护。高频触发不代表必须创建任务；纯提醒/闹钟/倒计时、需要用户实时参与判断、或结果没有任何留存价值的事，要明确说明不推荐创建 Proma 定时任务，并给出替代做法。
 group: proma
-version: "1.0.14"
+version: "1.0.15"
 ---
 
 # Proma Automation
@@ -22,7 +22,7 @@ Proma 已提供内置 `automation` MCP 工具。你必须通过这些工具操�
 - 观察信号：关注、跟进、监控、检查、发现变化、异常提醒、状态更新。
 - 产出信号：日报、周报、报告、汇总、复盘、提醒我看结果、整理进展。
 - 自动化信号：自动跑、无人值守、后台执行、到点执行、帮我维护。
-- 维护信号：查看任务、运行记录、效果不好、修改频率、暂停、恢复、删除、立即运行。
+- 维护信号：查看任务、运行记录、效果不好、修改频率、切换模型、批量换模型、暂停、恢复、删除、立即运行。
 
 触发本 Skill 只是进入判断流程，不代表一定创建 Proma 定时任务。你要主动区分“适合长期自动化”和“只适合当前执行一次”。
 
@@ -222,14 +222,30 @@ Automation 的调度规则由多个独立维度组合而成，不要把每个维
 
 根据场景调用 `automation` MCP 工具：
 
-- `list_automations`：查看已有任务，避免重复创建，也用于了解启用/暂停状态。
-- `get_automation`：查看单个任务详情和运行记录；自动任务执行中可省略 `id` 读取当前任务。
-- `create_automation`：创建新的 Proma 定时任务，只用于确认值得长期反复执行的场景。
-- `update_automation`：修改任意字段——`name`、`prompt`、`scheduleType`/`intervalMinutes`/`activeWindowStart`/`activeWindowEnd`/`activeWeekdays`/`timeOfDay`/`dayOfWeek`/`dayOfMonth`/`scheduledAt`（频率和时间约束）、`maxRuns`（运行次数上限）、`permissionMode`（权限模式）、`sessionMode`（会话模式）、`active`（启用/暂停）。`activeWeekdays` 传空数组或 null 表示取消星期限制；`activeWindowStart` 与 `activeWindowEnd` 必须成对传入，传 null 清除窗口。切换 `scheduleType` 时，只传**目标模式**需要的字段：系统会自动清理旧模式不适用的 `timeOfDay`、`dayOfWeek`、`dayOfMonth`、`scheduledAt` 与 interval 窗口字段，禁止为了通过校验填入无关占位值。`maxRuns: null` 明确表示清除上限、长期运行，绝不能用极大的数字伪装“不限次”。调度相关字段变化时会自动重算下次运行时间；改 `maxRuns` 会重置已执行次数计数；把 `active` 从 false 改回 true 会重置运行配额（已完成的任务可借此再跑一轮）。**改 `maxRuns` 想让停用/已完成任务继续跑时，必须连带处理启用状态，见下文「调整 maxRuns 时连带判断启用状态」。** 自动任务执行中可省略 `id` 更新当前任务。
+- `list_models`：按渠道分组列出所有已启用且可用于定时任务的渠道与模型（不含凭据）。在创建或切换定时任务的 `channelId`/`modelId` 前必须先调用此工具获取精确 ID。
+- `list_automations`：查看已有任务（含 `channelId`/`channelName`/`modelId`/`modelName`/`channelAvailable`/`modelAvailable`），避免重复创建，也用于了解启用/暂停状态和按模型筛选任务。
+- `get_automation`：查看单个任务详情（含渠道与模型信息）和运行记录；自动任务执行中可省略 `id` 读取当前任务。
+- `create_automation`：创建新的 Proma 定时任务，只用于确认值得长期反复执行的场景。默认继承当前会话的渠道与模型；若用户明确指定了模型，先用 `list_models` 获取精确 `channelId` 与 `modelId` 后传入。
+- `update_automation`：修改任意字段——`name`、`prompt`、`channelId`/`modelId`（执行渠道与模型；传 `channelId` 时必须同时传 `modelId`，且先调 `list_models` 核对）、`scheduleType`/`intervalMinutes`/`activeWindowStart`/`activeWindowEnd`/`activeWeekdays`/`timeOfDay`/`dayOfWeek`/`dayOfMonth`/`scheduledAt`（频率和时间约束）、`maxRuns`（运行次数上限）、`sessionMode`（会话模式）、`active`（启用/暂停）。`activeWeekdays` 传空数组或 null 表示取消星期限制；`activeWindowStart` 与 `activeWindowEnd` 必须成对传入，传 null 清除窗口。切换 `scheduleType` 时，只传**目标模式**需要的字段：系统会自动清理旧模式不适用的 `timeOfDay`、`dayOfWeek`、`dayOfMonth`、`scheduledAt` 与 interval 窗口字段，禁止为了通过校验填入无关占位值。`maxRuns: null` 明确表示清除上限、长期运行，绝不能用极大的数字伪装“不限次”。调度相关字段变化时会自动重算下次运行时间；改 `maxRuns` 会重置已执行次数计数；把 `active` 从 false 改回 true 会重置运行配额（已完成的任务可借此再跑一轮）；修改渠道或模型会自动断开旧会话绑定，使下一次运行时使用新模型开启新会话。**改 `maxRuns` 想让停用/已完成任务继续跑时，必须连带处理启用状态，见下文「调整 maxRuns 时连带判断启用状态」。** 自动任务执行中可省略 `id` 更新当前任务（但禁止自动任务或协作子 Agent 修改 `channelId`/`modelId`）。
+- `batch_update_models`：按显式 `ids` 一次性原子切换多条定时任务的 `channelId` 与 `modelId`（仅改模型并断开旧会话绑定，不动调度计划、启用状态与运行配额）。批量换模型必须走此工具，不要循环调用多次 `update_automation`。
 - `delete_automation`：删除任务。除非用户明确要求，否则删除前要确认。
 - `run_automation_now`：用户要求立即验证，或你刚修改任务后需要试跑时使用。自动任务执行中不要触发自身重入。
 
 创建任务前先用 `list_automations` 检查是否已有相同或近似任务。已有任务能改就改，不要重复创建。
+
+### 切换定时任务模型（单条 / 批量）
+
+当用户要求“把某条/所有使用 X 模型的定时任务切换到 Y 模型”时，严格按以下流程执行：
+
+1. **同时查询任务与可用模型**：调用 `list_automations` 和 `list_models`。禁止靠记忆猜 `channelId` 或 `modelId`。
+2. **用 `modelName` 与 `modelId` 共同判断真实模型（防代理别名误伤）**：代理渠道下可能存在底层 `modelId` 带 `claude-` 前缀、但 `modelName` 实际是 `GPT` / `DeepSeek` 等其他模型的情况。筛选“所有 Claude 任务”时，必须优先以 `modelName`（并结合 `channelName`/`modelId`）核对真实模型，绝不能只按 `modelId` 包含 `claude` 做粗暴匹配。
+3. **消歧与确认**：
+   - 目标模型名在多个已启用渠道中同时存在时（例如官方订阅渠道与代理渠道都有同名模型），先列出候选渠道与模型请用户确认，不要静默二选一。
+   - 若命中结果同时包含**启用中**和**已暂停/已完成**任务，先明确列出两类清单（含名称、状态、当前渠道/模型）向用户确认范围（仅改启用中，还是连同暂停/已完成一起改），再执行。
+   - 若目标明确且无歧义（例如指定单条任务或仅唯一渠道/清晰范围），可直接执行。
+4. **原子写入**：单条用 `update_automation`，多条用 `batch_update_models` 传入精确 `ids`、`channelId`、`modelId`。
+5. **清晰回报**：逐项说明变更前后模型、影响条数、被跳过的同配置项；明确告知“变更从下一次触发起自动生效，并会新开会话以避免跨模型上下文冲突；正在执行中的当次运行不受影响”。
+6. **安全边界**：定时任务自动执行中或协作子 Agent 内不允许修改定时任务模型；不要试图通过直接编辑 `~/.proma/automations.json` 绕过工具校验。
 
 ### 调整 maxRuns 时连带判断启用状态（重要）
 
