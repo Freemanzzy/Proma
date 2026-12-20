@@ -27,6 +27,10 @@ function loadNier(): Record<string, unknown> {
   return JSON.parse(readFileSync(join(SOURCE_DIR, 'nier-automata.json'), 'utf-8')) as Record<string, unknown>
 }
 
+function loadPaletteSource(id: string): Record<string, unknown> {
+  return JSON.parse(readFileSync(join(SOURCE_DIR, `${id}.json`), 'utf-8')) as Record<string, unknown>
+}
+
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T
 }
@@ -134,6 +138,29 @@ describe('配色 JSON 校验', () => {
     for (const token of REQUIRED_PALETTE_TOKENS) {
       expect(palette.light[token]).toBeTruthy()
       expect(palette.dark[token]).toBeTruthy()
+    }
+  })
+
+  test('新增 Nord、Tokyo Night、Swiss Ink 的注册信息与关键色相精确匹配', () => {
+    const expected = [
+      { id: 'nord', name: 'Nord', appearance: 'dark', lightCanvas: '#ECEFF4', darkCanvas: '#2E3440', lightAccent: '#4A6B96', darkAccent: '#88C0D0' },
+      { id: 'tokyo-night', name: 'Tokyo Night', appearance: 'dark', lightCanvas: '#E6E7ED', darkCanvas: '#1A1B26', lightAccent: '#246ED4', darkAccent: '#7AA2F7' },
+      { id: 'swiss-ink', name: 'Swiss Ink', appearance: 'light', lightCanvas: '#F7F7F5', darkCanvas: '#141413', lightAccent: '#C94412', darkAccent: '#F06436' },
+    ] as const
+    for (const item of expected) {
+      const source = loadPaletteSource(item.id)
+      const palette = validatePalette(source)
+      expect(palette.id).toBe(item.id)
+      expect(palette.name).toBe(item.name)
+      expect(palette.appearance).toBe(item.appearance)
+      expect(palette.light.canvas).toBe(item.lightCanvas)
+      expect(palette.dark.canvas).toBe(item.darkCanvas)
+      expect(palette.light.accent).toBe(item.lightAccent)
+      expect(palette.dark.accent).toBe(item.darkAccent)
+      for (const token of REQUIRED_PALETTE_TOKENS) {
+        expect(palette.light[token]).toBeTruthy()
+        expect(palette.dark[token]).toBeTruthy()
+      }
     }
   })
 
@@ -335,13 +362,21 @@ describe('映射完整性', () => {
     }
   })
 
-  test('NieR 的所有颜色都在 sRGB 色域内，唯一例外是浅色 searchMatchBackground（已裁剪）', () => {
-    const clipped: string[] = []
-    for (const mode of ['light', 'dark'] as const) {
-      for (const [token, value] of Object.entries(nier[mode])) {
-        if (parseColor(value).clipped) clipped.push(`${mode}.${token}`)
+  test('NieR 保留既有唯一裁剪项；新增三套配色零 sRGB 裁剪', () => {
+    const clippedByPalette = new Map<string, string[]>()
+    for (const file of readdirSync(SOURCE_DIR).filter((name) => name.endsWith('.json'))) {
+      const palette = validatePalette(loadPaletteSource(file.replace(/\.json$/, '')))
+      const clipped: string[] = []
+      for (const mode of ['light', 'dark'] as const) {
+        for (const [token, value] of Object.entries(palette[mode])) {
+          if (parseColor(value).clipped) clipped.push(`${mode}.${token}`)
+        }
       }
+      clippedByPalette.set(palette.id, clipped)
     }
-    expect(clipped).toEqual(['light.searchMatchBackground'])
+    expect(clippedByPalette.get('nier-automata')).toEqual(['light.searchMatchBackground'])
+    expect(clippedByPalette.get('nord')).toEqual([])
+    expect(clippedByPalette.get('tokyo-night')).toEqual([])
+    expect(clippedByPalette.get('swiss-ink')).toEqual([])
   })
 })

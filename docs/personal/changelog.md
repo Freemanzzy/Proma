@@ -3204,3 +3204,9 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 - 备份：`automations.json` 与 `personal-settings.json` 分别写入 `*.bak-20261220-2`，源文件与备份 SHA-256 一致。安装脚本 `EXIT=0`；更新前快照 `BACKUP VERIFY PASS`（901,218 条目，missing/extra/mismatched 均为 0）并 `SNAPSHOT MATCH`。
 - 装后：marker 为目标 commit；启动日志出现 `personal main process started`、正式 `.proma` 配置、Web Remote 17888 与 scheduler-start；启动后 `[FATAL]`/`[ERROR]` 为 0。自动任务 53 个、唯一 ID 53 个、31 个带 `lastSessionId`，`workspaceRouting.enabled=true`，配置哈希与装前一致；仅保留 17888 监听，无 CDP 端口。
 - `cool.proma.ops-dashboard` 暂停/恢复各一次且成对；常驻 `com.noir.assistant` 未暂停。旧备份完成外置盘校验后按既有授权归档，本机旧副本删除；用户仍需在装后首日验收 Prompt Cache、400K 压缩、写前门禁与定时任务换模实操。
+
+## 2026-12-20: 新增 Nord、Tokyo Night、Swiss Ink 三套配色
+
+- 新增 `nord`、`tokyo-night`、`swiss-ink` 三份 v1 配色 JSON，均提供浅色与深色 40 个必填 token，并补齐可选元数据 token；不修改 `nier-automata.json`，不扩展 ANSI schema。
+- 重新生成并提交 `personal-palettes.generated.css` 与 `personal-theme-palettes.generated.ts`；生成器无新增配色的 sRGB 裁剪提示，`--check` 一致性通过。
+- 三套配色对比度报告中，应用消费的正文、按钮、错误文字、Tooltip 次要文字、代码、查找高亮、终端前景/选区均 ≥4.5:1；新增归一化、DOM 应用、终端/代码元数据与产物一致性断言。
