@@ -1,5 +1,7 @@
 import { readRegularFileSync, readRegularFile, readRegularBinaryBase64Sync } from './lib/personal-safe-file-read'
 import { registerPersonalWorkspaceRoutingIpc, personalWorkspaceMoved } from './lib/personal-workspace-routing-service'
+import { readPersonalCompactionSettings, savePersonalCompactionSettings } from './lib/personal-compaction-settings'
+import { PERSONAL_COMPACTION_CHANNELS, type PersonalCompactionSettings } from '../types/personal-compaction'
 /**
  * IPC 处理器模块
  *
@@ -1402,6 +1404,14 @@ let stopSessionMetadataChangeSubscription: (() => void) | null = null
 
 export function registerIpcHandlers(): void {
   registerPersonalWorkspaceRoutingIpc(ipcMain, isAgentSessionBusy)
+  ipcMain.handle(PERSONAL_COMPACTION_CHANNELS.get, () => readPersonalCompactionSettings())
+  ipcMain.handle(PERSONAL_COMPACTION_CHANNELS.update, (_event, updates: Partial<PersonalCompactionSettings>) => {
+    const settings = savePersonalCompactionSettings(updates)
+    BrowserWindow.getAllWindows().forEach((win) => {
+      win.webContents.send(PERSONAL_COMPACTION_CHANNELS.changed, settings)
+    })
+    return settings
+  })
   if (!stopSessionMetadataChangeSubscription) {
     stopSessionMetadataChangeSubscription = onAgentSessionMetadataChanged((change) => {
       getMainWindow()?.webContents.send(AGENT_IPC_CHANNELS.SESSION_METADATA_CHANGED, change)

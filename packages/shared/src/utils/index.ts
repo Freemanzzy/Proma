@@ -47,6 +47,7 @@ export {
   calculatePiAutoCompactionReserveTokens,
   calculatePiAutoCompactionReserveTokensForTrigger,
   calculatePiAutoCompactionThresholdTokens,
+  calculateEffectivePiAutoCompactionThresholdTokens,
 } from './pi-compaction'
 export {
   inferMcpTransportType,

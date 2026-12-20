@@ -2,6 +2,7 @@ import * as SharedTypes from '@proma/shared'
 import * as ElectronTypes from '../../../../types'
 import { PERSONAL_T3_STOP_CHANNELS } from '../../../../types/personal-t3-stop-feedback'
 import { PERSONAL_ROUTING_CHANNELS } from '../../../../types/personal-workspace-routing'
+import { PERSONAL_COMPACTION_CHANNELS } from '../../../../types/personal-compaction'
 import { UPDATER_IPC_CHANNELS } from '../../updater/updater-types'
 
 export type WebRemoteChannelLevel = 'read' | 'session' | 'workspace' | 'write' | 'confirm' | 'denied'
@@ -20,6 +21,7 @@ const EXPORTED_CHANNELS = new Set<string>([
   ...channelValues(UPDATER_IPC_CHANNELS),
   ...channelValues(PERSONAL_ROUTING_CHANNELS),
   ...channelValues(PERSONAL_T3_STOP_CHANNELS),
+  ...channelValues(PERSONAL_COMPACTION_CHANNELS),
 ])
 
 const RUNTIME_LITERAL_CHANNELS = new Set(['agent:open-terminal', 'file:exists-batch', 'file:office-to-html', 'file:prepare-pdf-preview', 'file:read-binary-base64', 'file:resolve-and-read', 'file:resolve-html-preview-path', 'file:resolve-markdown-media', 'file:resolve-path', 'file:write-text', 'migration:open-data-folder', 'web-remote:admin-get', 'web-remote:admin-save', 'web-remote:admin-pair', 'web-remote:admin-revoke', 'web-remote:admin-push-test', 'web-remote:admin-push-delete', 'web-remote:list-session-terminals', 'web-remote:terminal-resync', 'web-remote:get-history-media', 'web-remote:get-session-entry-bindings'])
@@ -27,6 +29,9 @@ const RUNTIME_LITERAL_CHANNELS = new Set(['agent:open-terminal', 'file:exists-ba
 /** Explicit reviewed table. Do not replace this with runtime regex inference. */
 export const WEB_REMOTE_CHANNEL_POLICY: Readonly<Record<string, WebRemoteChannelPolicyEntry>> = Object.freeze({
   "agent:personal-t3-stop-feedback": { level: "denied", scope: "none", rationale: "只读 Stop 结果仅发起操作的桌面窗口可见；不向手机广播其他窗口的提示。" },
+  "personal-compaction:get": { level: "read", scope: "none", rationale: "只读全局 400K 自动压缩布尔开关，供手机端 ContextUsageBadge 同步展示自动压缩阈值，不含敏感数据。" },
+  "personal-compaction:update": { level: "denied", scope: "none", rationale: "修改 ~/.proma/personal-settings.json 全局压缩配置属于桌面端设置写入，手机端禁止。" },
+  "personal-compaction:changed": { level: "read", scope: "none", rationale: "广播全局 400K 自动压缩布尔开关变更事件，供手机端实时刷新自动压缩阈值展示。" },
   "agent:personal-workspace-move-create": { level: "confirm", scope: "session", rationale: "用户确认新建建议后复用创建逻辑；本轮手机端明确拒绝执行，须在桌面操作，避免扩大 allowlist。" },
   "agent:personal-workspace-move-get": { level: "read", scope: "session", rationale: "只读授权会话的建议；目标工作区也须在允许范围内。" },
   "agent:personal-workspace-move-dismiss": { level: "session", scope: "session", rationale: "仅保存当前授权会话留在原工作区的决定，不搬移文件。" },

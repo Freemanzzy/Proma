@@ -1,5 +1,6 @@
 import { PERSONAL_T3_STOP_CHANNELS, type PersonalT3StopFeedback } from '../types/personal-t3-stop-feedback'
 import { PERSONAL_ROUTING_CHANNELS, type WorkspaceMoveBanner } from '../types/personal-workspace-routing'
+import { PERSONAL_COMPACTION_CHANNELS, type PersonalCompactionSettings } from '../types/personal-compaction'
 /**
  * Preload 脚本
  *
@@ -663,6 +664,9 @@ export interface ElectronAPI {
   dismissPersonalWorkspaceMove: (sessionId: string) => Promise<void>
   onPersonalT3StopFeedback: (callback: (event: PersonalT3StopFeedback) => void) => () => void
   onPersonalWorkspaceMoveChanged: (callback: (event: { sessionId: string; suggestion: WorkspaceMoveBanner | null }) => void) => () => void
+  getPersonalCompactionSettings: () => Promise<PersonalCompactionSettings>
+  updatePersonalCompactionSettings: (updates: Partial<PersonalCompactionSettings>) => Promise<PersonalCompactionSettings>
+  onPersonalCompactionSettingsChanged: (callback: (settings: PersonalCompactionSettings) => void) => () => void
   moveAgentSessionToWorkspace: (input: MoveSessionToWorkspaceInput) => Promise<AgentSessionMeta>
 
   /** 分叉 Agent 会话 */
@@ -1993,6 +1997,13 @@ const electronAPI = {
     const listener = (_event: unknown, value: { sessionId: string; suggestion: WorkspaceMoveBanner | null }) => callback(value)
     ipcRenderer.on(PERSONAL_ROUTING_CHANNELS.changed, listener)
     return () => ipcRenderer.removeListener(PERSONAL_ROUTING_CHANNELS.changed, listener)
+  },
+  getPersonalCompactionSettings: () => ipcRenderer.invoke(PERSONAL_COMPACTION_CHANNELS.get),
+  updatePersonalCompactionSettings: (updates: Partial<PersonalCompactionSettings>) => ipcRenderer.invoke(PERSONAL_COMPACTION_CHANNELS.update, updates),
+  onPersonalCompactionSettingsChanged: (callback: (settings: PersonalCompactionSettings) => void) => {
+    const listener = (_event: unknown, value: PersonalCompactionSettings) => callback(value)
+    ipcRenderer.on(PERSONAL_COMPACTION_CHANNELS.changed, listener)
+    return () => ipcRenderer.removeListener(PERSONAL_COMPACTION_CHANNELS.changed, listener)
   },
   moveAgentSessionToWorkspace: (input: MoveSessionToWorkspaceInput) => {
     return ipcRenderer.invoke(AGENT_IPC_CHANNELS.MOVE_SESSION_TO_WORKSPACE, input)

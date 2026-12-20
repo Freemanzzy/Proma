@@ -19,12 +19,15 @@ export const ONE_MILLION_CONTEXT_WINDOW = 1_000_000
 /** ChatGPT Codex 已验证的 GPT-5.x 上下文窗口；第三方同名模型沿用此展示基线。 */
 export const CODEX_GPT_54_55_CONTEXT_WINDOW = 272_000
 export const CODEX_GPT_54_MINI_CONTEXT_WINDOW = 400_000
-export const CODEX_GPT_56_CONTEXT_WINDOW = 372_000
 /**
- * ChatGPT Codex GPT-6 家族现有上下文窗口。models 清单报告 GPT-6.1 Sol 为 272,000，
- * 与此现有取值不同；此处沿用当前上游/既有 GPT-6 常量，不单独偏离家族。
+ * ChatGPT Codex GPT-5.6 的输入上限：服务端总窗口约 1M，扣除 128K 输出预算后为 920K。
+ * 真实二分实测 918,955 通过、922,194 触发 context_length_exceeded。
  */
-export const CODEX_GPT_6_CONTEXT_WINDOW = 372_000
+export const CODEX_GPT_56_CONTEXT_WINDOW = 920_000
+/**
+ * ChatGPT Codex GPT-6 家族的输入上限：服务端总窗口约 1M，扣除 128K 输出预算后为 920K。
+ */
+export const CODEX_GPT_6_CONTEXT_WINDOW = 920_000
 
 /**
  * 为 ChatGPT Codex 中的 GPT-5.x / GPT-6 模型返回统一上下文窗口。
@@ -73,6 +76,8 @@ const ONE_MILLION_CONTEXT_RULES = {
   minimax: ['minimax-m3'],
   // Kimi
   kimi: ['k3'],
+  // 反重力 Gemini 4 / Helium 文本模型（图像 SKU 由 exclude 优先排除）
+  gemini: ['gemini-4-', 'gemini-helium'],
   // 通义千问
   qwen: [
     'qwen3.8',
@@ -124,7 +129,7 @@ function matchesContextRule(model: string, pattern: string): boolean {
  */
 const CONTEXT_WINDOW_CONFIG = {
   /** 始终使用默认窗口的模型特征（优先级高于 rules） */
-  exclude: ['haiku'],
+  exclude: ['haiku', 'image', 'imagen', 'nano-banana'],
 
   /** 1M 上下文模型匹配规则 */
   rules: [
@@ -158,6 +163,8 @@ export function inferContextWindow(model?: string): number | undefined {
   if (codexAlignedWindow !== undefined) return codexAlignedWindow
   const geminiCapability = getGeminiModelCapability(model)
   if (geminiCapability) return geminiCapability.contextWindow
+  const normalized = model.toLowerCase()
+  if (/grok-4\.[567](?:$|[-_:])/.test(normalized)) return 500_000
   if (supports1MContext(model)) return ONE_MILLION_CONTEXT_WINDOW
   return DEFAULT_CONTEXT_WINDOW
 }

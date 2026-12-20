@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { expect, mock, spyOn, test } from 'bun:test'
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { defineTool, ModelRuntime, SessionManager } from '@earendil-works/pi-coding-agent'
@@ -42,10 +42,28 @@ if (process.env.PROMA_CHECKPOINT_TEST_FILE !== import.meta.path) {
     const callSpy = spyOn(AgentRuntimeClient.prototype, 'call').mockImplementation((async (method: string, payload: any) => {
       if (method === AGENT_RUNTIME_METHODS.QUERY_START) {
         startPayloads.push(payload)
-        for (const event of ['delegation-checkpoint', 'delegation-checkpoint-followed']) {
-          listener?.({ protocolVersion: 1, kind: 'event', bootId: 'synthetic', queryId: payload.queryId,
+        for (const event of [
+          'delegation-checkpoint',
+          'delegation-checkpoint-followed',
+          'delegation-gate-blocked',
+          'delegation-gate-self',
+          'delegation-gate-delegated',
+        ]) {
+          listener?.({
+            protocolVersion: 1,
+            kind: 'event',
+            bootId: 'synthetic',
+            queryId: payload.queryId,
             method: AGENT_RUNTIME_METHODS.EVENT_QUERY_LOG,
-            payload: { event, fields: { session: 'abcdefgh', ...(event === 'delegation-checkpoint' ? { tools: 20, edits: 1 } : {}) } } })
+            payload: {
+              event,
+              fields: {
+                session: 'abcdefgh',
+                ...(event === 'delegation-checkpoint' ? { tools: 20, edits: 1 } : {}),
+                ...(event === 'delegation-gate-blocked' ? { tool: 'write' } : {}),
+              },
+            },
+          })
         }
         listener?.({ protocolVersion: 1, kind: 'event', bootId: 'synthetic', queryId: payload.queryId, method: AGENT_RUNTIME_METHODS.EVENT_QUERY_END })
       }
@@ -62,9 +80,12 @@ if (process.env.PROMA_CHECKPOINT_TEST_FILE !== import.meta.path) {
       for (let run = 0; run < 2; run++) for await (const _message of adapter.query(options)) { /* drain */ }
       expect(startPayloads.map(p => p.input.delegationCheckpoint)).toEqual(Array(2).fill({ enabled: true, toolCalls: 20 }))
       const lines = readFileSync(logPath, 'utf8').trim().split('\n')
-      expect(lines).toHaveLength(4)
+      expect(lines).toHaveLength(10)
       expect(lines.filter(line => line.includes('event=delegation-checkpoint session=abcdefgh tools=20 edits=1'))).toHaveLength(2)
       expect(lines.filter(line => line.includes('event=delegation-checkpoint-followed session=abcdefgh'))).toHaveLength(2)
+      expect(lines.filter(line => line.includes('event=delegation-gate-blocked session=abcdefgh tool=write'))).toHaveLength(2)
+      expect(lines.filter(line => line.includes('event=delegation-gate-self session=abcdefgh'))).toHaveLength(2)
+      expect(lines.filter(line => line.includes('event=delegation-gate-delegated session=abcdefgh'))).toHaveLength(2)
       expect(lines.every(line => line.includes('run='))).toBe(true)
       expect(lines.join('\n')).not.toContain('synthetic private prompt')
     } finally {
@@ -165,6 +186,147 @@ if (process.env.PROMA_CHECKPOINT_TEST_FILE !== import.meta.path) {
       const unknown = SessionManager.open(sessionFile!).getBranch().find(e => e.type === 'message' && e.message.role === 'toolResult' && e.message.toolName === 'unknown_tool')
       expect(unknown?.type === 'message' && unknown.message).toMatchObject({ role: 'toolResult', isError: true })
       expect(JSON.stringify(unknown)).toContain('本轮已调用工具 2 次，其中修改文件 1 次')
+    } finally {
+      adapter.dispose(); runtimeSpy.mockRestore(); rmSync(base, { recursive: true, force: true })
+    }
+  })
+
+  test('pre-write gate blocks code writes until confirm_self_execution or delegation, exempts docs, and keeps prompt cache stable', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'proma-prewrite-gate-'))
+    const root = join(base, 'project')
+    mkdirSync(join(root, 'src'), { recursive: true })
+    mkdirSync(join(root, 'memory'), { recursive: true })
+    mkdirSync(join(base, 'agent'))
+    const delegate = 'mcp__collaboration__delegate_agent'
+    const appPath = join(root, 'src', 'app.ts')
+    const secondPath = join(root, 'src', 'second.ts')
+    const thirdPath = join(root, 'src', 'third.ts')
+    const docPath = join(root, 'notes.md')
+    const memoryPath = join(root, 'memory', 'state.json')
+
+    type Step = { name: string; args: Record<string, string> }
+    const plans: Step[][] = [
+      // Round 1: exempt docs pass, first code write blocked, confirm_self_execution unlocks write + edit
+      [
+        { name: 'write', args: { path: docPath, content: '# notes' } },
+        { name: 'write', args: { path: memoryPath, content: '{"ok":true}' } },
+        { name: 'write', args: { path: appPath, content: 'export const x = 1\n' } },
+        { name: 'confirm_self_execution', args: { reason: 'SECRET_REASON_MUST_NOT_LOG', scope: 'src/app.ts' } },
+        { name: 'write', args: { path: appPath, content: 'export const x = 1\n' } },
+        { name: 'edit', args: { path: appPath, oldText: 'const x = 1', newText: 'const x = 2' } },
+      ],
+      // Round 2: fresh turn resets state -> blocked again, then delegate_agent unlocks subsequent code write
+      [
+        { name: 'write', args: { path: secondPath, content: 'export const y = 1\n' } },
+        { name: delegate, args: {} },
+        { name: 'write', args: { path: secondPath, content: 'export const y = 2\n' } },
+      ],
+      // Round 3: preWriteGate=false bypasses gate completely
+      [
+        { name: 'write', args: { path: thirdPath, content: 'export const z = 3\n' } },
+      ],
+    ]
+
+    const requests: any[][] = []
+    const logs: unknown[][] = []
+    let sessionFile: string | undefined
+    const runtimeSpy = spyOn(ModelRuntime, 'create').mockImplementation(async () => {
+      const round = requests.length
+      const captured: any[] = []
+      requests.push(captured)
+      let model: Model<any>
+      let count = 0
+      return {
+        registerProvider(provider: string, config: any) { model = { ...config.models[0], provider } },
+        getModel: () => model,
+        getAvailableSnapshot: () => [model],
+        hasConfiguredAuth: () => true,
+        streamSimple(_model: unknown, context: unknown) {
+          captured.push(structuredClone(context))
+          const step = plans[round]![count++]
+          const stream = createAssistantMessageEventStream()
+          const message: AssistantMessage = {
+            role: 'assistant', api: model.api, provider: model.provider, model: model.id,
+            content: step
+              ? [{ type: 'toolCall', id: `gate-${round}-${count}`, name: step.name, arguments: step.args }]
+              : [{ type: 'text', text: 'round done' }],
+            stopReason: step ? 'toolUse' : 'stop', timestamp: Date.now(),
+            usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+          }
+          stream.push({ type: 'done', reason: message.stopReason as 'toolUse' | 'stop', message })
+          stream.end(message)
+          return stream
+        },
+      } as unknown as ModelRuntime
+    })
+
+    const adapter = new PiAgentAdapter()
+    try {
+      let resumeSessionId: string | undefined
+      const baseOptions: PiAgentQueryOptions = {
+        sessionId: 'synthetic-owner', prompt: 'Implement feature', model: 'synthetic-model', cwd: root,
+        apiKey: 'synthetic-test-not-a-credential', provider: 'anthropic', baseUrl: 'https://synthetic.invalid',
+        systemPrompt: 'STABLE SYNTHETIC SYSTEM', permissionMode: 'bypassPermissions',
+        piAgentDir: join(base, 'agent'), piSessionDir: join(base, 'sessions'), thinkingLevel: 'off', maxTurns: 30,
+        delegationCheckpoint: { enabled: true, toolCalls: 10, preWriteGate: true },
+        customTools: [
+          defineTool({
+            name: delegate, label: 'Synthetic delegation', description: 'Test only', parameters: Type.Object({}),
+            async execute() { return { content: [{ type: 'text', text: 'delegated ok' }], details: {} } },
+          }),
+        ],
+        onSessionId(id, file) { resumeSessionId = id; sessionFile = file },
+        onDiagnosticEvent(event, fields) { if (event.startsWith('delegation-')) logs.push([event, fields]) },
+      }
+
+      // Round 1
+      for await (const _message of adapter.query(baseOptions)) { /* drain */ }
+      expect(readFileSync(docPath, 'utf8')).toBe('# notes')
+      expect(readFileSync(memoryPath, 'utf8')).toBe('{"ok":true}')
+      expect(readFileSync(appPath, 'utf8')).toBe('export const x = 2\n')
+      expect(existsSync(secondPath)).toBe(false)
+
+      const round1Bytes = readFileSync(sessionFile!)
+      const round1Messages = SessionManager.open(sessionFile!).getBranch().filter(e => e.type === 'message')
+      const blockedRound1 = round1Messages.filter(e => JSON.stringify(e.message).includes('【Proma 委派门禁】'))
+      expect(blockedRound1).toHaveLength(1)
+      expect(blockedRound1[0]!.message).toMatchObject({ role: 'toolResult', toolName: 'write', isError: true })
+
+      // Round 2 (same session, new turn)
+      for await (const _message of adapter.query({ ...baseOptions, resumeSessionId })) { /* drain */ }
+      expect(readFileSync(secondPath, 'utf8')).toBe('export const y = 2\n')
+      const round2Bytes = readFileSync(sessionFile!)
+      // Zero JSONL rewrite: Round 1 bytes remain an exact immutable prefix
+      expect(round2Bytes.subarray(0, round1Bytes.length).equals(round1Bytes)).toBe(true)
+
+      // Zero prompt cache drift across Round 1 and Round 2: identical system messages (including tool declarations)
+      const round1System = requests[0]![0]!.messages.filter((m: any) => m.role === 'system')
+      expect(JSON.stringify(round1System)).toContain('confirm_self_execution')
+      for (const req of [...requests[0]!, ...requests[1]!]) {
+        expect(req.messages.filter((m: any) => m.role === 'system')).toEqual(round1System)
+      }
+
+      // Round 3: preWriteGate=false bypasses gate and omits confirm_self_execution tool
+      for await (const _message of adapter.query({
+        ...baseOptions,
+        resumeSessionId,
+        delegationCheckpoint: { enabled: true, toolCalls: 10, preWriteGate: false },
+      })) { /* drain */ }
+      expect(readFileSync(thirdPath, 'utf8')).toBe('export const z = 3\n')
+      const round3System = requests[2]![0]!.messages.filter((m: any) => m.role === 'system')
+      expect(round3System.some((m: any) => m.toolsRemoved?.some((t: any) => t.name === 'confirm_self_execution'))).toBe(true)
+
+      // Diagnostic log assertions + strict redaction check (no path, no reason)
+      expect(logs).toEqual([
+        ['delegation-gate-blocked', { session: 'syntheti', tool: 'write' }],
+        ['delegation-gate-self', { session: 'syntheti' }],
+        ['delegation-gate-blocked', { session: 'syntheti', tool: 'write' }],
+        ['delegation-gate-delegated', { session: 'syntheti' }],
+      ])
+      const serializedLogs = JSON.stringify(logs)
+      expect(serializedLogs).not.toContain('SECRET_REASON_MUST_NOT_LOG')
+      expect(serializedLogs).not.toContain('app.ts')
+      expect(serializedLogs).not.toContain('second.ts')
     } finally {
       adapter.dispose(); runtimeSpy.mockRestore(); rmSync(base, { recursive: true, force: true })
     }

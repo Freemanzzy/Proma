@@ -35,3 +35,13 @@ export function calculatePiAutoCompactionReserveTokensForTrigger(
   }
   return Math.min(contextWindow, Math.max(originalReserveTokens, contextWindow - triggerTokens))
 }
+
+/** 返回应用显式 trigger 后 Pi SDK 实际开始自动压缩的上下文 token 阈值。 */
+export function calculateEffectivePiAutoCompactionThresholdTokens(
+  contextWindow: number,
+  triggerTokens?: number,
+): number {
+  const originalReserveTokens = calculatePiAutoCompactionReserveTokens(contextWindow)
+  const reserveTokens = calculatePiAutoCompactionReserveTokensForTrigger(contextWindow, originalReserveTokens, triggerTokens)
+  return contextWindow - reserveTokens
+}

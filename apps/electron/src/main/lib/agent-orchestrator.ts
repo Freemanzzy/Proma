@@ -84,6 +84,7 @@ import { cleanUserMessageForTitle, createFallbackTitle, sanitizeGeneratedTitle, 
 import { fetchAgentTitleWithFallback } from './agent-title-retry'
 import { claimWorkspaceMemoryRefreshOpportunity } from './agent-memory-refresh-service'
 import { resolveRuntimeAdditionalDirectories } from './agent-orchestrator-vault-access'
+import { readPersonalCompactionSettings, resolveEffectiveAutoCompactionTriggerTokens } from './personal-compaction-settings'
 import { loadPersonalDelegationCheckpoint } from './personal-delegation-checkpoint'
 
 // ===== 类型定义 =====
@@ -1564,6 +1565,10 @@ export class AgentOrchestrator {
       let githubCopilotCredentialsSnapshot = githubCopilotOAuthCredentials
       const { feishuBridgeManager } = await import('./feishu-bridge-manager')
       const hasFeishuBinding = feishuBridgeManager.hasSessionBinding(sessionId)
+      const autoCompactionTriggerTokens = resolveEffectiveAutoCompactionTriggerTokens({
+        hasFeishuBinding,
+        settings: readPersonalCompactionSettings(),
+      })
       const queryOptions: PiAgentQueryOptions = {
         sessionId,
         prompt: finalPrompt,
@@ -1577,7 +1582,7 @@ export class AgentOrchestrator {
         provider: channel.provider,
         channelId,
         channelName: channel.name,
-        ...(hasFeishuBinding ? { autoCompactionTriggerTokens: 120_000 } : {}),
+        ...(autoCompactionTriggerTokens !== undefined ? { autoCompactionTriggerTokens } : {}),
         proxyUrl,
         runtimeEnv,
         ...(maxTurns != null && { maxTurns }),

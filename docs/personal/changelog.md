@@ -3176,3 +3176,23 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 - **Codex 独立审查与修复（1 轮非阻断，CLI `0.179.0-alpha.5.1`）**：
   - 审查发现 1 条 P0（**采纳并修复**）：自动任务创建协作子 Agent 后，`personal-delegation-wake.ts` 以 `triggeredBy: 'external'` 唤醒带 `sourceAutomationId` 的父会话，仅拦截 `triggeredBy === 'automation' | 'delegation'` 会被该唤醒路径绕过。已升级 `assertAutomationModelChangeAllowed` 与 `assertSessionCanModifyAutomationModel`：同时检查会话元数据 `sourceAutomationId`（非 `user` 主动发言一律拒绝）与 `sourceDelegationId`（始终拒绝），并补齐单元与端到端工具测试。其余改动无阻断项。
 - **验证**：`bun run typecheck` 通过；`env -u PROMA_DEV_DATA_DIR_NAME bun test` 全量 **1633 pass / 0 fail**（192 文件，新增 `automation-model.test.ts` 9 个测试 / 64 assertions）。未验证项：真机安装包启动后的真实 LLM Prompt Cache `cache_read` 命中率与真实对话切换演练（交接安装后实测）。
+
+## 2026-12-20: 全模型上下文窗口修正、全局 400K 自动压缩开关与 subagent-dispatch 工具层门禁
+
+合并原定独立发布的 `fef4b2ab`（旧安装单 `install-request-2026-12-20.md` 已撤回），在同一版本内完成两项底层能力增强：
+
+- **全模型准确上下文窗口与全局 400K 自动压缩上限**：
+  - 实测依据：对本地反重力代理（`gemini-4-neon/carbon/hydrogen-high`、`gemini-helium-high`）与 GPT 渠道（代理别名 `claude-fable-5-dd-*` 及 ChatGPT Codex 订阅 `gpt-6.1-sol`/`gpt-6-luna`/`gpt-6-sol`/`gpt-6-astra`/`gpt-5.6-sol`）做真实二分探测，确认反重力 Gemini 4 / Helium 文本模型精确上限为 `1,048,576`（1M），Codex GPT-5.6 / GPT-6 输入上限为 `920,000`（实测 918,955 通过、922,194 触发 `context_length_exceeded`）。
+  - `packages/shared/src/utils/context-window.ts`：识别 `gemini-4-*` 与 `gemini-helium*` 为 `1_000_000` 并通过 `exclude` 排除 `image`/`imagen`/`nano-banana` 图像 SKU；将 `CODEX_GPT_56_CONTEXT_WINDOW` 与 `CODEX_GPT_6_CONTEXT_WINDOW` 更新为 `920_000`；为 `grok-4.5`/`4.6`/`4.7` 返回 `500_000`。
+  - `packages/shared/src/utils/pi-compaction.ts`：新增并导出 `calculateEffectivePiAutoCompactionThresholdTokens(contextWindow, triggerTokens)`。
+  - `apps/electron/src/main/lib/personal-compaction-settings.ts` & `apps/electron/src/types/personal-compaction.ts`：在 `~/.proma/personal-settings.json` 持久化 `autoCompactionCap400k`（默认 `true`）；读取对损坏文件安全回退默认，写入严格校验原文件并拒绝覆盖损坏配置、原子写回并保留其余键。提供 `resolveEffectiveAutoCompactionTriggerTokens`（飞书 120K 与全局 400K 取较小值，小窗口模型由 `pi-compaction` 自动保留 80% 阈值）。
+  - `agent-orchestrator.ts`、`ipc.ts`、`preload/index.ts`、`GeneralSettings.tsx`、`ContextUsageBadge.tsx`、`web-remote/full-ui/channel-policy.ts`：接入主进程运行时、设置页开关、输入栏进度环实时同步及阈值展示，并开放 Web Remote 只读同步（`personal-compaction:update` 仍对手机端 denied）。
+- **`subagent-dispatch` 工具层写前门禁与硬红线守卫（0 Prompt Cache 损耗）**：
+  - `personal-delegation-checkpoint.ts` & `adapters/pi-agent-adapter.ts` & `adapters/pi-utility-adapter.ts`：主会话启用 `preWriteGate`（默认 `true`）时，在 `edit`/`write` 权限审批与实际写入前检查目标路径；自动豁免空路径、`/memory/`、`/plan/`、`/.context/`、`/Obsidian Vault/`、`/vault/` 及 `.md`/`.txt`/`.csv`/`.log` 等非代码文档；首次修改代码文件若本轮尚未委派或调用 `confirm_self_execution` 则拦截并给出二选一指引，调用 `confirm_self_execution` 或 `delegate_agent(s)` / `t3_watch` / `bash t3 thread start`（成功执行）后放行本轮剩余修改。软提醒默认阈值从 20 次降为 10 次并覆盖无编辑的长工具链。全程不修改 system prompt、不改写 JSONL 历史前缀；诊断日志只记事件名、短会话 ID 与工具名，不写路径或自做理由。
+  - `personal-delegation-policy.ts` & `agent-collaboration-tools.ts`：`delegate_agent` 与 `delegate_agents` 强制显式传入 `channelId`/`modelId`（`requireExplicitModel` 默认 `true`）并按 `blockedModelPatterns`（默认 `['claude-*']`）与 `exemptModelPatterns`（默认 `['claude-fable-5-dd-*']`）拦截停用模型，同时在 `startDelegation` 与批量校验阶段对最终解析出的目标模型复核，防止 `requireExplicitModel: false` 绕过；`wait_for_delegations` 对所有已结束（`completed`/`failed`/`cancelled`/`interrupted`）委派附带非阻塞 `reviewHint` 提醒执行 `codex-code-review`。
+- **Codex 独立审查与处理（CLI `0.179.0-alpha.5.1`，无 P0）**：
+  - 审查报告给出 0×P0、2×P1、1×P2：
+    - 采纳并修复 P1（`requireExplicitModel: false` 且仅传 `channelId` 时，未按目标渠道实际解析模型复核停用规则）：在 `startDelegation` 解析 `effectiveModelId` 后补充二次校验，并在 `delegate_agents` 批量原子校验中按单条解析模型执行校验。
+    - 采纳并修复 P2（`wait_for_delegations` 仅对 `completed` 返回 `reviewHint`，忽略 `failed`/`cancelled`/`interrupted` 可能残留的代码改动）：改为只要存在 `status !== 'running'` 的已结束委派即返回 `reviewHint`。
+    - 记录暂不采纳项 P1（`bash`/`powershell` 与自定义 MCP 写入未纳入写前拦截）：解析任意 Shell 命令是否写代码文件存在极高误拦风险且无稳定语义边界；当前策略为 `edit`/`write` 硬拦截 + 10 次工具调用软提醒兜底覆盖纯 Shell 长链路。
+- **验证**：`bun run typecheck` 6 个 workspace 包全绿；`env -u PROMA_DEV_DATA_DIR_NAME bun test` 全量 **1670 pass / 0 fail**（195 文件，含真实 Pi SDK 隔离进程端到端门禁与 JSONL 前缀零改写断言）。未验证项：真机安装包启动后的真实 LLM Prompt Cache `cache_read` 命中率、400K 真实会话压缩触发与写前门禁实操观察（安装后首日验证）。

@@ -44,6 +44,11 @@ import { listAvailableDelegationChannels, resolveDelegationChannelSelection } fr
 import { listChannels } from './channel-manager'
 import { serializePiToolResultPayload } from './adapters/pi-tool-result-json'
 import { markPersonalDelegationRestarted, markPersonalDelegationsConsumed, notifyPersonalDelegationFinished } from './personal-delegation-wake'
+import {
+  DELEGATION_REVIEW_HINT,
+  assertPersonalDelegationBatchAllowed,
+  assertPersonalDelegationModelAllowed,
+} from './personal-delegation-policy'
 
 interface CollaborationToolContext {
   sessionId: string
@@ -727,6 +732,11 @@ function startDelegation(
   const target = resolveDelegationTarget(ctx, args)
   const effectiveChannelId = target.channelId
   const effectiveModelId = target.modelId
+  assertPersonalDelegationModelAllowed({
+    channelId: args.channelId,
+    modelId: args.modelId,
+    fallbackModelId: effectiveModelId ?? ctx.modelId,
+  })
 
   const { completion, resolveCompletion } = createDelegationCompletion()
 
@@ -891,6 +901,11 @@ export function buildPiCollaborationTools(
         const args = params as DelegateAgentArgs
         const result = piDelegateAgentCalls.getOrCreate(ctx.sessionId, toolCallId, () => {
           const parent = assertCanCreateDelegation(ctx)
+          assertPersonalDelegationModelAllowed({
+            channelId: args.channelId,
+            modelId: args.modelId,
+            fallbackModelId: ctx.modelId,
+          })
           const created = startDelegation(ctx, parent, args)
           return {
             delegationId: created.record.delegationId,
@@ -922,8 +937,26 @@ export function buildPiCollaborationTools(
         const args = params as { sharedContext?: string; items: DelegateAgentArgs[] }
         const batch = piDelegateAgentsCalls.getOrCreate(ctx.sessionId, toolCallId, () => {
           const parent = assertCanCreateDelegation(ctx, args.items.length)
-          // thinkingLevel 是整批的结构性输入；必须先完整校验，避免后续非法项导致前置子会话已创建。
+          // thinkingLevel 与个人委派模型策略都是整批的结构性输入；必须先完整校验，避免后续非法项导致前置子会话已创建。
           args.items.forEach((item) => assertThinkingLevel(item.thinkingLevel))
+          assertPersonalDelegationBatchAllowed(
+            args.items.map((item) => {
+              let resolvedModelId = item.modelId
+              if (!resolvedModelId?.trim()) {
+                try {
+                  resolvedModelId = resolveDelegationTarget(ctx, item).modelId
+                } catch {
+                  // 渠道无效时交由后续单条 startDelegation 报告明确错误
+                }
+              }
+              return {
+                channelId: item.channelId,
+                modelId: item.modelId,
+                fallbackModelId: resolvedModelId ?? ctx.modelId,
+              }
+            }),
+            ctx.modelId,
+          )
           const created: PiDelegationToolResult[] = []
           const failures: Array<{ index: number; title?: string; error: string }> = []
           args.items.forEach((item, index) => {
@@ -1009,12 +1042,14 @@ export function buildPiCollaborationTools(
           : 'completed'
         const allDelegations = [...liveRecords.map(getDelegationSummary), ...settled]
         markPersonalDelegationsConsumed(allDelegations.filter((item) => item.status !== 'running').map((item) => String(item.delegationId)))
+        const hasSettled = allDelegations.some((item) => item.status !== 'running')
         return piJsonResult({
           status: waitResult,
           mode,
           completedCount: allDelegations.filter((item) => item.status !== 'running').length,
           runningCount: allDelegations.filter((item) => item.status === 'running').length,
           delegations: allDelegations,
+          ...(hasSettled ? { reviewHint: DELEGATION_REVIEW_HINT } : {}),
         })
       },
     }),

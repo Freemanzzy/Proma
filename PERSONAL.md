@@ -10,6 +10,10 @@
 
 ## 与上游的差异
 
+- 全模型准确上下文窗口与全局 400K 自动压缩上限（2026-12-20，功能分支）：基于真实渠道二分探测结果，在 `packages/shared/src/utils/context-window.ts` 将反重力 Gemini 4 / Helium 文本模型（排除图像/`nano-banana`）识别为 `1,000,000`、Codex GPT-5.6 / GPT-6 输入上限更新为 `920,000`（原 `372,000`）、Grok 4.5–4.7 统一为 `500,000`；在 `~/.proma/personal-settings.json` 持久化 `autoCompactionCap400k`（默认开启，损坏配置读取回退、写入拒覆盖），通过 `agent-orchestrator.ts` 对窗口大于 500K 的模型统一在 400K 触发自动压缩（飞书 120K 与小窗模型 80% 仍优先生效）；`GeneralSettings.tsx` 增加设置开关，`ContextUsageBadge.tsx` 实时同步并显示自动压缩阈值，`channel-policy.ts` 允许 Web Remote 只读同步该开关。
+
+- `subagent-dispatch` 工具层写前门禁与委派红线守卫（2026-12-20，功能分支）：在 `personal-delegation-checkpoint.ts`、`personal-delegation-policy.ts`、`pi-agent-adapter.ts` 与 `agent-collaboration-tools.ts` 中实现 0 Prompt Cache 损耗的工具层门禁：主会话首次对代码文件（自动豁免 `.md`/`.txt`/Vault/`plan/`/`memory/`/`.context/` 等非代码文件）调用 `edit`/`write` 前，必须先委派或调用 `confirm_self_execution` 显式声明自做理由；软提醒阈值从 20 次降为 10 次并覆盖无编辑的长工具链；`delegate_agent`/`delegate_agents` 强制显式传入 `channelId`/`modelId` 并拦截已停用的纯 `claude-*` 模型（默认豁免 `claude-fable-5-dd-*` 等 GPT/DeepSeek 别名），同时在 `startDelegation` 与批量校验阶段按最终解析模型复核防止 `requireExplicitModel: false` 绕过；`wait_for_delegations` 对所有已结束（含失败/取消/中断）委派返回非阻塞 `codex-code-review` 提示。日志脱敏仅记录事件名、短会话 ID 与工具名，不写路径或理由。
+
 - 定时任务对话切换模型（2026-12-20，功能分支）：新增 `adapters/automation-model.ts`，为 `mcp__automation__` 扩展 `list_models`、`batch_update_models`，并在 `list_automations`/`get_automation` 补充 `channelName`/`modelName`/`channelAvailable`/`modelAvailable`，支持 `create_automation`/`update_automation` 指定并校验渠道与模型（禁止定时任务自动执行与协作子 Agent 修改模型）；模型变化时清空 `lastSessionId` 且调度器核对旧会话模型一致性，防止 `daily`/`reuse` 复用旧模型会话；同步更新内嵌 `automation` Skill（`1.0.15`）。无持久化格式或前端改动，详见 changelog 同日记录。
 
 - T3 OAuth 自动续约与启动降噪（2026-12-18，功能分支）：首次手动授权后，default:t3 在启动/每 12 小时且距到期不足 3 天时，以本机 pairing + PKCE 自动续约 Supervised 的 read/operate；Stop 401/过期可续约并重试一次，合计限时 30 秒，不阻塞 Stop。正常既有回环 HTTP `/mcp` 条目不再 WARN；异常配置仍保守拒绝。开关、失败回退与安全边界见 [`t3-watch.md`](./docs/personal/t3-watch.md)。

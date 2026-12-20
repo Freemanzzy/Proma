@@ -76,6 +76,7 @@ export function GeneralSettings(): React.ReactElement {
   const [archiveAfterDays, setArchiveAfterDays] = React.useState<number>(7)
   /** Git/PR 推广标识：默认开启 */
   const [gitAttributionEnabled, setGitAttributionEnabled] = React.useState(true)
+  const [autoCompactionCap400k, setAutoCompactionCap400k] = React.useState(true)
   const fileInputRef = React.useRef<HTMLInputElement>(null)
 
   // 加载归档天数与 Git/PR 标识设置
@@ -83,6 +84,14 @@ export function GeneralSettings(): React.ReactElement {
     window.electronAPI.getSettings().then((settings) => {
       setArchiveAfterDays(settings.archiveAfterDays ?? 7)
       setGitAttributionEnabled(settings.gitAttributionEnabled ?? true)
+    }).catch(console.error)
+  }, [])
+
+  React.useEffect(() => {
+    const getSettings = window.electronAPI?.getPersonalCompactionSettings
+    if (!getSettings) return
+    getSettings().then((settings) => {
+      setAutoCompactionCap400k(settings.autoCompactionCap400k)
     }).catch(console.error)
   }, [])
 
@@ -106,6 +115,21 @@ export function GeneralSettings(): React.ReactElement {
     } catch (error) {
       console.error('[通用设置] 更新 Git/PR 标识失败:', error)
       setGitAttributionEnabled(!checked)
+    }
+  }
+
+  /** 更新全局自动压缩上限；失败时回滚，避免界面和持久化设置不一致。 */
+  const handleAutoCompactionCapChange = async (checked: boolean): Promise<void> => {
+    const previous = autoCompactionCap400k
+    setAutoCompactionCap400k(checked)
+    try {
+      const updateSettings = window.electronAPI?.updatePersonalCompactionSettings
+      if (!updateSettings) throw new Error('个人压缩设置 API 不可用')
+      const saved = await updateSettings({ autoCompactionCap400k: checked })
+      setAutoCompactionCap400k(saved.autoCompactionCap400k)
+    } catch (error) {
+      console.error('[通用设置] 更新全局自动压缩上限失败:', error)
+      setAutoCompactionCap400k(previous)
     }
   }
 
@@ -376,6 +400,12 @@ export function GeneralSettings(): React.ReactElement {
               setRichTextRenderingEnabled(checked)
               updateRichTextRenderingEnabled(checked)
             }}
+          />
+          <SettingsToggle
+            label="全局自动压缩上限 400K"
+            description="开启后，窗口大于 500K 的模型（Gemini、GPT、DeepSeek、GLM、Claude 等）会在 400K tokens 触发自动压缩；关闭后恢复各模型默认 80% 阈值。飞书 120K 与小窗口模型不受影响。"
+            checked={autoCompactionCap400k}
+            onCheckedChange={(checked) => { void handleAutoCompactionCapChange(checked) }}
           />
           <SettingsToggle
             label="会话悬浮预览"

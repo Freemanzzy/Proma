@@ -19,7 +19,7 @@ import { preventHoverPopoverFocusRestore } from '@/components/ai-elements/input-
 import { agentSessionViewStreamStateAtomFamily } from '@/atoms/agent-atoms'
 import { cn } from '@/lib/utils'
 import {
-  calculatePiAutoCompactionThresholdTokens,
+  calculateEffectivePiAutoCompactionThresholdTokens,
   type ChannelPlanQuotaWindow,
   type ProviderType,
 } from '@proma/shared'
@@ -186,6 +186,25 @@ export function ContextUsageBadge({
     ? sessionStreamState.isCompacting === true
     : isCompacting === true
 
+  const [autoCompactionCap400k, setAutoCompactionCap400k] = React.useState(true)
+  React.useEffect(() => {
+    let active = true
+    const api = window.electronAPI
+    const getSettings = api?.getPersonalCompactionSettings
+    if (getSettings) {
+      void getSettings().then((settings) => {
+        if (active) setAutoCompactionCap400k(settings.autoCompactionCap400k)
+      }).catch(() => {})
+    }
+    const unsubscribe = api?.onPersonalCompactionSettingsChanged?.((settings) => {
+      if (active) setAutoCompactionCap400k(settings.autoCompactionCap400k)
+    })
+    return () => {
+      active = false
+      unsubscribe?.()
+    }
+  }, [])
+
   // 保留最近一次有效的 token 值，避免切换会话时闪烁消失
   const stableRef = React.useRef<{
     inputTokens: number
@@ -311,7 +330,7 @@ export function ContextUsageBadge({
 
   // 警告阈值：Pi 在自动压缩阈值的 80% 时预警。
   const compactThreshold = displayWindow
-    ? calculatePiAutoCompactionThresholdTokens(displayWindow)
+    ? calculateEffectivePiAutoCompactionThresholdTokens(displayWindow, autoCompactionCap400k ? 400_000 : undefined)
     : undefined
   const tokensForRatio = displayTokens ?? 0
   const isWarning = compactThreshold
@@ -402,6 +421,12 @@ export function ContextUsageBadge({
               ) : null}
             </>
           )}
+          {compactThreshold != null && !persistedStale ? (
+            <DetailRow
+              label="自动压缩"
+              value={autoCompactionCap400k && compactThreshold === 400_000 ? '400K' : formatTokens(compactThreshold)}
+            />
+          ) : null}
 
           {shouldShowPlanQuota ? (
             <>

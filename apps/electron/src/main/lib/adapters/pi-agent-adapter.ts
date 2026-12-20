@@ -38,7 +38,14 @@ import {
 } from '@proma/shared'
 import type { CanUseToolOptions, PermissionResult } from '../agent-permission-service'
 import { isPromptTooLongError } from '../agent-error-utils'
-import { installPersonalDelegationCheckpoint, type DelegationCheckpointSettings, type DelegationCheckpointDiagnosticEvent } from '../personal-delegation-checkpoint'
+import {
+  CONFIRM_SELF_EXECUTION_TOOL_NAME,
+  createPersonalDelegationGateController,
+  installPersonalDelegationCheckpoint,
+  type DelegationCheckpointDiagnosticEvent,
+  type DelegationCheckpointSettings,
+  type PersonalDelegationGateController,
+} from '../personal-delegation-checkpoint'
 
 import type {
   AgentSession,
@@ -125,7 +132,7 @@ export interface PiAgentQueryOptions extends AgentQueryInput {
   /** Internal utility-to-main, event-only diagnostics; never contains prompt content or paths. */
   onDiagnosticEvent?: (event: 'image-budget' | 'provider-request' | DelegationCheckpointDiagnosticEvent, fields: Record<string, string | number | boolean>) => void
   /** Main-process scope authorization and per-request personal settings snapshot. */
-  delegationCheckpoint?: DelegationCheckpointSettings
+  delegationCheckpoint?: Partial<DelegationCheckpointSettings>
   channelName?: string
   maxTurns?: number
   autoCompactionTriggerTokens?: number
@@ -1288,12 +1295,67 @@ function createPromaPowerShellToolOptions(runtimeEnv: AgentRuntimeEnv | undefine
   }
 }
 
+function wrapToolWithDelegationGate<TParams extends TSchema, TDetails, TState>(
+  definition: ToolDefinition<TParams, TDetails, TState>,
+  gateController: PersonalDelegationGateController | undefined,
+): ToolDefinition<TParams, TDetails, TState> {
+  if (!gateController || (definition.name !== 'edit' && definition.name !== 'write')) {
+    return definition
+  }
+  return {
+    ...definition,
+    async execute(toolCallId, params, signal, onUpdate, ctx): Promise<AgentToolResult<TDetails>> {
+      const check = gateController.checkBeforeWrite(definition.name, params)
+      if (!check.allowed) {
+        throw new Error(check.message)
+      }
+      return definition.execute(
+        toolCallId,
+        params,
+        signal,
+        onUpdate as AgentToolUpdateCallback<TDetails> | undefined,
+        ctx,
+      ) as Promise<AgentToolResult<TDetails>>
+    },
+  }
+}
+
+function buildConfirmSelfExecutionTool(
+  sdk: PiSdk,
+  gateController: PersonalDelegationGateController,
+): ToolDefinition {
+  const definition = sdk.defineTool({
+    name: CONFIRM_SELF_EXECUTION_TOOL_NAME,
+    label: '确认主 Agent 直接修改代码',
+    description: '在主 Agent 按 Skill subagent-dispatch 判断确需自行直接修改代码（而非委派子 Agent）时调用，用于放行本轮后续代码写入。',
+    parameters: Type.Object({
+      reason: Type.String({
+        minLength: 4,
+        maxLength: 300,
+        description: '决定由主 Agent 直接修改代码而非委派子 Agent 的具体理由（如单文件小改、强依赖当前上下文、用户实时等待）',
+      }),
+      scope: Type.Optional(Type.String({
+        maxLength: 200,
+        description: '计划直接修改的文件或范围简述',
+      })),
+    }),
+    async execute() {
+      return createJsonToolResult(gateController.confirmSelfExecution())
+    },
+  })
+  return {
+    ...(definition as unknown as ToolDefinition),
+    executionMode: 'sequential' as const,
+  }
+}
+
 function buildBuiltinToolDefinitions(
   sdk: PiSdk,
   cwd: string,
   canUseTool: PiAgentQueryOptions['canUseTool'],
   runtimeEnv: AgentRuntimeEnv | undefined,
   confined = false,
+  delegationGate?: PersonalDelegationGateController,
 ): ToolDefinition[] {
   const shellTool = selectPiBuiltinShellTool(process.platform, runtimeEnv)
   const definitions = [
@@ -1311,8 +1373,13 @@ function buildBuiltinToolDefinitions(
     sdk.createLsToolDefinition(cwd),
   ] as unknown as ToolDefinition[]
 
-  return definitions.map((tool) =>
-    wrapToolWithPermission(tool as unknown as ToolDefinition<TSchema, unknown, unknown>, { canUseTool }) as ToolDefinition)
+  return definitions.map((tool) => {
+    const permissionWrapped = wrapToolWithPermission(
+      tool as unknown as ToolDefinition<TSchema, unknown, unknown>,
+      { canUseTool },
+    )
+    return wrapToolWithDelegationGate(permissionWrapped, delegationGate) as ToolDefinition
+  })
 }
 
 function appendWindowsBaseModeInstruction(systemPrompt: string, runtimeEnv: AgentRuntimeEnv | undefined): string {
@@ -1466,6 +1533,14 @@ export class PiAgentAdapter implements AgentProviderAdapter {
       let pendingTerminalResult: SDKMessage | undefined
       /** 当前压缩是否紧随一个成功完成的主 Agent turn。 */
       let completedAgentTurnPendingCompaction = false
+      const delegationGate = !input.confined
+        ? createPersonalDelegationGateController({
+            sessionId: input.sessionId,
+            settings: input.delegationCheckpoint,
+            tools: input.customTools,
+            onDiagnosticEvent: input.onDiagnosticEvent,
+          })
+        : undefined
       const customTools = [
         buildCurrentSessionCompactionTool(
           sdk,
@@ -1478,9 +1553,11 @@ export class PiAgentAdapter implements AgentProviderAdapter {
           input.canUseTool,
           input.runtimeEnv,
           input.confined,
+          delegationGate,
         ),
         ...buildPromaProductToolDefinitions(sdk, input.canUseTool),
         ...wrapCustomToolDefinitions(input.customTools, input.canUseTool),
+        ...(delegationGate ? [buildConfirmSelfExecutionTool(sdk, delegationGate)] : []),
       ].filter((tool) => !input.confined || isConfinedToolNameAllowed(tool.name))
 
       const settingsManager = sdk.SettingsManager.inMemory({
@@ -1686,7 +1763,9 @@ export class PiAgentAdapter implements AgentProviderAdapter {
       installRuntimeGuardHooks(session, runtimeGuard)
       installCurrentSessionCompactionHooks(session)
       unsubscribeCheckpoint = installPersonalDelegationCheckpoint(session.agent, {
-        sessionId: input.sessionId, settings: input.delegationCheckpoint,
+        sessionId: input.sessionId,
+        settings: input.delegationCheckpoint,
+        gateController: delegationGate,
         onDiagnosticEvent: input.onDiagnosticEvent,
       })
       active.session = session
