@@ -3196,3 +3196,11 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
     - 采纳并修复 P2（`wait_for_delegations` 仅对 `completed` 返回 `reviewHint`，忽略 `failed`/`cancelled`/`interrupted` 可能残留的代码改动）：改为只要存在 `status !== 'running'` 的已结束委派即返回 `reviewHint`。
     - 记录暂不采纳项 P1（`bash`/`powershell` 与自定义 MCP 写入未纳入写前拦截）：解析任意 Shell 命令是否写代码文件存在极高误拦风险且无稳定语义边界；当前策略为 `edit`/`write` 硬拦截 + 10 次工具调用软提醒兜底覆盖纯 Shell 长链路。
 - **验证**：`bun run typecheck` 6 个 workspace 包全绿；`env -u PROMA_DEV_DATA_DIR_NAME bun test` 全量 **1670 pass / 0 fail**（195 文件，含真实 Pi SDK 隔离进程端到端门禁与 JSONL 前缀零改写断言）。未验证项：真机安装包启动后的真实 LLM Prompt Cache `cache_read` 命中率、400K 真实会话压缩触发与写前门禁实操观察（安装后首日验证）。
+
+## 2026-12-20: 安装 3575f5d6（Codex）
+
+- 安装申请：`handoff/install-request-2026-12-20-2.md`；安装结果：`handoff/install-result-2026-12-20-2.md`。
+- 装前复核：`personal` HEAD、`origin/personal` 与包内 marker 均为 `3575f5d60bb74f555f908077f86823579a171a92`；`codesign --verify --deep --strict` 通过，身份为 `Proma Personal Code Signing`，无 `app-update.yml`。
+- 备份：`automations.json` 与 `personal-settings.json` 分别写入 `*.bak-20261220-2`，源文件与备份 SHA-256 一致。安装脚本 `EXIT=0`；更新前快照 `BACKUP VERIFY PASS`（901,218 条目，missing/extra/mismatched 均为 0）并 `SNAPSHOT MATCH`。
+- 装后：marker 为目标 commit；启动日志出现 `personal main process started`、正式 `.proma` 配置、Web Remote 17888 与 scheduler-start；启动后 `[FATAL]`/`[ERROR]` 为 0。自动任务 53 个、唯一 ID 53 个、31 个带 `lastSessionId`，`workspaceRouting.enabled=true`，配置哈希与装前一致；仅保留 17888 监听，无 CDP 端口。
+- `cool.proma.ops-dashboard` 暂停/恢复各一次且成对；常驻 `com.noir.assistant` 未暂停。旧备份完成外置盘校验后按既有授权归档，本机旧副本删除；用户仍需在装后首日验收 Prompt Cache、400K 压缩、写前门禁与定时任务换模实操。
