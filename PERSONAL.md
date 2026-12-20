@@ -5,7 +5,7 @@
 ### 基线
 - 上游：`proma-ai/Proma`；个人 Fork：`Freemanzzy/Proma`。
 - 基线正式 tag：`v0.19.58`（`f20943edd047ecdc929df67de9412d6e58cd4312`）；应用 version 始终等于所跟随的官方 tag。Electron 原则上跟随官方 tag，**例外（用户 2026-11-14 决定）**：官方大概率不再更新，个人版可在**当前 Electron 大版本内**自行升级补丁版以获得 Chromium/V8/Node 安全修复（当前 `43.8.13`，内置 Node 24.22.3，官方 v0.19.58 为 `43.2.0`）；跨大版本升级须单独立项、经用户批准。周检 Automation（`07439dfd`）第 10 步监测补丁版与内置 Node。
-- 当前主线：`personal`；正式安装版 `76cad12c`（2026-10-01）。已验证未发布的分支见 [`docs/personal/backlog.md`](./docs/personal/backlog.md)。
+- 当前主线：`personal`；正式安装版 `3575f5d6`（2026-12-20，安装结果见 `handoff/install-result-2026-12-20-2.md`）。已验证未发布的分支见 [`docs/personal/backlog.md`](./docs/personal/backlog.md)。
 - 最新已验证基线：2026-10-01 `personal` 全量 `bun test` 676 pass / 0 fail（打包日志）；待合入分支 `fix/mobile-dedupe-20261001` 为 678 pass / 0 fail。
 
 ## 与上游的差异
