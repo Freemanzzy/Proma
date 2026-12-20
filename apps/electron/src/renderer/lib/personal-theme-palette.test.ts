@@ -47,6 +47,20 @@ describe('applyThemePaletteToDOM', () => {
     expect([...classes]).toEqual(['palette-nier-automata'])
   })
 
+  test.each([
+    ['nord', 'github-light-high-contrast', 'github-dark'],
+    ['tokyo-night', 'github-light-high-contrast', 'github-dark'],
+    ['swiss-ink', 'github-light-high-contrast', 'github-dark'],
+  ])('%s：浅/深模式都应用 DOM 标记与代码主题', (id, lightTheme, darkTheme) => {
+    const { root, classes, attributes } = fakeRoot()
+    applyThemePaletteToDOM(id, false, root)
+    expect(classes.has(`palette-${id}`)).toBe(true)
+    expect(attributes.get('data-theme-palette')).toBe(id)
+    expect(attributes.get('data-code-theme')).toBe(lightTheme)
+    applyThemePaletteToDOM(id, true, root)
+    expect(attributes.get('data-code-theme')).toBe(darkTheme)
+  })
+
   test('幂等：重复应用同一状态不产生写入', () => {
     const { root, writes } = fakeRoot()
     applyThemePaletteToDOM('nier-automata', false, root)

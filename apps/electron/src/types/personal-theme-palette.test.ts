@@ -27,6 +27,20 @@ describe('配色设置归一化', () => {
     expect(JSON.stringify({ a: 1, ...personalThemePaletteSetting('bogus') })).toBe('{"a":1}')
   })
 
+  test('注册表包含三套新增配色及其元数据', () => {
+    const palettes = listPersonalThemePalettes()
+    expect(palettes.map((palette) => palette.id)).toEqual(['nier-automata', 'nord', 'swiss-ink', 'tokyo-night'])
+    expect(findPersonalThemePalette('nord')).toMatchObject({ id: 'nord', name: 'Nord', appearance: 'dark' })
+    expect(findPersonalThemePalette('tokyo-night')).toMatchObject({ id: 'tokyo-night', name: 'Tokyo Night', appearance: 'dark' })
+    expect(findPersonalThemePalette('swiss-ink')).toMatchObject({ id: 'swiss-ink', name: 'Swiss Ink', appearance: 'light' })
+    for (const palette of palettes) {
+      expect(palette.light.codeTheme).toBe('github-light-high-contrast')
+      expect(palette.dark.codeTheme).toBe('github-dark')
+      expect(palette.light.terminal.background).toMatch(/^#[0-9a-f]{6}$/)
+      expect(palette.dark.terminal.background).toMatch(/^#[0-9a-f]{6}$/)
+    }
+  })
+
   test('注册表 id 都是安全 slug，且不含 default', () => {
     for (const palette of listPersonalThemePalettes()) {
       expect(palette.id).toMatch(/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/)
