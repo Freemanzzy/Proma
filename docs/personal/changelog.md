@@ -3268,3 +3268,11 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
   - 处理：**3 条均核实成立，按 1 轮非阻断口径暂缓修复**（当前单账号单系统代理、预热失败自动回退动态兜底且不影响标题实际正文代理、同进程仅首次缓存为空时触发），统一记入 `docs/personal/backlog.md` #32 后续优化。
 - **同步文档**：更新 `docs/personal/changelog.md`、`docs/personal/backlog.md`（新增 #32）。
 - **验证**：`bun run typecheck` 6 个 workspace 全绿；`adapters/` 与渠道相关定向测试 93 pass / 0 fail；本机真实凭据只读实测 `fetchCodexRemoteModels` 返回 9 个可见模型，独立清空缓存后 `buildCodexModel` 解析 `gpt-6.3-astra` / `gpt-6.2-astra` / `gpt-6.2-sol` / `gpt-6.1-terra` 均返回准确能力元数据；打包前全量单测见对应安装申请。未验证项：安装重启正式 Proma 后，在 UI 模型选择器中确认新模型列表刷新且发消息完成真实对话。
+
+## 2026-12-22: 安装 7b32e5bc 未完成并安全回滚
+
+- 安装申请：`handoff/install-request-2026-12-22.md`；结果：`handoff/install-result-2026-12-22.md`。
+- 安装前复核通过：`personal` HEAD、`origin/personal` 与构建 marker 一致，签名为 `Proma Personal Code Signing`，无 `app-update.yml`，`app.asar` 含 Codex 模型目录修复符号。
+- 首次执行因常驻作业写入数据目录导致备份校验不一致而退出 `1`。用户同意重跑后，第二次备份校验通过（913,537 条目，缺失/多余/不匹配均为 0），但安装期间应用被使用，装后会话快照从 2607 增至 2608，脚本退出 `4` 并回滚旧版。
+- `cool.proma.ops-dashboard` 的暂停与恢复成对完成，常驻 `com.noir.assistant` 未暂停。失败包和备份均保留，当前安装 marker 恢复为 `5c5fd24e`。FIFO 实机验收按未获明确同意继续跳过。
+- 这次安装没有完成新版装后健康检查，不能据此确认 Codex 刷新告警或新版日志状态。回滚后旧包启动还出现 `kLSNoExecutableErr`，需另行诊断。
