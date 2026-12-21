@@ -546,6 +546,72 @@ export function listChannels(): Channel[] {
   return config.channels
 }
 
+/** 同一 Codex 渠道的目录刷新去重；失败不会影响普通 listChannels。 */
+const inflightCodexModelRefresh = new Map<string, Promise<boolean>>()
+
+/** 刷新一个 Codex 渠道的远端模型；仅远端成功时才写回配置。 */
+export async function refreshCodexChannelModels(channelId: string): Promise<boolean> {
+  const existing = inflightCodexModelRefresh.get(channelId)
+  if (existing) return existing
+
+  const refreshPromise = (async (): Promise<boolean> => {
+    try {
+      const channel = getChannelById(channelId)
+      if (!channel || channel.provider !== 'openai-codex') return false
+      const credentials = await resolveCodexOAuthCredentials(channelId)
+      const proxyUrl = await getEffectiveProxyUrl()
+      const fetchedModels = await listCodexModels(credentials, undefined, {
+        proxyUrl,
+        clientVersion: pkg.version,
+        remoteOnly: true,
+      })
+      const latest = getChannelById(channelId)
+      if (!latest || latest.provider !== 'openai-codex') return false
+      const previousFetched = new Map(
+        latest.models
+          .filter((model) => model.source === 'fetched')
+          .map((model) => [model.id, model]),
+      )
+      const preservedModels = latest.models.filter((model) => model.source !== 'fetched')
+      const preservedIds = new Set(preservedModels.map((model) => model.id))
+      const remoteModels: ChannelModel[] = fetchedModels
+        .filter((model) => !preservedIds.has(model.id))
+        .map((model) => ({
+          id: model.id,
+          name: model.name,
+          enabled: previousFetched.get(model.id)?.enabled ?? true,
+          source: 'fetched' as const,
+        }))
+      updateChannel(channelId, { models: [...preservedModels, ...remoteModels] })
+      return true
+    } catch {
+      // 不输出凭据、响应体或可能包含敏感 URL 的异常文本。
+      console.warn(`[渠道管理] Codex 模型刷新失败，保留现有模型: ${channelId}`)
+      return false
+    } finally {
+      inflightCodexModelRefresh.delete(channelId)
+    }
+  })()
+
+  inflightCodexModelRefresh.set(channelId, refreshPromise)
+  return refreshPromise
+}
+
+/** IPC 渠道列表专用：best-effort 刷新已启用 Codex 渠道后返回最新配置。 */
+export async function listChannelsFresh(): Promise<Channel[]> {
+  const channels = listChannels()
+  const refreshes = channels
+    .filter((channel) => channel.enabled && channel.provider === 'openai-codex')
+    .map((channel) => refreshCodexChannelModels(channel.id))
+  // 模型目录是增强项，不能让启动或打开模型选择器在网络故障时卡满请求超时。
+  // 超时后返回旧配置，未完成的刷新仍可在后台成功写回，下次列表请求即可看到。
+  await Promise.race([
+    Promise.allSettled(refreshes),
+    new Promise<void>((resolve) => setTimeout(resolve, 3_000)),
+  ])
+  return listChannels()
+}
+
 /**
  * 按 ID 获取渠道
  *
@@ -1906,7 +1972,10 @@ export async function fetchModels(input: FetchModelsInput): Promise<FetchModelsR
         if (provider === 'openai-codex') {
           const credentials = parseCodexCredentials(input.apiKey)
           if (!credentials) throw new Error('ChatGPT 登录凭据无效或缺失，请重新登录')
-          const codexModels = await listCodexModels(credentials)
+          const codexModels = await listCodexModels(credentials, undefined, {
+            proxyUrl,
+            clientVersion: pkg.version,
+          })
           return {
             success: true,
             message: `已加载 ${codexModels.length} 个 ChatGPT (Codex) 模型`,

@@ -180,6 +180,7 @@ import {
 import { registerUpdaterIpc } from './lib/updater/updater-ipc'
 import {
   listChannels,
+  listChannelsFresh,
   createChannel,
   updateChannel,
   deleteChannel,
@@ -1760,7 +1761,7 @@ export function registerIpcHandlers(): void {
   ipcMain.handle(
     CHANNEL_IPC_CHANNELS.LIST,
     async (): Promise<Channel[]> => {
-      return listChannels()
+      return listChannelsFresh()
     }
   )
 

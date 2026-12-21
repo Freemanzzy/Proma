@@ -3210,3 +3210,11 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 - 新增 `nord`、`tokyo-night`、`swiss-ink` 三份 v1 配色 JSON，均提供浅色与深色 40 个必填 token，并补齐可选元数据 token；不修改 `nier-automata.json`，不扩展 ANSI schema。
 - 重新生成并提交 `personal-palettes.generated.css` 与 `personal-theme-palettes.generated.ts`；生成器无新增配色的 sRGB 裁剪提示，`--check` 一致性通过。
 - 三套配色对比度报告中，应用消费的正文、按钮、错误文字、Tooltip 次要文字、代码、查找高亮、终端前景/选区均 ≥4.5:1；新增归一化、DOM 应用、终端/代码元数据与产物一致性断言。
+
+## 2026-12-21: ChatGPT/Codex 模型目录实时同步
+
+- `pi-model-registry.ts` 新增 ChatGPT 官方 `GET /backend-api/codex/models?client_version=...` 目录读取：使用当前 OAuth access token、账号标识与 Proma user-agent，请求只读且不记录 token 或远端响应。
+- 远端目录按 `visibility`、`supported_in_api`、模型 ID 去重，并映射为可发送的 Pi Codex 模型；保留必要的本地模型作为断网兼容 fallback，远端失败不清空现有列表。
+- 渠道管理新增 best-effort 刷新：启动加载/打开模型选择器对应的渠道列表 IPC/模型获取路径会刷新已启用的 Codex 渠道；同一渠道 single-flight，普通列表最多等待 3 秒，网络异常时返回旧配置。
+- 刷新时保留用户手动添加模型及已有模型的启用/禁用状态；新增单测覆盖远端目录过滤、字段映射、失败回退、去重与敏感凭据不泄露。
+- 验证与发布：与 2026-12-20 的 Nord、Tokyo Night、Swiss Ink 配色批次合并为一次打包申请；安装前仍需在正式 Proma 上完成 Codex 实时刷新与三套配色的目视验收。

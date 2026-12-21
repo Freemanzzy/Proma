@@ -35,6 +35,7 @@ import {
 import type { Api, KnownProvider, Model } from '@earendil-works/pi-ai/compat'
 import type { PiAgentQueryOptions } from './pi-agent-adapter'
 import { rememberXaiOAuthCredentials, refreshXaiOAuthCredentialsSerial } from '../xai-oauth-credentials'
+import { getFetchFn } from '../proxy-fetch'
 import { supportsPiDeveloperRole } from './pi-provider-compat'
 
 type PiSdk = typeof import('@earendil-works/pi-coding-agent')
@@ -64,7 +65,39 @@ const GLM_53_FAMILY_MAX_TOKENS = 131_072
 /** MiMo-V2.6 系列（pro / flash / pro-ultraspeed）官方最大输出均为 128K。 */
 const MIMO_V26_FAMILY_MAX_TOKENS = 128_000
 const CODEX_BASE_URL = 'https://chatgpt.com/backend-api'
+const CODEX_MODELS_URL = `${CODEX_BASE_URL}/codex/models`
 const CODEX_MAX_TOKENS = 128_000
+const CODEX_REMOTE_TIMEOUT_MS = 15_000
+const CODEX_CLIENT_VERSION = '0.87.1'
+
+type CodexRemoteInputModality = 'text' | 'image' | 'audio'
+type CodexRemoteReasoningLevel = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+
+
+export interface CodexRemoteModel {
+  slug: string
+  display_name?: string
+  visibility?: string
+  supported_in_api?: boolean
+  context_window?: number
+  max_context_window?: number
+  input_modalities?: string[]
+  supported_reasoning_levels?: unknown[]
+}
+
+type CodexFetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+
+export interface CodexRemoteCatalogOptions {
+  proxyUrl?: string
+  clientVersion?: string
+  fetchFn?: CodexFetch
+  timeoutMs?: number
+}
+
+export interface CodexModelListOptions extends CodexRemoteCatalogOptions {
+  /** 仅接受远端成功结果；用于渠道持久化刷新，避免网络失败覆盖旧列表。 */
+  remoteOnly?: boolean
+}
 /** 已从 ChatGPT Codex 订阅下线、不得再展示或运行的模型。 */
 const UNSUPPORTED_CODEX_MODEL_IDS = new Set([
   'gpt-5.3-codex-spark',
@@ -840,8 +873,17 @@ function mergeCodexModels(
   models: readonly PiCatalogModel[],
   fallbackIds?: ReadonlySet<string>,
 ): PiCatalogModel[] {
-  const merged = models.map((model) => ({ ...model }))
-  const indexById = new Map(merged.map((model, index) => [model.id, index]))
+  const merged: PiCatalogModel[] = []
+  const indexById = new Map<string, number>()
+  for (const model of models) {
+    const existingIndex = indexById.get(model.id)
+    if (existingIndex === undefined) {
+      indexById.set(model.id, merged.length)
+      merged.push({ ...model })
+    } else {
+      merged[existingIndex] = { ...merged[existingIndex]!, ...model }
+    }
+  }
   for (const patch of CODEX_MODEL_PATCHES) {
     const existingIndex = indexById.get(patch.id)
     const existing = existingIndex !== undefined ? merged[existingIndex] : undefined
@@ -874,9 +916,123 @@ function isSupportedCodexModel(model: Pick<PiCatalogModel, 'id'>): boolean {
     && !UNSUPPORTED_CODEX_MODEL_PREFIXES.some((prefix) => modelId === prefix || modelId.startsWith(`${prefix}-`))
 }
 
+let recentRemoteCodexModels: PiCatalogModel[] = []
+
+function isPositiveNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+}
+
+function normalizeCodexRemoteInput(value: string): CodexRemoteInputModality | undefined {
+  if (value === 'text' || value === 'image' || value === 'audio') return value
+  return undefined
+}
+
+function normalizeCodexRemoteReasoningLevel(value: unknown): CodexRemoteReasoningLevel | undefined {
+  const effort = typeof value === 'string'
+    ? value
+    : value && typeof value === 'object' && 'effort' in value
+      ? (value as { effort?: unknown }).effort
+      : undefined
+  if (effort === 'minimal' || effort === 'low' || effort === 'medium'
+    || effort === 'high' || effort === 'xhigh' || effort === 'max') return effort
+  return undefined
+}
+
+function isCodexRemoteModel(value: unknown): value is CodexRemoteModel {
+  if (!value || typeof value !== 'object') return false
+  const model = value as Record<string, unknown>
+  return typeof model.slug === 'string'
+    && (model.display_name === undefined || typeof model.display_name === 'string')
+    && (model.visibility === undefined || typeof model.visibility === 'string')
+    && (model.supported_in_api === undefined || typeof model.supported_in_api === 'boolean')
+    && (model.context_window === undefined || isPositiveNumber(model.context_window))
+    && (model.max_context_window === undefined || isPositiveNumber(model.max_context_window))
+    && (model.input_modalities === undefined || Array.isArray(model.input_modalities))
+    && (model.supported_reasoning_levels === undefined || Array.isArray(model.supported_reasoning_levels))
+}
+
+/** 将 Codex 官方最小目录项转换为 Pi 可发送的 openai-codex-responses 模型。 */
+export function remoteCodexModelToPiModel(remote: CodexRemoteModel): PiCatalogModel {
+  const id = remote.slug.trim()
+  const inputModalities = (remote.input_modalities ?? ['text'])
+    .filter((value): value is CodexRemoteInputModality => typeof value === 'string')
+    .map(normalizeCodexRemoteInput)
+    .filter((value): value is CodexRemoteInputModality => value !== undefined)
+  const input = (inputModalities.length > 0 ? inputModalities : ['text']) as PiCatalogModel['input']
+  const reasoningLevels = (remote.supported_reasoning_levels ?? [])
+    .map(normalizeCodexRemoteReasoningLevel)
+    .filter((value): value is CodexRemoteReasoningLevel => value !== undefined)
+  const uniqueReasoningLevels = [...new Set(reasoningLevels)]
+  const fallbackContextWindow = getCodexAlignedGPT5Capabilities(id)?.contextWindow
+    ?? CODEX_GPT_6_CONTEXT_WINDOW
+  const contextWindow = remote.max_context_window
+    ?? remote.context_window
+    ?? fallbackContextWindow
+  const thinkingLevelMap = uniqueReasoningLevels.length > 0
+    ? Object.fromEntries(uniqueReasoningLevels.map((level) => [level, level])) as PiCatalogModel['thinkingLevelMap']
+    : undefined
+
+  return {
+    id,
+    name: remote.display_name?.trim() || id,
+    api: 'openai-codex-responses',
+    provider: 'openai-codex',
+    baseUrl: CODEX_BASE_URL,
+    reasoning: uniqueReasoningLevels.length > 0,
+    ...(thinkingLevelMap ? { thinkingLevelMap } : {}),
+    ...(uniqueReasoningLevels.length > 0 ? { compat: { supportsReasoningEffort: true } } : {}),
+    input,
+    cost: ZERO_MODEL_COST,
+    contextWindow,
+    maxTokens: CODEX_MAX_TOKENS,
+  }
+}
+
+/** 只读请求 ChatGPT 官方 Codex 模型目录；调用方负责决定失败时的 fallback。 */
+export async function fetchCodexRemoteModels(
+  credentials: CodexOAuthCredentials,
+  options: CodexRemoteCatalogOptions = {},
+): Promise<PiCatalogModel[]> {
+  if (!credentials.access?.trim()) throw new Error('Codex access token 缺失')
+  const clientVersion = options.clientVersion?.trim() || CODEX_CLIENT_VERSION
+  const url = `${CODEX_MODELS_URL}?client_version=${encodeURIComponent(clientVersion)}`
+  const fetchFn = options.fetchFn ?? getFetchFn(options.proxyUrl)
+  const response = await fetchFn(url, {
+    method: 'GET',
+    headers: {
+      Accept: 'application/json',
+      Authorization: `Bearer ${credentials.access}`,
+      ...(credentials.accountId ? { 'chatgpt-account-id': credentials.accountId } : {}),
+      originator: 'pi',
+      'User-Agent': getPromaUserAgent(),
+    },
+    signal: AbortSignal.timeout(options.timeoutMs ?? CODEX_REMOTE_TIMEOUT_MS),
+  })
+  if (!response.ok) throw new Error(`Codex 模型目录请求失败（HTTP ${response.status}）`)
+
+  const payload: unknown = await response.json()
+  if (!payload || typeof payload !== 'object' || !Array.isArray((payload as { models?: unknown }).models)) {
+    throw new Error('Codex 模型目录响应格式错误')
+  }
+
+  const models: PiCatalogModel[] = []
+  const seen = new Set<string>()
+  for (const item of (payload as { models: unknown[] }).models) {
+    if (!isCodexRemoteModel(item)) continue
+    const slug = item.slug.trim()
+    const normalizedSlug = slug.toLowerCase()
+    if (!slug || seen.has(normalizedSlug)) continue
+    if (item.supported_in_api === false || (item.visibility !== undefined && item.visibility !== 'list')) continue
+    seen.add(normalizedSlug)
+    models.push(remoteCodexModelToPiModel({ ...item, slug }))
+  }
+  if (models.length === 0) throw new Error('Codex 模型目录没有可用模型')
+  return models.filter(isSupportedCodexModel)
+}
+
 export async function getCodexCatalogModels(): Promise<PiCatalogModel[]> {
   const { getModels } = await loadPiAiCompat()
-  return mergeCodexModels(getModels('openai-codex')).filter(isSupportedCodexModel)
+  return mergeCodexModels([...getModels('openai-codex'), ...recentRemoteCodexModels]).filter(isSupportedCodexModel)
 }
 
 /**
@@ -930,6 +1086,7 @@ type CodexAvailableModelRuntime = {
 export async function listCodexModels(
   credentials: CodexOAuthCredentials,
   createRuntime?: () => Promise<CodexAvailableModelRuntime>,
+  options: CodexModelListOptions = {},
 ): Promise<{ id: string; name: string }[]> {
   const modelRuntime = createRuntime
     ? await createRuntime()
@@ -940,7 +1097,26 @@ export async function listCodexModels(
         allowModelNetwork: false,
       })
     })()
-  return mergeCodexModels(await modelRuntime.getAvailable('openai-codex'), CODEX_MODEL_FALLBACK_IDS)
+  const staticModels = await modelRuntime.getAvailable('openai-codex')
+  let models = staticModels
+  const canFetchRemote = typeof credentials.access === 'string' && credentials.access.length > 0
+  if (canFetchRemote) {
+    try {
+      const remoteModels = await fetchCodexRemoteModels(credentials, options)
+      recentRemoteCodexModels = remoteModels.map((model) => ({ ...model }))
+      // 远端目录是主来源，只保留必要的本地模型作为断网期间的兼容 fallback。
+      models = [
+        ...remoteModels,
+        ...staticModels.filter((model) => CODEX_MODEL_FALLBACK_IDS.has(model.id)),
+      ]
+    } catch {
+      if (options.remoteOnly) throw new Error('Codex 远端模型目录不可用')
+    }
+  } else if (options.remoteOnly) {
+    throw new Error('Codex access token 缺失')
+  }
+
+  return mergeCodexModels(models, CODEX_MODEL_FALLBACK_IDS)
     .filter(isSupportedCodexModel)
     .map((model) => ({ id: model.id, name: model.name }))
 }
