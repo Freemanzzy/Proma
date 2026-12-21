@@ -3238,3 +3238,11 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
   - 处理：**核实成立，按 1 轮非阻断口径暂缓修复**（日常文件由用户本人维护 Markdown，不影响主流程或安全边界），记入 `docs/personal/backlog.md` #31 后续顺带改用 `new TextDecoder('utf-8', { fatal: true })`。
 - **同步文档**：更新 `PERSONAL.md`、`docs/personal/changelog.md`、`docs/personal/backlog.md`；撤回未安装的 `install-request-2026-12-21.md`（保留正文为 `.withdrawn.md`），与配色及 Codex 模型目录实时同步合并为 `install-request-2026-12-21-2.md` 统一打包发布。
 - **验证**：`bun run typecheck` 6 个 workspace 全绿；`env -u GIT_CONFIG_COUNT -u PROMA_DEV_DATA_DIR_NAME bun test` 全量 **1688 pass / 0 fail**（196 文件，7653 expect() calls，较前次 1678 增加 10 项）；`apps/electron` 下 `build:main` 与 `build:agent-runtime` 通过。未验证项：正式安装包启动后，写入 `~/.proma/GLOBAL_AGENTS.md` 在多工作区会话内实测注入效果与连续多轮 Prompt Cache `cache_read` 命中率（装后验收）。
+
+## 2026-12-21: 安装 5c5fd24e（Codex）
+
+- 安装申请：`handoff/install-request-2026-12-21-2.md`；安装结果：`handoff/install-result-2026-12-21-2.md`。
+- 装前复核：`personal` HEAD、`origin/personal` 与包内 marker 均为 `5c5fd24e864b8a9596f2e2e9dfd19c8e3a05c7f0`；严格签名校验通过，身份为 `Proma Personal Code Signing`，无 `app-update.yml`；包内三项改动静态符号可见。
+- 用户确认无进行中对话流或文件写入后，按 `install-update.sh --pause-launch-agents` 安装；退出码 `0`。更新前备份 `BACKUP VERIFY PASS`（913,482 条目，missing/extra/mismatched 均为 0），`SNAPSHOT MATCH`，仅 1 个草稿清理差异。
+- 装后：marker 正确；最新启动窗口出现 `personal main process started`、正式 `.proma` 配置、Web Remote 17888 和 scheduler-start，窗口内 `[FATAL]`/`[ERROR]` 为 0；自动任务 53 个、唯一 ID 53 个、31 个 `lastSessionId`，设置键与哈希保持；`GLOBAL_AGENTS.md` 853 字节且哈希未变；仅保留 17888 监听，无 CDP 端口。
+- `cool.proma.ops-dashboard` 暂停/恢复各一次且成对，常驻 `com.noir.assistant` 未暂停。FIFO 实机验收未经明确同意继续跳过；用户仍需验收配色、Codex 模型目录、GLOBAL_AGENTS 注入隔离和 Prompt Cache 命中率。
