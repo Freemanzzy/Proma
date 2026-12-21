@@ -3218,3 +3218,23 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 - 渠道管理新增 best-effort 刷新：启动加载/打开模型选择器对应的渠道列表 IPC/模型获取路径会刷新已启用的 Codex 渠道；同一渠道 single-flight，普通列表最多等待 3 秒，网络异常时返回旧配置。
 - 刷新时保留用户手动添加模型及已有模型的启用/禁用状态；新增单测覆盖远端目录过滤、字段映射、失败回退、去重与敏感凭据不泄露。
 - 验证与发布：与 2026-12-20 的 Nord、Tokyo Night、Swiss Ink 配色批次合并为一次打包申请；安装前仍需在正式 Proma 上完成 Codex 实时刷新与三套配色的目视验收。
+
+## 2026-12-21: 全局规则文件 GLOBAL_AGENTS.md 加载
+
+为支持跨所有非受限工作区以单一事实来源（SSOT）维护个人全局思考与决策原则（如第一性原理），避免在 12 个工作区 `AGENTS.md` 中各自维护副本并产生漂移，完成以下改动（无前端改动、无新增 IPC、无配置 schema 变化）：
+
+- **独立个人版模块 `apps/electron/src/main/lib/personal-global-agents.ts`**：
+  - 导出 `GLOBAL_AGENTS_FILENAME`（`GLOBAL_AGENTS.md`）、`MAX_GLOBAL_AGENTS_BYTES`（64 KiB）、`getPersonalGlobalAgentsPath`、`readPersonalGlobalAgentsFile` 与 `prependPersonalGlobalAgentsFile`。
+  - 默认基于 `getConfigDir()` 解析路径（正式版 `~/.proma/GLOBAL_AGENTS.md`，开发/测试实例自动隔离在各自 `<configDir>/GLOBAL_AGENTS.md`）。
+  - 使用 `openRegularFileSync` 非阻塞校验打开（跟随符号链接、杜绝 FIFO/socket/目录/设备阻塞），`finally` 保证 `closeSync(fd)`；对已打开的 fd 先核大小再用 `MAX_GLOBAL_AGENTS_BYTES + 1` 有界 `readSync` 循环防止并发增长；跳过空文件、纯空白与含 NUL 字节（`0x00`）的文件；文件不存在（`ENOENT`）静默跳过，异常只记简短告警且不阻断会话。
+  - `confined === true`（外部受限工作区）在入口处直接返回原列表，不触碰文件系统。
+- **上游最小接入**：
+  - `apps/electron/src/main/lib/agent-orchestrator.ts`：新增 1 行 import 与 1 处 `prependPersonalGlobalAgentsFile(..., { confined })` 包装，将 `GLOBAL_AGENTS.md` 静态前置在工作区 `AGENTS.md` 与项目 `AGENTS.md` 之前（顺序：全局 → 工作区 → 项目），保留 `!confined && instructionFiles.length > 0` 双层防线。因复用静态 `<project_context>` 槽位，不引入每轮动态内容，对 Prompt Cache 保持字节稳定。
+- **单元测试**：
+  - 新增 `apps/electron/src/main/lib/personal-global-agents.test.ts`（10 项测试）：覆盖缺失文件静默、前置顺序与不修改原数组、无工作区/项目指令时单独注入、`confined: true` 下存在合法文件或损坏目录均不读取/不注入/不告警、空/纯空白跳过、64 KiB 边界与超限告警、NUL 字节跳过、符号链接（合法文件与目录）、POSIX FIFO 非阻塞跳过、以及与 `createPromaProjectInstructionFilesOverride` 的集成断言。
+  - 更新 `apps/electron/src/main/lib/personal-confined-integration.test.ts`：补充断言确保 `agent-orchestrator.ts` 将 `{ confined }` 传入 `prependPersonalGlobalAgentsFile` 且保留 `!confined` 门禁。
+- **Codex 独立审查（1 轮非阻断，CLI `0.179.0-alpha.5.1`，`--base personal --rules docs/personal/review-rules.md`）**：
+  - 结论：**无 P0 阻断项**；发现 1 条 P2（`personal-global-agents.ts:48`：对不含 NUL 的非法 UTF-8 字节如 `0xff`，`Buffer.toString('utf8')` 会静默替换为 U+FFFD 而不是拒绝）。
+  - 处理：**核实成立，按 1 轮非阻断口径暂缓修复**（日常文件由用户本人维护 Markdown，不影响主流程或安全边界），记入 `docs/personal/backlog.md` #31 后续顺带改用 `new TextDecoder('utf-8', { fatal: true })`。
+- **同步文档**：更新 `PERSONAL.md`、`docs/personal/changelog.md`、`docs/personal/backlog.md`；撤回未安装的 `install-request-2026-12-21.md`（保留正文为 `.withdrawn.md`），与配色及 Codex 模型目录实时同步合并为 `install-request-2026-12-21-2.md` 统一打包发布。
+- **验证**：`bun run typecheck` 6 个 workspace 全绿；`env -u GIT_CONFIG_COUNT -u PROMA_DEV_DATA_DIR_NAME bun test` 全量 **1688 pass / 0 fail**（196 文件，7653 expect() calls，较前次 1678 增加 10 项）；`apps/electron` 下 `build:main` 与 `build:agent-runtime` 通过。未验证项：正式安装包启动后，写入 `~/.proma/GLOBAL_AGENTS.md` 在多工作区会话内实测注入效果与连续多轮 Prompt Cache `cache_read` 命中率（装后验收）。
