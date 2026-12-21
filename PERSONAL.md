@@ -10,6 +10,8 @@
 
 ## 与上游的差异
 
+- 全局规则文件 `GLOBAL_AGENTS.md`（2026-12-21，功能分支）：新增独立模块 `apps/electron/src/main/lib/personal-global-agents.ts`，在非受限（`!confined`）工作区运行 Agent 时，只读加载当前配置目录下的可选文件 `<configDir>/GLOBAL_AGENTS.md`（正式版为 `~/.proma/GLOBAL_AGENTS.md`，与 dev 目录自动隔离），经 `openRegularFileSync` 非阻塞打开 + 64 KiB 有界读取 + NUL 字节检测与空白跳过，并前置到工作区/项目 `AGENTS.md` 之前随 `projectInstructionFiles` 静态注入 `<project_context>`（字节稳定、不破坏 Prompt Cache）；外部受限工作区（`confined`）直接短路不触碰文件系统。上游仅在 `agent-orchestrator.ts` 接入 1 处 import 与 1 处包装调用；无配置 schema、IPC 或前端改动，回退上游安全忽略该文件。
+
 - 全模型准确上下文窗口与全局 400K 自动压缩上限（2026-12-20，功能分支）：基于真实渠道二分探测结果，在 `packages/shared/src/utils/context-window.ts` 将反重力 Gemini 4 / Helium 文本模型（排除图像/`nano-banana`）识别为 `1,000,000`、Codex GPT-5.6 / GPT-6 输入上限更新为 `920,000`（原 `372,000`）、Grok 4.5–4.7 统一为 `500,000`；在 `~/.proma/personal-settings.json` 持久化 `autoCompactionCap400k`（默认开启，损坏配置读取回退、写入拒覆盖），通过 `agent-orchestrator.ts` 对窗口大于 500K 的模型统一在 400K 触发自动压缩（飞书 120K 与小窗模型 80% 仍优先生效）；`GeneralSettings.tsx` 增加设置开关，`ContextUsageBadge.tsx` 实时同步并显示自动压缩阈值，`channel-policy.ts` 允许 Web Remote 只读同步该开关。
 
 - `subagent-dispatch` 工具层写前门禁与委派红线守卫（2026-12-20，功能分支）：在 `personal-delegation-checkpoint.ts`、`personal-delegation-policy.ts`、`pi-agent-adapter.ts` 与 `agent-collaboration-tools.ts` 中实现 0 Prompt Cache 损耗的工具层门禁：主会话首次对代码文件（自动豁免 `.md`/`.txt`/Vault/`plan/`/`memory/`/`.context/` 等非代码文件）调用 `edit`/`write` 前，必须先委派或调用 `confirm_self_execution` 显式声明自做理由；软提醒阈值从 20 次降为 10 次并覆盖无编辑的长工具链；`delegate_agent`/`delegate_agents` 强制显式传入 `channelId`/`modelId` 并拦截已停用的纯 `claude-*` 模型（默认豁免 `claude-fable-5-dd-*` 等 GPT/DeepSeek 别名），同时在 `startDelegation` 与批量校验阶段按最终解析模型复核防止 `requireExplicitModel: false` 绕过；`wait_for_delegations` 对所有已结束（含失败/取消/中断）委派返回非阻塞 `codex-code-review` 提示。日志脱敏仅记录事件名、短会话 ID 与工具名，不写路径或理由。
