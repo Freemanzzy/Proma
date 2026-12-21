@@ -3281,6 +3281,6 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 
 - 安装申请：`handoff/install-request-2026-12-22.md`；结果：`handoff/install-result-2026-12-22.md`。
 - 用户要求重跑后，安装前复核通过。备份校验 `913,540` 条目，缺失/多余/不匹配均为 0，安装前后会话快照均为 2608，`SNAPSHOT MATCH`。
-- `cool.proma.ops-dashboard` 暂停与恢复成对完成，常驻 `com.noir.assistant` 未暂停。脚本日志进入成功分支并报告目标版本已安装，外层采集未回显数值退出码，按成功分支记录为 0。
+- `cool.proma.ops-dashboard` 暂停与恢复成对完成，常驻 `com.noir.assistant` 未暂停。脚本日志先进入成功分支并报告目标版本已安装，随后外层采集会话在收尾阶段收到 `INT`，未回显独立退出码；marker、进程、端口和健康快照复核均通过。
 - 装后 marker 为 `7b32e5bc`，启动日志包含主进程、正式配置目录、17888 和 scheduler 标记，最新启动窗口 `[FATAL]`/`[ERROR]` 与 Codex 模型刷新失败告警均为 0；定时任务 53 个、唯一 ID 53 个、`lastSessionId` 31 个，`GLOBAL_AGENTS.md` 853 字节保持不变。
 - Proma 当前仅监听 `127.0.0.1:17888`，未发现 CDP 端口。FIFO 实机验收未经明确同意继续跳过，待用户手动验证 Codex 新模型列表与两条真实对话。
