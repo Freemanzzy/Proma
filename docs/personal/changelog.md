@@ -3246,3 +3246,25 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 - 用户确认无进行中对话流或文件写入后，按 `install-update.sh --pause-launch-agents` 安装；退出码 `0`。更新前备份 `BACKUP VERIFY PASS`（913,482 条目，missing/extra/mismatched 均为 0），`SNAPSHOT MATCH`，仅 1 个草稿清理差异。
 - 装后：marker 正确；最新启动窗口出现 `personal main process started`、正式 `.proma` 配置、Web Remote 17888 和 scheduler-start，窗口内 `[FATAL]`/`[ERROR]` 为 0；自动任务 53 个、唯一 ID 53 个、31 个 `lastSessionId`，设置键与哈希保持；`GLOBAL_AGENTS.md` 853 字节且哈希未变；仅保留 17888 监听，无 CDP 端口。
 - `cool.proma.ops-dashboard` 暂停/恢复各一次且成对，常驻 `com.noir.assistant` 未暂停。FIFO 实机验收未经明确同意继续跳过；用户仍需验收配色、Codex 模型目录、GLOBAL_AGENTS 注入隔离和 Prompt Cache 命中率。
+
+## 2026-12-21: 修复 Codex 模型目录 client_version 与跨进程运行时解析
+
+安装 `5c5fd24e` 后装后实测发现 `ChatGPT 订阅 (Codex)` 渠道模型列表未更新，主日志持续出现 `[渠道管理] Codex 模型刷新失败，保留现有模型`。经直测 OpenAI 接口定位根因并一并补齐跨进程运行时解析缺口：
+
+- **修复 `client_version`（主根因）**：
+  - `channel-manager.ts` 原将 Proma 应用版本 `pkg.version`（`0.19.58`）传入 `/backend-api/codex/models?client_version=...`，且 `pi-model-registry.ts` 默认常量 `0.87.1` 也低于当前模型 `minimal_client_version`（最新模型要求 `>= 0.166.0`），导致接口返回 HTTP 200 但 `models: []`。
+  - 将 `CODEX_CLIENT_VERSION` 改为 `'99.0.0'`，并移除 `channel-manager.ts` 中 `refreshCodexChannelModels` 与 `fetchModels` 传入 `pkg.version` 的覆写。实测直连该接口可返回完整 13 个模型（9 个 `visibility=list`，新增 `gpt-6.3-astra`、`gpt-6.2-astra`、`gpt-6.2-sol`、`gpt-6.1-terra`）。
+- **跨进程运行时解析与动态兜底**：
+  - `PiAgentAdapter` -> `buildCodexModel` 运行在独立 Electron utility 进程（`agent-runtime.cjs`），不共享主进程内存 `recentRemoteCodexModels`；原代码仅兜底 `createCodexAstraFamilyModel`，选中非 Astra 新模型（如 `gpt-6.2-sol`、`gpt-6.1-terra`）时对话会报错。
+  - 在 `CodexModelInput` 补充可选 `proxyUrl?: string`；`buildCodexModel` 对已下线模型与非法模型 ID 先严格拒绝（不绕过 `UNSUPPORTED_CODEX_MODEL_*` 黑名单），未命中本地目录时在独立进程缓存为空时做一次 best-effort 远端预热（5 秒超时、single-flight），仍未命中则依次走 `createCodexAstraFamilyModel` 与通用合法模型动态兜底 `createCodexDynamicFallbackModel`。
+- **安全失败分类日志**：
+  - 新增 `CodexCatalogError`（`missing-token` / `http-error` / `invalid-payload` / `empty-catalog` / `timeout` / `network-error`）与 `summarizeCodexCatalogError`，`refreshCodexChannelModels` 日志改为记录固定安全短码（`reason=...`），不输出原始异常文本、凭据、URL 或响应体；`listCodexModels(..., { remoteOnly: true })` 保留分类错误透传。
+- **单元测试**：`apps/electron/src/main/lib/adapters/pi-model-registry.list-codex-models.test.ts` 新增 6 项测试（共 12 项，加 `pi-model-registry.gpt-6-1-sol.test.ts` 合计 13 pass / 0 fail），覆盖默认 `client_version=99.0.0`、错误摘要防泄密、`remoteOnly` 空目录分类、`buildCodexModel` 远端预热/失败动态兜底/下线与非法 ID 拒绝。
+- **Codex 独立审查（1 轮非阻断，CLI `0.179.0-alpha.5.1`，`--base personal --rules docs/personal/review-rules.md`）**：
+  - 结论：**无 P0 阻断项**；发现 3 条 P2：
+    1. 远端预热缓存 `recentRemoteCodexModels` 与 `inflightCodexRemoteWarmup` 未按凭据/代理分桶隔离（`pi-model-registry.ts:941-942, 1161-1168`）；
+    2. 标题生成 `generateCodexTitle` 调用 `buildCodexModel` 未传入 `proxyUrl`（`pi-codex-title-generator.ts:155-159`）；
+    3. `buildCodexModel` 首次缓存为空时会同步等待最多 5 秒预热（`pi-model-registry.ts:1144-1145, 1202-1205`）。
+  - 处理：**3 条均核实成立，按 1 轮非阻断口径暂缓修复**（当前单账号单系统代理、预热失败自动回退动态兜底且不影响标题实际正文代理、同进程仅首次缓存为空时触发），统一记入 `docs/personal/backlog.md` #32 后续优化。
+- **同步文档**：更新 `docs/personal/changelog.md`、`docs/personal/backlog.md`（新增 #32）。
+- **验证**：`bun run typecheck` 6 个 workspace 全绿；`adapters/` 与渠道相关定向测试 93 pass / 0 fail；本机真实凭据只读实测 `fetchCodexRemoteModels` 返回 9 个可见模型，独立清空缓存后 `buildCodexModel` 解析 `gpt-6.3-astra` / `gpt-6.2-astra` / `gpt-6.2-sol` / `gpt-6.1-terra` 均返回准确能力元数据；打包前全量单测见对应安装申请。未验证项：安装重启正式 Proma 后，在 UI 模型选择器中确认新模型列表刷新且发消息完成真实对话。
