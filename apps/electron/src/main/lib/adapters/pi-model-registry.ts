@@ -68,7 +68,8 @@ const CODEX_BASE_URL = 'https://chatgpt.com/backend-api'
 const CODEX_MODELS_URL = `${CODEX_BASE_URL}/codex/models`
 const CODEX_MAX_TOKENS = 128_000
 const CODEX_REMOTE_TIMEOUT_MS = 15_000
-const CODEX_CLIENT_VERSION = '0.87.1'
+// 请求 Codex 兼容目录版本，而非 Proma 自身版本号；过低版本会得到空目录。
+const CODEX_CLIENT_VERSION = '99.0.0'
 
 type CodexRemoteInputModality = 'text' | 'image' | 'audio'
 type CodexRemoteReasoningLevel = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
@@ -206,6 +207,7 @@ type CodexRuntimeCredential = CodexOAuthCredentials & {
 /** Pi 内置 Codex provider 所需的最小模型与 OAuth 输入。 */
 export interface CodexModelInput {
   model?: string
+  proxyUrl?: string
   codexOAuthCredentials?: CodexOAuthCredentials
   onCodexOAuthCredentialsRefreshed?: (credentials: CodexOAuthCredentials) => void | Promise<void>
 }
@@ -577,6 +579,11 @@ function findCatalogModelById(models: readonly PiCatalogModel[], modelId: string
   )
 }
 
+function findCodexModelByExactId(models: readonly PiCatalogModel[], modelId: string): PiCatalogModel | undefined {
+  const normalized = modelId.toLowerCase()
+  return applyPiModelCapabilityOverrides(models.find((model) => model.id.toLowerCase() === normalized))
+}
+
 /**
  * Extract an unambiguous Claude family/version key from common provider aliases.
  *
@@ -869,6 +876,21 @@ function createCodexAstraFamilyModel(
   }
 }
 
+const CODEX_DYNAMIC_MODEL_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
+
+function isValidCodexDynamicModelId(modelId: string): boolean {
+  return CODEX_DYNAMIC_MODEL_ID_PATTERN.test(modelId) && isSupportedCodexModel({ id: modelId })
+}
+
+function createCodexDynamicFallbackModel(modelId: string): PiCatalogModel | undefined {
+  if (!isValidCodexDynamicModelId(modelId)) return undefined
+  return remoteCodexModelToPiModel({
+    slug: modelId,
+    input_modalities: ['text', 'image'],
+    supported_reasoning_levels: ['low', 'medium', 'high', 'xhigh', 'max'],
+  })
+}
+
 function mergeCodexModels(
   models: readonly PiCatalogModel[],
   fallbackIds?: ReadonlySet<string>,
@@ -917,6 +939,52 @@ function isSupportedCodexModel(model: Pick<PiCatalogModel, 'id'>): boolean {
 }
 
 let recentRemoteCodexModels: PiCatalogModel[] = []
+let inflightCodexRemoteWarmup: Promise<void> | undefined
+
+export type CodexCatalogErrorCode =
+  | 'missing-token'
+  | 'http-error'
+  | 'invalid-payload'
+  | 'empty-catalog'
+  | 'timeout'
+  | 'network-error'
+
+export class CodexCatalogError extends Error {
+  readonly code: CodexCatalogErrorCode
+  readonly httpStatus?: number
+
+  constructor(code: CodexCatalogErrorCode, message: string, httpStatus?: number) {
+    super(message)
+    this.name = 'CodexCatalogError'
+    this.code = code
+    this.httpStatus = httpStatus
+  }
+}
+
+/** 将目录错误压缩为不含凭据、URL 或响应体的固定安全短码。 */
+export function summarizeCodexCatalogError(error: unknown): string {
+  if (!(error instanceof CodexCatalogError)) return 'unknown'
+  switch (error.code) {
+    case 'http-error':
+      return typeof error.httpStatus === 'number' && Number.isInteger(error.httpStatus) && error.httpStatus >= 100 && error.httpStatus <= 599
+        ? `http-${error.httpStatus}`
+        : 'http-error'
+    case 'missing-token':
+    case 'invalid-payload':
+    case 'empty-catalog':
+    case 'timeout':
+    case 'network-error':
+      return error.code
+    default:
+      return 'unknown'
+  }
+}
+
+/** 仅测试用：清空跨调用复用的远端 Codex 目录缓存。 */
+export function resetRecentRemoteCodexModelsForTest(): void {
+  recentRemoteCodexModels = []
+  inflightCodexRemoteWarmup = undefined
+}
 
 function isPositiveNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0
@@ -993,26 +1061,46 @@ export async function fetchCodexRemoteModels(
   credentials: CodexOAuthCredentials,
   options: CodexRemoteCatalogOptions = {},
 ): Promise<PiCatalogModel[]> {
-  if (!credentials.access?.trim()) throw new Error('Codex access token 缺失')
+  if (!credentials.access?.trim()) {
+    throw new CodexCatalogError('missing-token', 'Codex access token 缺失')
+  }
   const clientVersion = options.clientVersion?.trim() || CODEX_CLIENT_VERSION
   const url = `${CODEX_MODELS_URL}?client_version=${encodeURIComponent(clientVersion)}`
   const fetchFn = options.fetchFn ?? getFetchFn(options.proxyUrl)
-  const response = await fetchFn(url, {
-    method: 'GET',
-    headers: {
-      Accept: 'application/json',
-      Authorization: `Bearer ${credentials.access}`,
-      ...(credentials.accountId ? { 'chatgpt-account-id': credentials.accountId } : {}),
-      originator: 'pi',
-      'User-Agent': getPromaUserAgent(),
-    },
-    signal: AbortSignal.timeout(options.timeoutMs ?? CODEX_REMOTE_TIMEOUT_MS),
-  })
-  if (!response.ok) throw new Error(`Codex 模型目录请求失败（HTTP ${response.status}）`)
+  let response: Response
+  try {
+    response = await fetchFn(url, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${credentials.access}`,
+        ...(credentials.accountId ? { 'chatgpt-account-id': credentials.accountId } : {}),
+        originator: 'pi',
+        'User-Agent': getPromaUserAgent(),
+      },
+      signal: AbortSignal.timeout(options.timeoutMs ?? CODEX_REMOTE_TIMEOUT_MS),
+    })
+  } catch (error) {
+    const name = error && typeof error === 'object' && 'name' in error
+      ? (error as { name?: unknown }).name
+      : undefined
+    if (name === 'TimeoutError' || name === 'AbortError') {
+      throw new CodexCatalogError('timeout', 'Codex 模型目录请求超时')
+    }
+    throw new CodexCatalogError('network-error', 'Codex 模型目录网络请求失败')
+  }
+  if (!response.ok) {
+    throw new CodexCatalogError('http-error', 'Codex 模型目录请求失败', response.status)
+  }
 
-  const payload: unknown = await response.json()
+  let payload: unknown
+  try {
+    payload = await response.json()
+  } catch {
+    throw new CodexCatalogError('invalid-payload', 'Codex 模型目录响应格式错误')
+  }
   if (!payload || typeof payload !== 'object' || !Array.isArray((payload as { models?: unknown }).models)) {
-    throw new Error('Codex 模型目录响应格式错误')
+    throw new CodexCatalogError('invalid-payload', 'Codex 模型目录响应格式错误')
   }
 
   const models: PiCatalogModel[] = []
@@ -1026,8 +1114,11 @@ export async function fetchCodexRemoteModels(
     seen.add(normalizedSlug)
     models.push(remoteCodexModelToPiModel({ ...item, slug }))
   }
-  if (models.length === 0) throw new Error('Codex 模型目录没有可用模型')
-  return models.filter(isSupportedCodexModel)
+  const supportedModels = models.filter(isSupportedCodexModel)
+  if (supportedModels.length === 0) {
+    throw new CodexCatalogError('empty-catalog', 'Codex 模型目录没有可用模型')
+  }
+  return supportedModels
 }
 
 export async function getCodexCatalogModels(): Promise<PiCatalogModel[]> {
@@ -1044,9 +1135,52 @@ export async function getCodexCatalogModels(): Promise<PiCatalogModel[]> {
  * 因此将 Proma 已刷新过的完整凭据放入一次性内存 OAuth credential store，
  * 按真实 expires 刷新并回写 Proma，避免读写全局 ~/.pi 认证文件。
  */
-export async function buildCodexModel(sdk: PiSdk, input: CodexModelInput) {
+async function warmRecentRemoteCodexModels(
+  credentials: CodexOAuthCredentials,
+  input: CodexModelInput,
+  options: CodexRemoteCatalogOptions = {},
+): Promise<void> {
+  const fetchOptions: CodexRemoteCatalogOptions = {
+    proxyUrl: input.proxyUrl,
+    timeoutMs: 5_000,
+    ...options,
+  }
+  const warm = async (): Promise<void> => {
+    try {
+      recentRemoteCodexModels = await fetchCodexRemoteModels(credentials, fetchOptions)
+    } catch {
+      // 远端预热只是跨进程目录的 best-effort 补充，失败不阻断对话。
+    }
+  }
+
+  // 测试注入的 fetchFn 不共享 inflight，避免跨测试复用旧 Promise。
+  if (options.fetchFn) {
+    await warm()
+    return
+  }
+  if (inflightCodexRemoteWarmup) {
+    await inflightCodexRemoteWarmup
+    return
+  }
+  const promise = warm().finally(() => {
+    if (inflightCodexRemoteWarmup === promise) inflightCodexRemoteWarmup = undefined
+  })
+  inflightCodexRemoteWarmup = promise
+  await promise
+}
+
+export async function buildCodexModel(
+  sdk: PiSdk,
+  input: CodexModelInput,
+  options: CodexRemoteCatalogOptions = {},
+) {
   if (!input.codexOAuthCredentials) {
     throw new Error('ChatGPT (Codex) OAuth 凭据缺失，请重新登录')
+  }
+
+  const resolvedModelId = stripLegacyAgentSdkContextSuffix(input.model)?.trim()
+  if (resolvedModelId && (!isSupportedCodexModel({ id: resolvedModelId }) || !isValidCodexDynamicModelId(resolvedModelId))) {
+    throw new Error(`未找到指定的 ChatGPT (Codex) 模型: ${resolvedModelId}`)
   }
 
   const modelRuntime = await sdk.ModelRuntime.create({
@@ -1057,20 +1191,29 @@ export async function buildCodexModel(sdk: PiSdk, input: CodexModelInput) {
     allowModelNetwork: false,
   })
 
-  const resolvedModelId = stripLegacyAgentSdkContextSuffix(input.model)
   const runtimeModels = modelRuntime.getModels('openai-codex').filter(isSupportedCodexModel)
-  const codexModels = await getCodexCatalogModels()
-  const model = resolvedModelId
-    ? findCatalogModelById(codexModels, resolvedModelId)
-      ?? runtimeModels.find((candidate) => candidate.id === resolvedModelId)
-      ?? createCodexAstraFamilyModel(codexModels, resolvedModelId)
+  let codexModels = await getCodexCatalogModels()
+  const findRequestedModel = (): PiCatalogModel | undefined => resolvedModelId
+    ? findCodexModelByExactId(codexModels, resolvedModelId)
+      ?? runtimeModels.find((candidate) => candidate.id.toLowerCase() === resolvedModelId.toLowerCase())
     : runtimeModels[0]
+  let model = findRequestedModel()
+
+  if (resolvedModelId && !model && recentRemoteCodexModels.length === 0 && input.codexOAuthCredentials.access?.trim()) {
+    await warmRecentRemoteCodexModels(input.codexOAuthCredentials, input, options)
+    codexModels = await getCodexCatalogModels()
+    model = findRequestedModel()
+  }
+
+  if (resolvedModelId && !model) {
+    model = createCodexAstraFamilyModel(codexModels, resolvedModelId)
+      ?? createCodexDynamicFallbackModel(resolvedModelId)
+  }
 
   if (!model) {
-    if (resolvedModelId) {
-      throw new Error(`未找到指定的 ChatGPT (Codex) 模型: ${resolvedModelId}`)
-    }
-    throw new Error('未找到可用的 ChatGPT (Codex) 模型，请确认已登录并升级 Pi 运行时')
+    throw new Error(resolvedModelId
+      ? `未找到指定的 ChatGPT (Codex) 模型: ${resolvedModelId}`
+      : '未找到可用的 ChatGPT (Codex) 模型，请确认已登录并升级 Pi 运行时')
   }
   return { modelRuntime, model }
 }
@@ -1099,7 +1242,7 @@ export async function listCodexModels(
     })()
   const staticModels = await modelRuntime.getAvailable('openai-codex')
   let models = staticModels
-  const canFetchRemote = typeof credentials.access === 'string' && credentials.access.length > 0
+  const canFetchRemote = typeof credentials.access === 'string' && credentials.access.trim().length > 0
   if (canFetchRemote) {
     try {
       const remoteModels = await fetchCodexRemoteModels(credentials, options)
@@ -1109,11 +1252,11 @@ export async function listCodexModels(
         ...remoteModels,
         ...staticModels.filter((model) => CODEX_MODEL_FALLBACK_IDS.has(model.id)),
       ]
-    } catch {
-      if (options.remoteOnly) throw new Error('Codex 远端模型目录不可用')
+    } catch (error) {
+      if (options.remoteOnly) throw error
     }
   } else if (options.remoteOnly) {
-    throw new Error('Codex access token 缺失')
+    throw new CodexCatalogError('missing-token', 'Codex access token 缺失')
   }
 
   return mergeCodexModels(models, CODEX_MODEL_FALLBACK_IDS)

@@ -47,7 +47,12 @@ import { refreshXaiOAuth } from './xai-oauth-service'
 import { refreshXaiOAuthCredentialsSerial, rememberXaiOAuthCredentials } from './xai-oauth-credentials'
 import { parseCodexPlanQuotaResponse } from './codex-plan-quota'
 import { queryGithubCopilotPlanQuota } from './github-copilot-plan-quota'
-import { listCodexModels, listGithubCopilotModels, listXaiModels } from './adapters/pi-model-registry'
+import {
+  listCodexModels,
+  listGithubCopilotModels,
+  listXaiModels,
+  summarizeCodexCatalogError,
+} from './adapters/pi-model-registry'
 import { getFetchFn } from './proxy-fetch'
 import { getEffectiveProxyUrl } from './proxy-settings-service'
 import {
@@ -562,7 +567,6 @@ export async function refreshCodexChannelModels(channelId: string): Promise<bool
       const proxyUrl = await getEffectiveProxyUrl()
       const fetchedModels = await listCodexModels(credentials, undefined, {
         proxyUrl,
-        clientVersion: pkg.version,
         remoteOnly: true,
       })
       const latest = getChannelById(channelId)
@@ -584,9 +588,9 @@ export async function refreshCodexChannelModels(channelId: string): Promise<bool
         }))
       updateChannel(channelId, { models: [...preservedModels, ...remoteModels] })
       return true
-    } catch {
+    } catch (error) {
       // 不输出凭据、响应体或可能包含敏感 URL 的异常文本。
-      console.warn(`[渠道管理] Codex 模型刷新失败，保留现有模型: ${channelId}`)
+      console.warn(`[渠道管理] Codex 模型刷新失败 (reason=${summarizeCodexCatalogError(error)})，保留现有模型: ${channelId}`)
       return false
     } finally {
       inflightCodexModelRefresh.delete(channelId)
@@ -1974,7 +1978,6 @@ export async function fetchModels(input: FetchModelsInput): Promise<FetchModelsR
           if (!credentials) throw new Error('ChatGPT 登录凭据无效或缺失，请重新登录')
           const codexModels = await listCodexModels(credentials, undefined, {
             proxyUrl,
-            clientVersion: pkg.version,
           })
           return {
             success: true,

@@ -1,8 +1,12 @@
-import { describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import {
+  buildCodexModel,
+  CodexCatalogError,
   fetchCodexRemoteModels,
   listCodexModels,
   remoteCodexModelToPiModel,
+  resetRecentRemoteCodexModelsForTest,
+  summarizeCodexCatalogError,
 } from './pi-model-registry'
 import type { CodexOAuthCredentials } from '@proma/shared'
 
@@ -21,6 +25,33 @@ function listWithSdkModels(models: { id: string; name: string }[]) {
 }
 
 describe('Codex remote catalog', () => {
+  beforeEach(() => resetRecentRemoteCodexModelsForTest())
+  afterEach(() => resetRecentRemoteCodexModelsForTest())
+
+  test('默认使用 Codex 兼容目录 client_version', async () => {
+    let requestUrl = ''
+    await fetchCodexRemoteModels(validCredentials, {
+      fetchFn: async (input) => {
+        requestUrl = String(input)
+        return Response.json({ models: [{ slug: 'remote-default-version' }] })
+      },
+    })
+    expect(requestUrl).toBe('https://chatgpt.com/backend-api/codex/models?client_version=99.0.0')
+  })
+
+  test('目录错误摘要只返回安全固定短码', () => {
+    expect(summarizeCodexCatalogError(new CodexCatalogError('http-error', 'token=secret', 401))).toBe('http-401')
+    expect(summarizeCodexCatalogError(new CodexCatalogError('empty-catalog', 'body=secret'))).toBe('empty-catalog')
+    expect(summarizeCodexCatalogError(new CodexCatalogError('invalid-payload', 'url=https://secret'))).toBe('invalid-payload')
+    expect(summarizeCodexCatalogError(new CodexCatalogError('missing-token', 'secret-token'))).toBe('missing-token')
+    expect(summarizeCodexCatalogError(new CodexCatalogError('timeout', 'secret-token'))).toBe('timeout')
+    expect(summarizeCodexCatalogError(new CodexCatalogError('network-error', 'https://secret'))).toBe('network-error')
+    const summary = summarizeCodexCatalogError(new Error('Bearer sensitive-token https://secret'))
+    expect(summary).toBe('unknown')
+    expect(summary).not.toContain('sensitive-token')
+    expect(summary).not.toContain('https://secret')
+  })
+
   test('请求官方目录并过滤不可调用或隐藏模型，不泄露 token', async () => {
     let requestUrl = ''
     let requestHeaders: Headers | undefined
@@ -69,6 +100,84 @@ describe('Codex remote catalog', () => {
     expect(error).toBeInstanceOf(Error)
     expect((error as Error).message).not.toContain(validCredentials.access)
     expect((error as Error).message).not.toContain(validCredentials.refresh)
+  })
+
+  test('remoteOnly 远端返回空目录时抛出 empty-catalog', async () => {
+    const error = await listCodexModels(
+      validCredentials,
+      async () => ({ getAvailable: async () => [] as never }),
+      {
+        remoteOnly: true,
+        fetchFn: async () => Response.json({ models: [] }),
+      },
+    ).catch((cause: unknown) => cause)
+
+    expect(error).toBeInstanceOf(CodexCatalogError)
+    expect((error as CodexCatalogError).code).toBe('empty-catalog')
+  })
+
+  test('buildCodexModel 远端预热保留新模型能力字段', async () => {
+    const sdk = {
+      ModelRuntime: {
+        create: async () => ({ getModels: () => [] }),
+      },
+    } as never
+    const result = await buildCodexModel(sdk, {
+      model: 'gpt-6.2-sol',
+      codexOAuthCredentials: validCredentials,
+    }, {
+      fetchFn: async () => Response.json({
+        models: [{
+          slug: 'gpt-6.2-sol',
+          max_context_window: 321_000,
+          input_modalities: ['text', 'image'],
+        }],
+      }),
+    })
+
+    expect(result.model).toMatchObject({
+      id: 'gpt-6.2-sol',
+      api: 'openai-codex-responses',
+      contextWindow: 321_000,
+      input: ['text', 'image'],
+    })
+  })
+
+  test('buildCodexModel 远端失败时为合法新模型动态兜底', async () => {
+    const sdk = {
+      ModelRuntime: {
+        create: async () => ({ getModels: () => [] }),
+      },
+    } as never
+    const fetchFn = async () => new Response('nope', { status: 503 })
+
+    for (const modelId of ['gpt-6.2-sol', 'gpt-6.1-terra']) {
+      resetRecentRemoteCodexModelsForTest()
+      const result = await buildCodexModel(sdk, {
+        model: modelId,
+        codexOAuthCredentials: validCredentials,
+      }, { fetchFn })
+      expect(result.model).toMatchObject({
+        id: modelId,
+        api: 'openai-codex-responses',
+        input: ['text', 'image'],
+      })
+    }
+  })
+
+  test('buildCodexModel 拒绝下线模型和非法模型 ID', async () => {
+    const sdk = {
+      ModelRuntime: {
+        create: async () => ({ getModels: () => [] }),
+      },
+    } as never
+
+    for (const modelId of ['gpt-5.5-mini', 'gpt-5.3-codex-spark', 'gpt 6.2 sol']) {
+      await expect(buildCodexModel(sdk, {
+        model: modelId,
+        codexOAuthCredentials: validCredentials,
+      })).rejects.toThrow(`未找到指定的 ChatGPT (Codex) 模型: ${modelId}`)
+    }
   })
 
   test('远端能力字段映射为可发送的 Pi Codex 模型', () => {
