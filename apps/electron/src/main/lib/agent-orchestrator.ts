@@ -60,6 +60,7 @@ import { getSettings } from './settings-service'
 import { buildSystemPrompt, buildDynamicContext } from './agent-prompt-builder'
 import { resolveProjectInstructions } from './project-instruction-resolver'
 import { combinePromaInstructionFiles } from './adapters/pi-resource-loader-overrides'
+import { prependPersonalGlobalAgentsFile } from './personal-global-agents'
 import { MAX_CONTEXT_MESSAGES, buildContextPrompt, buildRecoveryPrompt, buildReferencedSessionsPrompt } from './agent-session-context-prompt'
 import { buildReferencedPlanningPrompt } from './planning-reference-context'
 import { permissionService } from './agent-permission-service'
@@ -1476,9 +1477,12 @@ export class AgentOrchestrator {
             }
           })()
         : undefined
-      const instructionFiles = combinePromaInstructionFiles(
-        managedWorkspaceInstructionFile,
-        projectInstructions?.sources.map(({ path, content }) => ({ path, content })) ?? [],
+      const instructionFiles = prependPersonalGlobalAgentsFile(
+        combinePromaInstructionFiles(
+          managedWorkspaceInstructionFile,
+          projectInstructions?.sources.map(({ path, content }) => ({ path, content })) ?? [],
+        ),
+        { confined },
       )
       // 每次前台对话都基于受管 memory/ 的真实缺口给出渐进引导；自动化、桥接与委派绝不主动追问。
       const projectKnowledgeMaintenanceApproved = !confined && workspaceSlug
