@@ -94,6 +94,9 @@ describe('WebRemoteServer loopback integration', () => {
     expect(response.headers.get('referrer-policy')).toBe('no-referrer')
     expect(html).not.toContain('onclick=')
     expect(html).not.toContain('confirm(')
+    expect(html).toContain('<meta name="theme-color" content="#f4f6fb" media="(prefers-color-scheme: light)">')
+    expect(html).toContain('<meta name="theme-color" content="#101522" media="(prefers-color-scheme: dark)">')
+    expect(html).not.toContain('name="theme-color" content="#2563eb"')
     expect(html).toContain('allowedRoles')
     expect(html).toContain('run_completed')
     expect(html).toContain('visibilitychange')
@@ -199,7 +202,9 @@ describe('WebRemoteServer loopback integration', () => {
     expect(html.split(appleTouchIconLink)).toHaveLength(2)
     expect(html.split(faviconLink)).toHaveLength(2)
     expect(html).toContain('name="apple-mobile-web-app-capable" content="yes"')
-    expect(html).toContain('name="theme-color" content="#2563eb"')
+    expect(html).toContain('<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">')
+    expect(html).toContain('<meta name="theme-color" content="#1a1a1a" media="(prefers-color-scheme: dark)">')
+    expect(html).not.toContain('#2563eb')
     expect(html.indexOf(manifestLink)).toBeLessThan(html.indexOf('</head>'))
   })
 
@@ -311,8 +316,10 @@ describe('WebRemoteServer loopback integration', () => {
   test('manifest 与图标路由无需登录且不泄露会话数据', async () => {
     const manifest = await fetch(`http://127.0.0.1:${port}/manifest.webmanifest`)
     expect(manifest.status).toBe(200)
-    const manifestJson = await manifest.json() as { name: string; short_name: string; start_url: string; display: string; icons: Array<{ src: string; sizes: string; type: string; purpose: string }> }
+    const manifestJson = await manifest.json() as { name: string; short_name: string; start_url: string; display: string; theme_color: string; background_color: string; icons: Array<{ src: string; sizes: string; type: string; purpose: string }> }
     expect(manifestJson).toMatchObject({ name: 'Proma', short_name: 'Proma', start_url: '/app/', display: 'standalone' })
+    expect(manifestJson.theme_color).toBe('#1a1a1a')
+    expect(manifestJson.background_color).toBe('#1a1a1a')
     expect(manifestJson.icons.map((item) => item.src)).toEqual(['/icon-192.png', '/icon-512.png', '/icon-512-maskable.png'])
     expect(manifestJson.icons.every((item) => item.type === 'image/png')).toBe(true)
     const maskable = manifestJson.icons.find((item) => item.src === '/icon-512-maskable.png')

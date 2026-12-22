@@ -20,6 +20,8 @@ class ManualMutationObserver {
 
 interface MobilePatchHarnessOptions {
   search?: string
+  head?: string
+  getComputedStyle?: (node: Element) => { backgroundColor: string }
   location?: { pathname: string; search: string; reload(): void }
   history?: { replaceState(state: unknown, title: string, path: string): void }
 }
@@ -36,7 +38,7 @@ function createMobilePatchHarness(
   options: MobilePatchHarnessOptions = {},
 ) {
   ManualMutationObserver.instances = []
-  const { window, document } = parseHTML(`<!doctype html><html><body>
+  const { window, document } = parseHTML(`<!doctype html><html><head>${options.head ?? ''}</head><body>
     <div data-web-remote-sidebar="left"></div>
     <main data-web-remote-main="true"></main>
     <section data-web-remote-panel="right"><div role="tablist" aria-label="右侧工作区"><div><button role="tab" aria-selected="true">文件</button></div></div></section>
@@ -62,6 +64,7 @@ function createMobilePatchHarness(
   Object.defineProperty(window, 'innerHeight', { value: 915, configurable: true })
   Object.defineProperty(window, 'screen', { value: { width: 412 }, configurable: true })
   Object.defineProperty(window, 'visualViewport', { value: null, configurable: true })
+  if (options.getComputedStyle) Object.defineProperty(window, 'getComputedStyle', { value: options.getComputedStyle, configurable: true })
   const pendingTimeouts: Array<() => void> = []
   const pendingIntervals: Array<() => void> = []
   const fakeSetTimeout = (callback: () => void) => { pendingTimeouts.push(callback); return pendingTimeouts.length }
@@ -134,6 +137,46 @@ function createMobilePatchHarness(
 }
 
 describe('renderWebRemoteMobilePatch DOM write convergence', () => {
+  test('theme-color 按不透明背景同步并收敛到唯一标签，重复 observer 不产生写入', () => {
+    let bodyColor = 'rgb(46, 52, 64)'
+    let rootColor = 'rgba(0, 0, 0, 0)'
+    const { document } = createMobilePatchHarness(undefined, {
+      head: '<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#101522" media="(prefers-color-scheme: dark)">',
+      getComputedStyle: (node) => ({ backgroundColor: node.tagName === 'BODY' ? bodyColor : rootColor }),
+    })
+    const themeObserver = ManualMutationObserver.instances[3]!
+    let metas = [...document.head.querySelectorAll('meta[name="theme-color"]')]
+    expect(metas).toHaveLength(1)
+    expect(metas[0]!.getAttribute('content')).toBe('#2e3440')
+    expect(metas[0]!.hasAttribute('media')).toBe(false)
+
+    let writes = 0
+    const meta = metas[0]!
+    const originalSet = meta.setAttribute.bind(meta)
+    const originalRemove = meta.removeAttribute.bind(meta)
+    meta.setAttribute = ((name: string, value: string) => { writes++; originalSet(name, value) }) as typeof meta.setAttribute
+    meta.removeAttribute = ((name: string) => { writes++; originalRemove(name) }) as typeof meta.removeAttribute
+    bodyColor = 'rgb(255, 255, 255)'
+    themeObserver.trigger()
+    expect(meta.getAttribute('content')).toBe('#ffffff')
+    themeObserver.trigger()
+    expect(writes).toBe(2)
+
+    bodyColor = 'rgba(0, 0, 0, 0)'
+    rootColor = 'rgb(255, 255, 255)'
+    themeObserver.trigger()
+    expect(meta.getAttribute('content')).toBe('#ffffff')
+    rootColor = 'rgba(0, 0, 0, 0)'
+    document.documentElement.classList.add('dark')
+    themeObserver.trigger()
+    expect(meta.getAttribute('content')).toBe('#1a1a1a')
+
+    bodyColor = 'rgb(26 27 38 / 1)'
+    rootColor = 'rgba(0, 0, 0, 0)'
+    themeObserver.trigger()
+    expect(meta.getAttribute('content')).toBe('#1a1b26')
+  })
+
   test('手机端会话菜单变化会同步到顶部标题，包括 React 原位更新的文本节点', () => {
     const { document, observers } = createMobilePatchHarness()
     const sessionButton = document.createElement('button')

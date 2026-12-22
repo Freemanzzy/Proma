@@ -3284,3 +3284,24 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 - `cool.proma.ops-dashboard` 暂停与恢复成对完成，常驻 `com.noir.assistant` 未暂停。脚本日志先进入成功分支并报告目标版本已安装，随后外层采集会话在收尾阶段收到 `INT`，未回显独立退出码；marker、进程、端口和健康快照复核均通过。
 - 装后 marker 为 `7b32e5bc`，启动日志包含主进程、正式配置目录、17888 和 scheduler 标记，最新启动窗口 `[FATAL]`/`[ERROR]` 与 Codex 模型刷新失败告警均为 0；定时任务 53 个、唯一 ID 53 个、`lastSessionId` 31 个，`GLOBAL_AGENTS.md` 853 字节保持不变。
 - Proma 当前仅监听 `127.0.0.1:17888`，未发现 CDP 端口。FIFO 实机验收未经明确同意继续跳过，待用户手动验证 Codex 新模型列表与两条真实对话。
+
+## 2026-12-22: 修复 Web Remote PWA 上下蓝边（动态同步 theme-color）
+
+解决 Android Chrome「添加到主屏幕」独立网页 App（standalone PWA）在深色模式与个人版配色（Nord / Tokyo Night / NieR / Swiss Ink）下顶部状态栏与底部手势导航栏固定显示亮蓝色 `#2563eb` 的问题（无数据格式变更、无新增 IPC）：
+
+- **清理写死的 `#2563eb` 默认值**：
+  - `apps/electron/src/main/lib/web-remote/web-remote-server.ts`：`/app/` 注入的 `theme-color` 改为按 `prefers-color-scheme` 区分的中性浅/深首帧默认值（`#ffffff` / `#1a1a1a`）。
+  - `apps/electron/src/main/lib/web-remote/web-remote-static.ts`：配对页 `/` 的 `theme-color` 改为匹配该页 `--bg` 的 `#f4f6fb`（浅色）与 `#101522`（深色）；`/manifest.webmanifest` 的 `theme_color` 与 `background_color` 改为 `#1a1a1a`（匹配 Proma 默认暗色背景，Web App Manifest 规范不支持在单字段写媒体查询，页面加载后立即由动态 `meta` 接管）。
+- **运行时动态跟随页面实际背景色**：
+  - `apps/electron/src/main/lib/web-remote/full-ui/mobile-patch/mobile-js.ts`：新增 `parseOpaqueColorToHex`、`resolvePageThemeColor`、`syncThemeColor` 与幂等 `installThemeColorSync`。
+  - 读取 `window.getComputedStyle(document.body).backgroundColor`（回退 `document.documentElement` 与 `.dark` 默认色），将不透明颜色规范为 `#rrggbb` 并收敛 `<head>` 为单条无 `media` 属性的权威 `<meta name="theme-color">`（避免多条标签命中顺序偏差）；颜色未变时做到 0 次 DOM 写入。
+  - 通过独立 `MutationObserver` 监听 `<html>` 的 `class`、`style`、`data-theme-palette` 变化（排在既有 3 个 observer 之后，保持既有索引与收敛行为），并在 `load` / `pageshow` 及宽屏 PWA 路径同步触发。
+- **单元测试**：
+  - `apps/electron/src/main/lib/web-remote/web-remote-server.test.ts`：更新 `/app/`、`/` 与 `/manifest.webmanifest` 的 `theme-color` 断言并确认不再包含 `#2563eb`。
+  - `apps/electron/src/main/lib/web-remote/full-ui/mobile-patch.test.ts`：新增测试覆盖不透明颜色解析（含 `rgb(r, g, b)` 与空格语法）、透明色回退、多 `media` meta 收敛到单标签、主题切换重同步与重复触发无多余写入。
+- **Codex 独立审查（1 轮非阻断，CLI `0.179.0`，`--base personal --rules docs/personal/review-rules.md`）**：
+  - 结论：**无 P0 阻断项**；发现 2 条 P2：
+    1. `mobile-js.ts:32`：移除 `media` 后仅监听 `<html>` 属性变化，未额外监听 `matchMedia('(prefers-color-scheme: dark)')` 变化事件。核实成立（当桌面端为 `system` 时桌面会推送更新 `html.dark`，但在仅手机系统切换且 `html` 类未变边界下不会触发），按 1 轮非阻断口径暂缓，记入 `docs/personal/backlog.md` #33。
+    2. `web-remote-static.ts:6`：manifest 固定深色 `#1a1a1a` 在浅色模式冷启动闪屏为深色。核实为 Web App Manifest 规范不支持媒体条件下的预期设计取舍（与 Proma 默认暗色一致，页面载入后立刻由动态 `meta` 同步为浅/深配色），无需修改。
+- **同步文档**：更新 `docs/personal/changelog.md`、`docs/personal/backlog.md`（新增 #33）。
+- **验证**：`bun run typecheck` 6 个 workspace 全绿；`bun test apps/electron/src/main/lib/web-remote/` **169 pass / 0 fail**（19 文件，844 expect() calls）；打包前全量单测见对应安装申请。未验证项：安装重启正式 Proma 后，在 Android Chrome 独立网页 App 刷新页面目视确认上下系统栏颜色与当前配色（Nord 深色等）融为一体。
