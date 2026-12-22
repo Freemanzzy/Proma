@@ -3305,3 +3305,11 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
     2. `web-remote-static.ts:6`：manifest 固定深色 `#1a1a1a` 在浅色模式冷启动闪屏为深色。核实为 Web App Manifest 规范不支持媒体条件下的预期设计取舍（与 Proma 默认暗色一致，页面载入后立刻由动态 `meta` 同步为浅/深配色），无需修改。
 - **同步文档**：更新 `docs/personal/changelog.md`、`docs/personal/backlog.md`（新增 #33）。
 - **验证**：`bun run typecheck` 6 个 workspace 全绿；`bun test apps/electron/src/main/lib/web-remote/` **169 pass / 0 fail**（19 文件，844 expect() calls）；打包前全量单测见对应安装申请。未验证项：安装重启正式 Proma 后，在 Android Chrome 独立网页 App 刷新页面目视确认上下系统栏颜色与当前配色（Nord 深色等）融为一体。
+
+## 2026-12-22: 安装 c3820726（Web Remote PWA 动态 theme-color）
+
+- 安装申请：`handoff/install-request-2026-12-22-2.md`；结果：`handoff/install-result-2026-12-22-2.md`。
+- 安装前复核通过：HEAD、origin 与构建 marker 一致，签名和 designated requirement 有效，无 `app-update.yml`；新增 theme-color 符号在包内可见，旧 `#2563eb` 写法为 0。
+- 用户确认无活动后，安装脚本完成备份校验（913,717 条目，缺失/多余/不匹配均为 0）与安装前后快照比对（2616 个会话，`SNAPSHOT MATCH`）。`cool.proma.ops-dashboard` 暂停与恢复成对完成，常驻 `com.noir.assistant` 未暂停。
+- 装后 marker 为 `c3820726`；启动关键标记齐全，最新启动窗口 `[FATAL]`/`[ERROR]` 均为 0；53 个自动化任务与 `GLOBAL_AGENTS.md` 853 字节保持完整；Proma 仅监听 `127.0.0.1:17888`，无 CDP 端口。
+- 外层命令采集会话未关闭，未回显单独退出码；安装成功日志及独立健康检查均通过。FIFO 实机验收未经明确同意继续跳过，待 Android Chrome PWA 手动验收主题色切换。
