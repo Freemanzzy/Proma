@@ -1,6 +1,45 @@
 export const MOBILE_JS = String.raw`(function(){
+  function parseOpaqueColorToHex(value){
+    if(typeof value!=='string')return '';
+    var input=value.trim().toLowerCase();
+    var hex=input.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/);
+    if(hex){var digits=hex[1];return digits.length===3?'#'+digits.split('').map(function(part){return part+part}).join(''):'#'+digits}
+    var match=input.match(/^rgba?\(\s*([+-]?(?:\d+\.?\d*|\.\d+))(?:\s*,\s*|\s+)([+-]?(?:\d+\.?\d*|\.\d+))(?:\s*,\s*|\s+)([+-]?(?:\d+\.?\d*|\.\d+))\s*(?:(,\s*|\/\s*)([+-]?(?:\d+\.?\d*|\.\d+)%?)\s*)?\)$/);
+    if(!match)return '';
+    var alpha=match[5]===undefined?1:match[5].endsWith('%')?Number(match[5].slice(0,-1))/100:Number(match[5]);
+    if(!Number.isFinite(alpha)||alpha!==1)return '';
+    var channels=[match[1],match[2],match[3]].map(function(channel){return Math.round(Math.min(255,Math.max(0,Number(channel)))).toString(16).padStart(2,'0')});
+    if(channels.some(function(channel){return channel==='NaN'}))return '';
+    return '#'+channels.join('');
+  }
+  function resolvePageThemeColor(){
+    if(typeof window.getComputedStyle==='function'){
+      var nodes=[document.body,document.documentElement];
+      for(var index=0;index<nodes.length;index++){
+        var node=nodes[index];if(!node)continue;
+        var color=parseOpaqueColorToHex(window.getComputedStyle(node).backgroundColor);
+        if(color)return color;
+      }
+    }
+    return document.documentElement.classList.contains('dark')?'#1a1a1a':'#ffffff';
+  }
+  function syncThemeColor(){
+    var color=resolvePageThemeColor();if(!document.head)return;
+    var metas=Array.from(document.head.querySelectorAll('meta[name="theme-color"]'));
+    if(metas.length===1&&!metas[0].hasAttribute('media')&&metas[0].getAttribute('content')===color&&document.documentElement.dataset.webRemoteThemeColor===color)return;
+    document.documentElement.dataset.webRemoteThemeColor=color;
+    var meta=metas[0];if(!meta){meta=document.createElement('meta');meta.setAttribute('name','theme-color');document.head.appendChild(meta)}
+    meta.removeAttribute('media');meta.setAttribute('content',color);
+    metas.slice(1).forEach(function(extra){extra.remove()});
+  }
+  function installThemeColorSync(){
+    if(document.documentElement.dataset.webRemoteThemeSync==='installed'){syncThemeColor();return}
+    document.documentElement.dataset.webRemoteThemeSync='installed';syncThemeColor();
+    new MutationObserver(syncThemeColor).observe(document.documentElement,{attributes:true,attributeFilter:['class','style','data-theme-palette']});
+    window.addEventListener('load',syncThemeColor,{once:true});window.addEventListener('pageshow',syncThemeColor);
+  }
   function start(){
-    if (window.innerWidth >= 768 && (window.screen?.width ?? window.innerWidth) >= 768) return;
+    if (window.innerWidth >= 768 && (window.screen?.width ?? window.innerWidth) >= 768) { installThemeColorSync(); return; }
   var body=document.body;
   var rightPanelTimer=0;
   var boundScrollers=new WeakSet();
@@ -419,7 +458,7 @@ export const MOBILE_JS = String.raw`(function(){
     }
     forwardMobileControl(target);
   }, true);
-  try { ensure(); new MutationObserver(ensure).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['aria-selected']}); new MutationObserver(syncRightPanel).observe(body,{attributes:true,attributeFilter:['data-web-remote-right-open']}); new MutationObserver(syncMenuButton).observe(body,{attributes:true,attributeFilter:['data-web-remote-sidebar-open']}); syncMenuButton(); } catch(error) { window.__PROMA_WEB_REMOTE_PATCH_ERROR=String(error); console.error('[Web Remote mobile patch] 初始化失败',error); }
+  try { ensure(); new MutationObserver(ensure).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['aria-selected']}); new MutationObserver(syncRightPanel).observe(body,{attributes:true,attributeFilter:['data-web-remote-right-open']}); new MutationObserver(syncMenuButton).observe(body,{attributes:true,attributeFilter:['data-web-remote-sidebar-open']}); syncMenuButton(); installThemeColorSync(); } catch(error) { window.__PROMA_WEB_REMOTE_PATCH_ERROR=String(error); console.error('[Web Remote mobile patch] 初始化失败',error); }
   var hiddenAt=0; var lifecycleReady=false; var recovering=false;
   window.setTimeout(function(){lifecycleReady=true},3000);
   function recover(){
