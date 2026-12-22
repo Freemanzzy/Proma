@@ -3313,3 +3313,19 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 - 用户确认无活动后，安装脚本完成备份校验（913,717 条目，缺失/多余/不匹配均为 0）与安装前后快照比对（2616 个会话，`SNAPSHOT MATCH`）。`cool.proma.ops-dashboard` 暂停与恢复成对完成，常驻 `com.noir.assistant` 未暂停。
 - 装后 marker 为 `c3820726`；启动关键标记齐全，最新启动窗口 `[FATAL]`/`[ERROR]` 均为 0；53 个自动化任务与 `GLOBAL_AGENTS.md` 853 字节保持完整；Proma 仅监听 `127.0.0.1:17888`，无 CDP 端口。
 - 外层命令采集会话未关闭，未回显单独退出码；安装成功日志及独立健康检查均通过。FIFO 实机验收未经明确同意继续跳过，待 Android Chrome PWA 手动验收主题色切换。
+
+## 2026-12-22: Web Remote `/app/` 启用 `viewport-fit=cover` 与安全区布局适配
+
+安装 `c3820726` 实测后，Android Chrome 独立网页 App 顶部状态栏已即时随配色变色，但底部手势导航栏因 `/app/` 缺少 `viewport-fit=cover` 仍由旧 WebAPK 缓存着底色。本次补齐 `viewport-fit=cover` 并同步适配顶栏与抽屉安全区（不改上游 `src/renderer/index.html`，无数据格式变更、无新增 IPC）：
+
+- **服务端注入 `viewport-fit=cover`**：
+  - `apps/electron/src/main/lib/web-remote/web-remote-server.ts`：新增并导出 `ensureViewportFitCover(html)`，在 `getRenderedIndex` 渲染 `/app/` 时为现有 `<meta name="viewport">` 幂等追加 `, viewport-fit=cover`（保留原属性与空白），缺失时在 `</head>` 前补齐。
+- **移动端安全区布局适配**：
+  - `apps/electron/src/main/lib/web-remote/full-ui/mobile-patch/mobile-css.ts`：在 `@media (max-width: 767px)` 声明 `--web-remote-topbar-height: calc(56px + env(safe-area-inset-top))`，将 `[data-web-remote-mobile-topbar]`、`[data-web-remote-app-content="true"]`、`[data-web-remote-panel="right"]`、`[data-web-remote-settings-notice]`、`[data-web-remote-mobile-tab-menu]` 从硬编码 `56px` 统一改为该变量；顶栏 `padding-top` 改为 `calc(7px + env(safe-area-inset-top))` 并加 `box-sizing: border-box`；左侧边栏补齐 `background: hsl(var(--background))` 与上下安全区内边距；右侧面板补齐 `padding-bottom: env(safe-area-inset-bottom)`；保留 `[data-web-remote-main="true"]` 原有底部安全区与键盘避让规则。
+- **单元测试**：
+  - `web-remote-server.test.ts`：校验 `/app/` 输出精确 `<meta name="viewport" content="width=device-width,initial-scale=1, viewport-fit=cover">` 且仅出现 1 次，覆盖 `ensureViewportFitCover` 幂等与缺失补齐。
+  - `mobile-patch.test.ts`：断言 `--web-remote-topbar-height` 与侧栏/右抽屉安全区规则存在且移除硬编码 `56px` 顶栏偏移。
+- **Codex 独立审查（1 轮非阻断，CLI `0.179.0`，`--base personal --rules docs/personal/review-rules.md`）**：
+  - 结论：**无 P0 阻断项**；发现 1 条 P2（`web-remote-server.ts:46`：若源页面已有非 `cover` 的 `viewport-fit=contain`，当前仅检测 `viewport-fit=` 存在即跳过而不会覆写为 `cover`）。核实成立（当前上游 `renderer/index.html` 无 `viewport-fit` 字段，不影响现网），按 1 轮非阻断口径暂缓，记入 `docs/personal/backlog.md` #34。
+- **同步文档**：更新 `docs/personal/changelog.md`、`docs/personal/backlog.md`（新增 #34）。
+- **验证**：`bun run typecheck` 6 个 workspace 全绿；`bun test apps/electron/src/main/lib/web-remote/` **171 pass / 0 fail**（19 文件，854 expect() calls）；打包前全量单测见对应安装申请。未验证项：安装重启正式 Proma 后，在 Android Chrome 独立网页 App 刷新（必要时重装主屏快捷方式以刷新旧 WebAPK manifest）目视确认底部手势栏变透明并与当前配色融合、且顶栏/侧栏/右抽屉不与状态栏或手势条重叠。

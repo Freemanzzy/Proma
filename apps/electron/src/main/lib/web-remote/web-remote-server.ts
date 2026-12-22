@@ -40,6 +40,26 @@ const WEB_REMOTE_PNG_ICON_FILES: Readonly<Record<string, string>> = Object.freez
 // 导致「添加到主屏幕」在 Android/iOS 上读不到 manifest、拿不到新图标。渲染时补齐，与根页保持一致。
 const WEB_REMOTE_APP_HEAD_LINKS = '<link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon.svg"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Proma"><meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#1a1a1a" media="(prefers-color-scheme: dark)">'
 
+export function ensureViewportFitCover(html: string): string {
+  let foundViewport = false
+  const updated = html.replace(/<meta\b[^>]*>/gi, (tag) => {
+    const name = tag.match(/\sname\s*=\s*(["'])(.*?)\1/i)
+    if (!name || name[2]!.toLowerCase() !== 'viewport') return tag
+    foundViewport = true
+    const content = tag.match(/(\s)content\s*=\s*(["'])(.*?)\2/i)
+    if (content) {
+      if (/\bviewport-fit\s*=/i.test(content[3]!)) return tag
+      const value = content[3]!.trim()
+        ? `${content[3]}, viewport-fit=cover`
+        : 'width=device-width, initial-scale=1.0, viewport-fit=cover'
+      return tag.replace(content[0], `${content[1]}content=${content[2]}${value}${content[2]}`)
+    }
+    return tag.replace(/\s*\/?\s*>$/, (ending) => ` content="width=device-width, initial-scale=1.0, viewport-fit=cover"${ending}`)
+  })
+  if (foundViewport) return updated
+  return updated.replace(/(<\/head\s*>)/i, '<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">$1')
+}
+
 type StaticEncoding = 'br' | 'gzip'
 
 interface StaticCacheEntry {
@@ -617,6 +637,7 @@ export class WebRemoteServer {
     if (existing && existing.filePath === filePath && existing.mtimeMs === sourceStat.mtimeMs && existing.size === sourceStat.size) return existing
     const nonce = randomBytes(16).toString('base64url')
     let html = sourceBody.toString('utf8')
+    html = ensureViewportFitCover(html)
     html = html.replace('</head>', `${WEB_REMOTE_APP_HEAD_LINKS}</head>`)
     html = html.replace(/<script>([\s\S]*?)<\/script>/, `<script nonce="${nonce}">$1</script>`)
     html = html.replace(/<script type="module"/, '<script src="/app/preload.js"></script><script type="module"')

@@ -158,3 +158,4 @@
     - b. `pi-codex-title-generator.ts` 调用 `buildCodexModel` 时补传 `proxyUrl: connection.proxyUrl`，使标题生成的目录预热也走代理（当前预热失败会回退动态兜底，正文请求仍走代理）。
     - c. `buildCodexModel` 首次缓存为空的远端预热超时缩短（如 2 秒）或改为由主进程向 `agent-runtime` 透传已同步模型元数据，避免慢网下同步等待最多 5 秒。
 33. **（低，Codex P2）Web Remote PWA `theme-color` 补充监听 `prefers-color-scheme` 变化**（2026-12-22 独立审查）：`mobile-js.ts` 当前通过 `MutationObserver` 监听 `<html>` 的 `class` / `style` / `data-theme-palette` 同步 `<meta name="theme-color">`，后续顺带加 `window.matchMedia?.('(prefers-color-scheme: dark)')?.addEventListener?.('change', syncThemeColor)` 覆盖不触发根属性变更的系统深浅切换边界。
+34. **（低，Codex P2）`ensureViewportFitCover` 覆写非 `cover` 的已有 `viewport-fit` 值**（2026-12-22 独立审查）：当前若源 HTML 已含 `viewport-fit=contain` / `auto` 会原样返回，后续顺带改为将非 `cover` 值替换为 `viewport-fit=cover` 并补单测。

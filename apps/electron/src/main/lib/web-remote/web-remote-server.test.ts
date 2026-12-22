@@ -25,6 +25,7 @@ mock.module('../agent-workspace-manager', () => ({ listAgentWorkspaces: () => [{
 mock.module('../agent-permission-service', () => ({ permissionService: { getPendingRequests: () => [], respondToPermission: () => null } }))
 
 let WebRemoteServer: typeof import('./web-remote-server').WebRemoteServer
+let ensureViewportFitCover: typeof import('./web-remote-server').ensureViewportFitCover
 let isWebRemoteEnabled: typeof import('./web-remote-service').isWebRemoteEnabled
 let isWebRemoteConfigDirAllowed: typeof import('./web-remote-service').isWebRemoteConfigDirAllowed
 let server: InstanceType<typeof WebRemoteServer>
@@ -44,7 +45,9 @@ const iconFixtures: Record<string, Buffer> = {
 }
 
 beforeAll(async () => {
-  WebRemoteServer = (await import('./web-remote-server')).WebRemoteServer
+  const webRemoteServer = await import('./web-remote-server')
+  WebRemoteServer = webRemoteServer.WebRemoteServer
+  ensureViewportFitCover = webRemoteServer.ensureViewportFitCover
   isWebRemoteEnabled = (await import('./web-remote-service')).isWebRemoteEnabled
   isWebRemoteConfigDirAllowed = (await import('./web-remote-service')).isWebRemoteConfigDirAllowed
   const config = { enabled: true, allowedOrigin: 'https://proma.example', allowedWorkspaceIds: ['ws-1'], allowedTailscaleLogins: ['lee@example.com'], trustedTailscaleNodes: ['trusted-phone'] }
@@ -198,6 +201,8 @@ describe('WebRemoteServer loopback integration', () => {
     expect(html).toContain(manifestLink)
     expect(html).toContain(appleTouchIconLink)
     expect(html).toContain(faviconLink)
+    expect(html).toContain('<meta name="viewport" content="width=device-width,initial-scale=1, viewport-fit=cover">')
+    expect(html.match(/<meta\s+name="viewport"/gi)).toHaveLength(1)
     expect(html.split(manifestLink)).toHaveLength(2)
     expect(html.split(appleTouchIconLink)).toHaveLength(2)
     expect(html.split(faviconLink)).toHaveLength(2)
@@ -206,6 +211,14 @@ describe('WebRemoteServer loopback integration', () => {
     expect(html).toContain('<meta name="theme-color" content="#1a1a1a" media="(prefers-color-scheme: dark)">')
     expect(html).not.toContain('#2563eb')
     expect(html.indexOf(manifestLink)).toBeLessThan(html.indexOf('</head>'))
+  })
+
+  test('viewport-fit=cover 注入具备幂等性，并可补齐缺失的 viewport meta', () => {
+    const existing = '<html><head><meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" /></head></html>'
+    expect(ensureViewportFitCover(existing)).toBe(existing)
+
+    const missing = ensureViewportFitCover('<html><head><title>App</title></head></html>')
+    expect(missing).toContain('<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"></head>')
   })
 
   test('preload 缺失且开发模式重建失败时返回中文错误页而非空白页面', async () => {

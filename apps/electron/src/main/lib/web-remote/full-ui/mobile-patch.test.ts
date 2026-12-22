@@ -196,6 +196,16 @@ describe('renderWebRemoteMobilePatch DOM write convergence', () => {
     expect(topbarTitle.textContent?.trim()).toBe('新标题')
   })
 
+  test('手机端安全区规则扩展顶栏并避开侧栏和右侧面板', () => {
+    const html = renderWebRemoteMobilePatch()
+    expect(html).toContain('--web-remote-topbar-height:calc(56px + env(safe-area-inset-top))')
+    expect(html).toContain('padding:calc(7px + env(safe-area-inset-top))')
+    expect(html).toContain('padding-top:env(safe-area-inset-top); padding-bottom:env(safe-area-inset-bottom); box-sizing:border-box;')
+    expect(html).toContain('padding-bottom:env(safe-area-inset-bottom); box-sizing:border-box;')
+    expect(html).not.toContain('padding-top:56px!important;')
+    expect(html).not.toContain('height:calc(100dvh - 56px)!important;')
+  })
+
   test('手机端消息表格可横向触摸滚动、正文收窄，重复标题规则不再事后改写 composer', () => {
     const html = renderWebRemoteMobilePatch()
     expect(html).toContain('[data-web-remote-main="true"] .message-item [class*="pl-[46px]"] { padding-left:0!important; }')
