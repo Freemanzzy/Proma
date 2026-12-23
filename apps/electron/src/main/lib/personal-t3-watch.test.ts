@@ -106,6 +106,31 @@ describe('T3 watch state machine', () => {
     await add(h)
     expect(h.notices[0]?.kind).toBe('stopped')
   })
+  it('只在出现新问题时通知，不因排序、移除、查询失败或重启重报', async () => {
+    const storage = createT3WatchStorage(join(await temp(), 'questions.json'))
+    const h = harness(storage)
+    h.setThread({ pendingRequestCount: 2, pendingQuestionRequestIds: ['A', 'B'] })
+    await add(h)
+    expect(h.notices).toHaveLength(1)
+    await h.controller.acknowledge(h.notices.map(n => n.id))
+    h.controller.stop()
+
+    const resumed = harness(storage)
+    resumed.setThread({ pendingRequestCount: 2, pendingQuestionRequestIds: ['B', 'A'] })
+    await resumed.controller.tick()
+    resumed.setThread({ pendingRequestCount: 1, pendingQuestionRequestIds: ['B'] })
+    await resumed.controller.tick()
+    resumed.setError(); await resumed.controller.tick(); resumed.setError(false)
+    resumed.setThread({ pendingQuestionRequestIds: undefined }); await resumed.controller.tick()
+    resumed.setThread({ pendingQuestionRequestIds: ['B'] }); await resumed.controller.tick()
+    expect(resumed.notices).toEqual([])
+    resumed.setThread({ pendingRequestCount: 2, pendingQuestionRequestIds: ['B', 'C'] })
+    await resumed.controller.tick(); await resumed.controller.tick()
+    expect(resumed.notices.map(n => n.kind)).toEqual(['pending'])
+    resumed.setThread({ pendingRequestCount: 0, pendingQuestionRequestIds: undefined })
+    await resumed.controller.tick()
+    expect((await storage.load() as T3WatchState).watches[0]?.pendingQuestionRequestIds).toBeUndefined()
+  })
   it('pending 0 → 1 notifies once per edge and continues until stopped', async () => {
     const h = harness(); await add(h)
     h.setThread({ pendingRequestCount: 1 })
@@ -457,6 +482,39 @@ describe('T3 IO and Pi tool boundaries', () => {
     expect(await failure({ code: 1, stderr: 'Thread mcp:test-1 is no longer available. Details' })).toEqual({ kind: 'missing' })
     await expect(failure({ code: 'ENOENT' })).rejects.toThrow('查询失败')
     await expect(failure({ code: 1, killed: true, stderr: 'Thread mcp:test-1 is no longer available.' })).rejects.toThrow('查询失败')
+  })
+  it('同一 run 连问三次：每次只看到一个待答请求，仍分别唤醒，最后正常收口', async () => {
+    let thread = running()
+    const messages: string[] = []
+    const wake = createPersonalDelegationWakeController({
+      enabled: () => true, getParentSession: () => ({ channelId: 'fixture' }), isBusy: () => false,
+      requireDeliveryConfirmation: true, coalesceMs: 2, log: () => {},
+      runAgentHeadless: async (input, callbacks) => { messages.push(input.userMessage); callbacks.onUserMessagePersisted?.() },
+      formatMessage: records => formatT3WakeMessage(records.map(r => r.title)),
+      onSettled: records => { void h.controller.acknowledge(records.map(r => r.delegationId)) },
+    })
+    cleanup.push(() => wake.dispose())
+    const h = harness({
+      query: id => queryT3Thread(id, { resolve: async () => '/fixture/t3', runner: async () => ({
+        stdout: JSON.stringify({ thread, messages: [{ text: 'private' }], error: null }), stderr: '',
+      }) }),
+      notify: n => wake.notifyFinished({ delegationId: n.id, parentSessionId: n.sessionId, title: formatT3Notice(n), status: n.kind, channelId: '' }),
+    })
+    await add(h)
+    for (const [i, id] of ['q1', 'q2', 'q3'].entries()) {
+      thread = { ...running(), pendingRequestCount: 1, pendingQuestionRequestIds: [id] }
+      await h.controller.tick(); await delay(); await h.controller.tick()
+      expect(messages).toHaveLength(i + 1)
+      expect(messages[i]).toContain('在等回答')
+      expect(h.state()?.notices).toEqual([])
+      expect(JSON.stringify(h.state())).not.toContain('private')
+    }
+    thread = { ...running(), status: 'completed', activeRunId: null }
+    await h.controller.tick(); await delay()
+    expect(messages).toHaveLength(4)
+    expect(messages[3]).toContain('已停下')
+    expect(messages[3]).toContain('重新用 t3_watch add 登记')
+    expect(h.state()?.watches).toEqual([])
   })
   it('real fake executable goes running → completed and emits one merged wake, without any model request', async () => {
     const dir = await temp()

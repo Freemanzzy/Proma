@@ -58,7 +58,12 @@ export async function queryT3Thread(id: string, options: { runner?: T3Runner; re
   if (data.error || !isT3Thread(data.thread, id)) throw new Error('T3 返回格式无效。')
   // Persist only the status projection, never the (potentially large/private) messages array.
   const t = data.thread
-  return { kind: 'thread', thread: { threadId: t.threadId, title: t.title.slice(0, 500), status: t.status.slice(0, 80), activeRunId: t.activeRunId, runCount: t.runCount, pendingRequestCount: t.pendingRequestCount, archived: t.archived, branch: t.branch?.slice(0, 500), worktreePath: t.worktreePath?.slice(0, 2000) } }
+  return { kind: 'thread', thread: {
+    threadId: t.threadId, title: t.title.slice(0, 500), status: t.status.slice(0, 80), activeRunId: t.activeRunId,
+    runCount: t.runCount, pendingRequestCount: t.pendingRequestCount,
+    ...(t.pendingQuestionRequestIds?.length ? { pendingQuestionRequestIds: t.pendingQuestionRequestIds } : {}),
+    archived: t.archived, branch: t.branch?.slice(0, 500), worktreePath: t.worktreePath?.slice(0, 2000),
+  } }
 }
 export function createT3WatchStorage(path: string) {
   return {
