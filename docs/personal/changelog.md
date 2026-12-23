@@ -3329,3 +3329,9 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
   - 结论：**无 P0 阻断项**；发现 1 条 P2（`web-remote-server.ts:46`：若源页面已有非 `cover` 的 `viewport-fit=contain`，当前仅检测 `viewport-fit=` 存在即跳过而不会覆写为 `cover`）。核实成立（当前上游 `renderer/index.html` 无 `viewport-fit` 字段，不影响现网），按 1 轮非阻断口径暂缓，记入 `docs/personal/backlog.md` #34。
 - **同步文档**：更新 `docs/personal/changelog.md`、`docs/personal/backlog.md`（新增 #34）。
 - **验证**：`bun run typecheck` 6 个 workspace 全绿；`bun test apps/electron/src/main/lib/web-remote/` **171 pass / 0 fail**（19 文件，854 expect() calls）；打包前全量单测见对应安装申请。未验证项：安装重启正式 Proma 后，在 Android Chrome 独立网页 App 刷新（必要时重装主屏快捷方式以刷新旧 WebAPK manifest）目视确认底部手势栏变透明并与当前配色融合、且顶栏/侧栏/右抽屉不与状态栏或手势条重叠。
+
+## 2026-12-24: T3 连续问询按问题 ID 再次唤醒原会话
+
+- 旧版仅看待答计数的上升沿。同一 run 内 A → B → C 且每次轮询均为 1 时只通知一次。核对 T3 v0.1.17 的 CLI 和服务端实现后，在状态投影中保留 `pendingQuestionRequestIds`，登记按集合新增识别后续问题，沿用版本 1 持久化与原有通知回执。已停下线程续派时提示重新登记。见 [T3 自动回报](t3-watch.md)。
+- 验证：新增两项回归在旧实现均失败，修复后 T3 与唤醒相关测试 137 通过、0 失败，六个工作包类型检查通过。模拟 CLI 返回、投递回执及重启，三次问询分别触发，结束另报一次。不含真实模型问答或安装后桌面验收。
+- Codex CLI 0.180.0-alpha.5 只读审查本次代码与测试：无 P0；1 条 P2 已复现，暂缓（backlog #35）。旧状态无 ID 时无法区分已通知的问题和刚换的新问题，直接静默建基线可能漏掉后者。模拟旧登记 A、A、B、C，通知累计 1、1、2、3。

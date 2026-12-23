@@ -4,6 +4,8 @@
 
 ## 待合入分支（已验证、未发布）
 
+- `fix/t3-followup-questions-20261224`：本地分支，连续问询按问题 ID 唤醒；相关测试与类型检查通过，未合入、未发布，待安装后真实线程验收。见 changelog 2026-12-24。
+
 - 当前安装：`96ece4fd`（2026-12-18 17:03，T3 授权自动续约 + 启动 WARN 降噪；见 install-result-2026-12-18-3。之前 `fdee8757` T3 真实状态与 interrupt schema 适配，`3181eb0d` 为会话并行任务修复 + T3 自动回报 + 停止时同步中断；Claude Code 安装，见 install-result-2026-12-18-2）。T3 MCP 13:06 授权（default/t3 保持关闭）。**14:52 真实验收通过**：waiting 状态（后台 `sleep 900`）的测试线程被用户 Stop 同步中断，桌面提示“已中断 T3 线程 1 个”，2 秒后线程 completed、后台 sleep 结束，监视登记与 outbox 清空。**待观察**：T3 令牌约 2027-01-17 到期，自动续约预计 01-14 前后首次触发；之后核对 main.log `[T3 授权]` 与凭据更新。`5ff3b910` 的 NieR 配色与飞书回复验收仍待用户反馈；FIFO 实机验收用户未同意。正式数据现有 2 个 confined 工作区（`bot-1`、`bot`），回退到 `42b83249` 之前的版本前须按 fallback-runbook §3 先停用客户 Bot。
 - 待用户日常实测：桌面排队消息（运行中再发、Cmd+R 恢复）；会话内搜索与 minimap（窗口化加载后）。用户 2026-10-31：保持现状，不主动安排，有问题再反馈。
 - 观察：手机 PDF 预览页“省流量”胶囊压住缩放控件（用户 10-19 决定先不做）。
@@ -159,3 +161,5 @@
     - c. `buildCodexModel` 首次缓存为空的远端预热超时缩短（如 2 秒）或改为由主进程向 `agent-runtime` 透传已同步模型元数据，避免慢网下同步等待最多 5 秒。
 33. **（低，Codex P2）Web Remote PWA `theme-color` 补充监听 `prefers-color-scheme` 变化**（2026-12-22 独立审查）：`mobile-js.ts` 当前通过 `MutationObserver` 监听 `<html>` 的 `class` / `style` / `data-theme-palette` 同步 `<meta name="theme-color">`，后续顺带加 `window.matchMedia?.('(prefers-color-scheme: dark)')?.addEventListener?.('change', syncThemeColor)` 覆盖不触发根属性变更的系统深浅切换边界。
 34. **（低，Codex P2）`ensureViewportFitCover` 覆写非 `cover` 的已有 `viewport-fit` 值**（2026-12-22 独立审查）：当前若源 HTML 已含 `viewport-fit=contain` / `auto` 会原样返回，后续顺带改为将非 `cover` 值替换为 `viewport-fit=cover` 并补单测。
+
+35. **（低，Codex P2）T3 首次获得问题 ID 时可能补报一次**：旧登记仅有 `pending: true`，不能判定当前问题是不是之前的那一个。暂保留补报，优先避免漏掉新问题。若后续能取得旧问题的可靠标识，再优化迁移去重。
