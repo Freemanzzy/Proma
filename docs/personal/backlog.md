@@ -4,7 +4,7 @@
 
 ## 待合入分支（已验证、未发布）
 
-- 已合入、待安装：T3 连续问询按问题 ID 唤醒（`5ed7e591`），与 Web Remote 移动端安全区适配（`b3b2c1c7`）一并打包，待安装后验收真实线程和手机布局。见 changelog 2026-12-24。
+- 已合入、待安装：Web Remote 移动端安全区适配（`b3b2c1c7`）、T3 连续问询按问题 ID 唤醒（`5ed7e591` / `7f397856`）、以及「项目记忆」接入 `GLOBAL_AGENTS.md` 查看与编辑入口（2026-12-24）三项改动一并打包，待安装后验收真实线程、手机安全区布局与项目记忆全局指令入口。见 changelog 2026-12-24。
 
 - 当前安装：`c3820726`（见 install-result-2026-12-22-2）。此前安装：`96ece4fd`（2026-12-18 17:03，T3 授权自动续约 + 启动 WARN 降噪；见 install-result-2026-12-18-3。之前 `fdee8757` T3 真实状态与 interrupt schema 适配，`3181eb0d` 为会话并行任务修复 + T3 自动回报 + 停止时同步中断；Claude Code 安装，见 install-result-2026-12-18-2）。T3 MCP 13:06 授权（default/t3 保持关闭）。**14:52 真实验收通过**：waiting 状态（后台 `sleep 900`）的测试线程被用户 Stop 同步中断，桌面提示“已中断 T3 线程 1 个”，2 秒后线程 completed、后台 sleep 结束，监视登记与 outbox 清空。**待观察**：T3 令牌约 2027-01-17 到期，自动续约预计 01-14 前后首次触发；之后核对 main.log `[T3 授权]` 与凭据更新。`5ff3b910` 的 NieR 配色与飞书回复验收仍待用户反馈；FIFO 实机验收用户未同意。正式数据现有 2 个 confined 工作区（`bot-1`、`bot`），回退到 `42b83249` 之前的版本前须按 fallback-runbook §3 先停用客户 Bot。
 - 待用户日常实测：桌面排队消息（运行中再发、Cmd+R 恢复）；会话内搜索与 minimap（窗口化加载后）。用户 2026-10-31：保持现状，不主动安排，有问题再反馈。
@@ -154,7 +154,7 @@
     - d. `default/workspace-files/workspace-files/.context/cumulative-product-analysis/` 是误放的嵌套目录（非空，未删除），待查明是哪个脚本写入后再归位。
 29. **（用户决定）NieR 配色对比度与终端 ANSI**（2026-12-13）：深色 `--destructive` 文字在卡片上 4.33、深色查找高亮 4.48（<4.5）；终端 ANSI 16 色未随配色（浅色米底上 11 色 <3:1），可给配色格式加可选 `ansi` 字段。另：手机端不能切换配色（`settings:update` denied，沿用）。
 30. **整理工具批量迁移会覆盖会话 `updatedAt`**（2026-12-14 用户发现 RockMount 会话不按时间排序）：工具沿用上游 move 语义把整批会话 `updatedAt` 设为同一时刻，侧栏失序。数据已用一次性脚本恢复（install-request-2026-12-14-2）。待办：`personal-workspace-reorg.ts` 批量迁移时保留原 `updatedAt`（与上游单个移动“置顶”语义区分），补测试，下次批量整理前完成。
-31. **（低，Codex P2）`personal-global-agents.ts` 拒绝非法 UTF-8 字节**（2026-12-21 独立审查）：当前用 `contentBuffer.includes(0x00)` + `toString('utf8')`，不含 NUL 的非法 UTF-8 字节（如 `0xff`）会被替换为 U+FFFD 后仍注入。后续顺带改用 `new TextDecoder('utf-8', { fatal: true }).decode(contentBuffer)` 捕获异常并跳过，补单测。
+31. **（低，Codex P2）`personal-global-agents.ts` 拒绝非法 UTF-8 字节**（2026-12-21 与 2026-12-24 独立审查）：当前共享读取路径 `readPersonalGlobalAgentsBounded` 使用 `contentBuffer.includes(0x00)` + `toString('utf8')`，不含 NUL 的非法 UTF-8 字节（如 `0xff`）会被替换为 U+FFFD 后注入或打开编辑（保存时会改写原字节）。后续顺带改用 `new TextDecoder('utf-8', { fatal: true }).decode(contentBuffer)` 捕获异常并统一拦截注入与编辑，补单测。
 32. **（低，Codex P2）Codex 跨进程预热隔离与细节优化**（2026-12-21 独立审查，3 条 P2 汇总）：
     - a. `pi-model-registry.ts` 的 `recentRemoteCodexModels` 与 `inflightCodexRemoteWarmup` 按 `(accountId/tokenHash, proxyUrl)` 分桶，避免未来多账号/多代理并发时跨会话串用目录。
     - b. `pi-codex-title-generator.ts` 调用 `buildCodexModel` 时补传 `proxyUrl: connection.proxyUrl`，使标题生成的目录预热也走代理（当前预热失败会回退动态兜底，正文请求仍走代理）。

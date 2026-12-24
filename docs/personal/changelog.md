@@ -3339,3 +3339,21 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 ## 2026-12-24: 合并 T3 连续问询修复，与手机安全区适配一并打包
 
 - 在已有 Web Remote 安全区适配的 `b3b2c1c7` 上合入 `5ed7e591`，未改动两项已审查的实现和测试。同步更新 `docs/personal/backlog.md` 的合入状态与已安装基线。原 12 月 22 日第 3 份安装申请已撤回，安装基线仍为 `c3820726`。
+
+## 2026-12-24: 「项目记忆」接入 `GLOBAL_AGENTS.md` 查看与编辑入口
+
+- **背景与目标**：`GLOBAL_AGENTS.md` 全局指令此前仅在运行期后台注入，在 Proma「项目记忆」界面中不可见。本次在「项目记忆」全屏页与右侧嵌入式 Tab 中为非受限工作区补齐查看、创建与编辑入口，并与已有待发布的手机安全区适配（`b3b2c1c7`）及 T3 连续问询修复（`7f397856`）一并打包发布。
+- **主进程与安全边界**：
+  - `apps/electron/src/types/personal-global-agents.ts`：新增个人版通道常量 `agent:personal-read-global-agents-md`、`agent:personal-write-global-agents-md`。
+  - `apps/electron/src/main/lib/personal-global-agents.ts`：抽取有界读取辅助 `readPersonalGlobalAgentsBounded`，新增 `isPersonalGlobalAgentsWorkspaceAllowed`、`getPersonalGlobalAgentsSummary`、`readPersonalGlobalAgentsDocument`、`writePersonalGlobalAgentsDocument`；统一复用 64 KiB 上限、NUL 二进制拒绝、FIFO 非阻塞与目录防护、`expectedContent` 乐观锁冲突检测、符号链接保护（防止 `writeTextFileAtomic` rename 破坏用户软链）及原子写入。
+  - `apps/electron/src/main/lib/agent-workspace-manager.ts`、`packages/shared/src/types/agent.ts`、`apps/electron/src/main/ipc.ts`、`apps/electron/src/preload/index.ts`：`WorkspaceMemorySummary` 新增可选 `globalAgentsMd`（仅非受限且已注册工作区返回），注册并暴露按 `workspaceSlug` 鉴权的读写 IPC，受限工作区（`confined`）直接拒绝。
+  - `apps/electron/src/main/lib/web-remote/full-ui/channel-policy.ts`、`web-remote-ipc.ts`：登记读取通道 `{ level: 'workspace', scope: 'workspace' }` 与写入通道 `{ level: 'confirm', scope: 'workspace' }`（附中文确认摘要）。
+- **前端界面**：
+  - `apps/electron/src/renderer/components/agent-skills/WorkspaceMemoryTab.tsx`：当 `summary.globalAgentsMd` 存在时在左侧列表顶部、`AGENTS.md` 上方展示 `GLOBAL_AGENTS.md` 入口（`Globe` 图标 +「全局指令」），选中后顶部标注「全局共享 · 非受限工作区 · ≤ 64 KB」，复用 `LiveMarkdownEditor` 自动保存、`Cmd/Ctrl+S`、外部更新冲突横幅与在 Finder 中显示；默认仍选中工作区 `AGENTS.md`。
+- **单元测试与验证**：
+  - `personal-global-agents.test.ts` 新增 3 组用例（13 pass / 0 fail）：覆盖受限/缺失工作区判定、摘要与文档读取（缺失/空文件/正常/超 64 KB/二进制/目录/FIFO）、文档写入（创建/更新/乐观锁冲突/删除冲突/超限/NUL/符号链接保护/目录拒绝）。
+  - `full-ui-security.test.ts` 新增 1 组用例（全文件 49 pass / 0 fail）：覆盖新通道登记、越权工作区读写拒绝、授权工作区读放行、写入一次性确认挑战与 token 重放拒绝。
+  - `bun run typecheck` 6 个 workspace 全绿；打包前全量单测结果见对应安装申请。
+- **Codex 独立审查（1 轮非阻断，CLI `0.180.0-alpha.5.1`，`--base personal --rules docs/personal/review-rules.md`）**：
+  - 结论：**无 P0 阻断项**；发现 1 条 P2（`personal-global-agents.ts:56`：不含 NUL 的非法 UTF-8 字节经 `toString('utf8')` 解码为 U+FFFD 后若保存会改写原字节）。核实成立，与 backlog #31 同源，已合并登记至 `docs/personal/backlog.md` #31 暂缓处理。未验证项：安装重启正式 Proma 后在桌面与手机 Web Remote 打开「项目记忆」实测查看、编辑自动保存、受限工作区隐藏入口与手机端写入确认弹窗。
+- **同步文档**：更新 `PERSONAL.md`、`docs/personal/backlog.md`（合并更新待安装批次与 #31）、`docs/personal/changelog.md`。
