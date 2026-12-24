@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { toast } from 'sonner'
-import { AlertTriangle, Brain, ChevronDown, ChevronRight, FileText, FolderOpen, RefreshCw, Sparkles } from 'lucide-react'
+import { AlertTriangle, Brain, ChevronDown, ChevronRight, FileText, FolderOpen, Globe, RefreshCw, Sparkles } from 'lucide-react'
 import type { SkillFileNode, WorkspaceMemorySummary } from '@proma/shared'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -22,6 +22,7 @@ import {
 } from './workspaceMemoryInitPrompt'
 
 type SelectedMemoryFile =
+  | { kind: 'global-agents'; relativePath: 'GLOBAL_AGENTS.md'; title: string; absolutePath: string }
   | { kind: 'agents'; relativePath: 'AGENTS.md'; title: string; absolutePath: string }
   | { kind: 'auto'; relativePath: string; title: string; absolutePath: string }
 
@@ -129,15 +130,19 @@ export function WorkspaceMemoryTab({ workspaceSlug, sessionId, search, embedded 
 
   /** 底层写入：先核验磁盘仍是打开时的基线，避免自动保存覆盖外部更新。 */
   const persistTarget = React.useCallback(async (target: SelectedMemoryFile, text: string, baseText: string): Promise<void> => {
-    if (target.kind === 'agents') {
+    if (target.kind === 'global-agents') {
+      await window.electronAPI.writePersonalGlobalAgentsMd(workspaceSlug, text, baseText)
+    } else if (target.kind === 'agents') {
       await window.electronAPI.writeWorkspaceAgentsMd(workspaceSlug, text, baseText)
     } else {
       await window.electronAPI.writeWorkspaceAutoMemoryFile(workspaceSlug, target.relativePath, text, baseText)
     }
     const nextSummary = await refreshSummaryAndTree()
-    const nextAbsolute = target.kind === 'agents'
-      ? nextSummary.agentsMd.path
-      : autoMemoryPath(nextSummary, target.relativePath)
+    const nextAbsolute = target.kind === 'global-agents'
+      ? (nextSummary.globalAgentsMd?.path ?? target.absolutePath)
+      : target.kind === 'agents'
+        ? nextSummary.agentsMd.path
+        : autoMemoryPath(nextSummary, target.relativePath)
     // 仅当用户仍停留在同一文件时才回写 absolutePath，避免覆盖已切换到别处的 selected
     setSelected((prev) => (prev && prev.kind === target.kind && prev.relativePath === target.relativePath
       ? { ...prev, absolutePath: nextAbsolute }
@@ -175,6 +180,38 @@ export function WorkspaceMemoryTab({ workspaceSlug, sessionId, search, embedded 
       persistInFlightRef.current = null
     }
   }, [persistTarget])
+
+  const openGlobalAgents = React.useCallback(async (knownSummary?: WorkspaceMemorySummary): Promise<void> => {
+    if (saveStateRef.current.saveConflict) {
+      toast.error('当前文件有外部更新，请先刷新或复制修改后再切换。')
+      return
+    }
+    await flushPendingSave()
+    setLoadingFile(true)
+    try {
+      const currentSummary = knownSummary ?? summary ?? await window.electronAPI.getWorkspaceMemorySummary(workspaceSlug)
+      if (!currentSummary.globalAgentsMd) {
+        toast.error('当前工作区不可访问全局指令 GLOBAL_AGENTS.md')
+        return
+      }
+      const file = await window.electronAPI.readPersonalGlobalAgentsMd(workspaceSlug)
+      setSelected({
+        kind: 'global-agents',
+        relativePath: 'GLOBAL_AGENTS.md',
+        title: 'GLOBAL_AGENTS.md',
+        absolutePath: currentSummary.globalAgentsMd.path,
+      })
+      setEditText(file.content ?? '')
+      setEditBaseText(file.content ?? '')
+      setSaveConflict(false)
+      setIsDirty(false)
+    } catch (err) {
+      console.error('[工作区记忆] 读取 GLOBAL_AGENTS.md 失败:', err)
+      toast.error(err instanceof Error ? err.message : '读取 GLOBAL_AGENTS.md 失败')
+    } finally {
+      setLoadingFile(false)
+    }
+  }, [summary, workspaceSlug, flushPendingSave])
 
   const openAgents = React.useCallback(async (knownSummary?: WorkspaceMemorySummary): Promise<void> => {
     if (saveStateRef.current.saveConflict) {
@@ -271,6 +308,12 @@ export function WorkspaceMemoryTab({ workspaceSlug, sessionId, search, embedded 
       const nextSummary = await refreshSummaryAndTree()
       if (selected?.kind === 'auto') {
         await openAutoFile(selected.relativePath, nextSummary)
+      } else if (selected?.kind === 'global-agents') {
+        if (nextSummary.globalAgentsMd) {
+          await openGlobalAgents(nextSummary)
+        } else {
+          await openAgents(nextSummary)
+        }
       } else {
         await openAgents(nextSummary)
       }
@@ -280,7 +323,7 @@ export function WorkspaceMemoryTab({ workspaceSlug, sessionId, search, embedded 
     } finally {
       setLoading(false)
     }
-  }, [openAutoFile, openAgents, refreshSummaryAndTree, selected, flushPendingSave])
+  }, [openAutoFile, openAgents, openGlobalAgents, refreshSummaryAndTree, selected, flushPendingSave])
 
   React.useEffect(() => {
     let cancelled = false
@@ -524,6 +567,18 @@ export function WorkspaceMemoryTab({ workspaceSlug, sessionId, search, embedded 
               </div>
             )}
             <div className="min-h-0 flex-1 overflow-y-auto p-2">
+              {summary.globalAgentsMd && (
+                <div className="mb-0.5">
+                  <FileButton
+                    active={selected?.kind === 'global-agents'}
+                    icon={<Globe size={14} />}
+                    label="GLOBAL_AGENTS.md"
+                    meta="全局指令"
+                    onClick={() => void openGlobalAgents(summary)}
+                    onReveal={() => window.electronAPI.showItemInFolder(summary.globalAgentsMd!.path)}
+                  />
+                </div>
+              )}
               <FileButton
                 active={selected?.kind === 'agents'}
                 icon={<FileText size={14} />}
@@ -570,8 +625,15 @@ export function WorkspaceMemoryTab({ workspaceSlug, sessionId, search, embedded 
             {embedded && selected && <button type="button" data-web-remote-mobile-back="true" className="hidden items-center gap-1 border-b border-border/50 px-3 py-2 text-sm" onClick={() => { void flushPendingSave().then(() => setSelected(null)) }}>‹ 返回记忆文件</button>}
             <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/50 px-4 py-3">
               <div className="min-w-0">
-                <div className="truncate text-sm font-medium text-foreground">
-                  {selected?.title ?? '未选择文件'}
+                <div className="flex items-center gap-2">
+                  <div className="truncate text-sm font-medium text-foreground">
+                    {selected?.title ?? '未选择文件'}
+                  </div>
+                  {selected?.kind === 'global-agents' && (
+                    <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                      全局共享 · 非受限工作区 · ≤ 64 KB
+                    </span>
+                  )}
                 </div>
                 <div data-web-remote-memory-path="true" className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
                   {selected?.absolutePath ?? '从左侧选择一个记忆文件'}

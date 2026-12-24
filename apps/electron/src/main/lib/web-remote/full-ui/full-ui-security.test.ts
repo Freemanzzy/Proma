@@ -878,4 +878,45 @@ describe('new workspace suggestion on mobile', () => {
     expect(calls).toBe(0)
     ws.emit('close', 1000, Buffer.from('test complete'))
   })
+
+  test('GLOBAL_AGENTS.md channels enforce workspace scope on read and one-time confirmation on write', async () => {
+    expect(getDeclaredWebRemoteChannels()).toContain('agent:personal-read-global-agents-md')
+    expect(getDeclaredWebRemoteChannels()).toContain('agent:personal-write-global-agents-md')
+    expect(getWebRemoteChannelPolicy('agent:personal-read-global-agents-md')).toMatchObject({ level: 'workspace', scope: 'workspace' })
+    expect(getWebRemoteChannelPolicy('agent:personal-write-global-agents-md')).toMatchObject({ level: 'confirm', scope: 'workspace' })
+
+    const bridge = new WebRemoteIpcBridge({ allowedWorkspaceIds: ['source'] }, resolvers)
+    let readCalls = 0
+    let writeCalls = 0
+    bridge.registerInvoke('agent:personal-read-global-agents-md', async () => { readCalls++; return { relativePath: 'GLOBAL_AGENTS.md', isText: true, size: 6, content: 'global' } })
+    bridge.registerInvoke('agent:personal-write-global-agents-md', async () => { writeCalls++; return undefined })
+
+    const ws = client(bridge)
+    const deniedRead = await invoke(ws, 'agent:personal-read-global-agents-md', ['target'])
+    expect(deniedRead.error.denied).toBe(true)
+    expect(readCalls).toBe(0)
+
+    const allowedRead = await invoke(ws, 'agent:personal-read-global-agents-md', ['source'])
+    expect(allowedRead.error).toBeUndefined()
+    expect(allowedRead.value.content).toBe('global')
+    expect(readCalls).toBe(1)
+
+    const deniedWrite = await invoke(ws, 'agent:personal-write-global-agents-md', ['target', 'next', 'global'])
+    expect(deniedWrite.error.denied).toBe(true)
+    expect(writeCalls).toBe(0)
+
+    const challenge = await invoke(ws, 'agent:personal-write-global-agents-md', ['source', 'next', 'global'])
+    expect(challenge.error.needsConfirm).toBe(true)
+    expect(challenge.error.summary).toContain('GLOBAL_AGENTS.md')
+    expect(writeCalls).toBe(0)
+
+    const confirmedWrite = await invoke(ws, 'agent:personal-write-global-agents-md', ['source', 'next', 'global'], { confirmToken: challenge.error.token })
+    expect(confirmedWrite.error).toBeUndefined()
+    expect(writeCalls).toBe(1)
+
+    const replayedWrite = await invoke(ws, 'agent:personal-write-global-agents-md', ['source', 'next', 'global'], { confirmToken: challenge.error.token })
+    expect(replayedWrite.error.needsConfirm).toBe(true)
+    expect(writeCalls).toBe(1)
+    ws.emit('close', 1000, Buffer.from('test complete'))
+  })
 })

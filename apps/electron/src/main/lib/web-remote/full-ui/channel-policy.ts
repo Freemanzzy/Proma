@@ -3,6 +3,7 @@ import * as ElectronTypes from '../../../../types'
 import { PERSONAL_T3_STOP_CHANNELS } from '../../../../types/personal-t3-stop-feedback'
 import { PERSONAL_ROUTING_CHANNELS } from '../../../../types/personal-workspace-routing'
 import { PERSONAL_COMPACTION_CHANNELS } from '../../../../types/personal-compaction'
+import { PERSONAL_GLOBAL_AGENTS_CHANNELS } from '../../../../types/personal-global-agents'
 import { UPDATER_IPC_CHANNELS } from '../../updater/updater-types'
 
 export type WebRemoteChannelLevel = 'read' | 'session' | 'workspace' | 'write' | 'confirm' | 'denied'
@@ -22,6 +23,7 @@ const EXPORTED_CHANNELS = new Set<string>([
   ...channelValues(PERSONAL_ROUTING_CHANNELS),
   ...channelValues(PERSONAL_T3_STOP_CHANNELS),
   ...channelValues(PERSONAL_COMPACTION_CHANNELS),
+  ...channelValues(PERSONAL_GLOBAL_AGENTS_CHANNELS),
 ])
 
 const RUNTIME_LITERAL_CHANNELS = new Set(['agent:open-terminal', 'file:exists-batch', 'file:office-to-html', 'file:prepare-pdf-preview', 'file:read-binary-base64', 'file:resolve-and-read', 'file:resolve-html-preview-path', 'file:resolve-markdown-media', 'file:resolve-path', 'file:write-text', 'migration:open-data-folder', 'web-remote:admin-get', 'web-remote:admin-save', 'web-remote:admin-pair', 'web-remote:admin-revoke', 'web-remote:admin-push-test', 'web-remote:admin-push-delete', 'web-remote:list-session-terminals', 'web-remote:terminal-resync', 'web-remote:get-history-media', 'web-remote:get-session-entry-bindings'])
@@ -32,6 +34,8 @@ export const WEB_REMOTE_CHANNEL_POLICY: Readonly<Record<string, WebRemoteChannel
   "personal-compaction:get": { level: "read", scope: "none", rationale: "只读全局 400K 自动压缩布尔开关，供手机端 ContextUsageBadge 同步展示自动压缩阈值，不含敏感数据。" },
   "personal-compaction:update": { level: "denied", scope: "none", rationale: "修改 ~/.proma/personal-settings.json 全局压缩配置属于桌面端设置写入，手机端禁止。" },
   "personal-compaction:changed": { level: "read", scope: "none", rationale: "广播全局 400K 自动压缩布尔开关变更事件，供手机端实时刷新自动压缩阈值展示。" },
+  "agent:personal-read-global-agents-md": { level: "workspace", scope: "workspace", rationale: "按工作区范围校验远程访问权限，受限工作区由主进程拒绝读取全局指令 GLOBAL_AGENTS.md。" },
+  "agent:personal-write-global-agents-md": { level: "confirm", scope: "workspace", rationale: "修改 ~/.proma/GLOBAL_AGENTS.md 会影响全部非受限工作区，必须一次性确认并校验工作区权限。" },
   "agent:personal-workspace-move-create": { level: "confirm", scope: "session", rationale: "用户确认新建建议后复用创建逻辑；本轮手机端明确拒绝执行，须在桌面操作，避免扩大 allowlist。" },
   "agent:personal-workspace-move-get": { level: "read", scope: "session", rationale: "只读授权会话的建议；目标工作区也须在允许范围内。" },
   "agent:personal-workspace-move-dismiss": { level: "session", scope: "session", rationale: "仅保存当前授权会话留在原工作区的决定，不搬移文件。" },

@@ -33,6 +33,12 @@ import {
 } from './config-paths'
 import { findAllGitRoots, normalizeGitRoot } from './git-diff-service'
 import { isPersonalSharedSkillsMode } from './personal-shared-skills'
+import {
+  getPersonalGlobalAgentsSummary,
+  isPersonalGlobalAgentsWorkspaceAllowed,
+  readPersonalGlobalAgentsDocument,
+  writePersonalGlobalAgentsDocument,
+} from './personal-global-agents'
 import { listBuiltinMcpServers } from './builtin-mcp/catalog'
 import { RESERVED_BUILTIN_KEYS } from './builtin-mcp/baseline'
 import { inferMcpTransportType, normalizeMcpTransportType } from '@proma/shared'
@@ -1574,11 +1580,14 @@ function getWorkspaceInstructionConflict(workspaceSlug: string): WorkspaceMemory
 
 export function getWorkspaceMemorySummary(workspaceSlug: string): WorkspaceMemorySummary {
   const workspaceRoot = getAgentWorkspacePath(workspaceSlug)
+  const workspace = getAgentWorkspaceBySlug(workspaceSlug)
+  const allowGlobalAgents = isPersonalGlobalAgentsWorkspaceAllowed(workspace)
   const memoryDir = getWorkspaceAutoMemoryPath(workspaceSlug)
   const legacyDir = join(workspaceRoot, LEGACY_AUTO_MEMORY_DIR)
   const legacyMigration = existsSync(legacyDir) ? migrateWorkspaceAutoMemoryDirectory(workspaceSlug) : undefined
   const instructionConflict = getWorkspaceInstructionConflict(workspaceSlug)
   return {
+    ...(allowGlobalAgents && { globalAgentsMd: getPersonalGlobalAgentsSummary() }),
     agentsMd: fileSummary(getWorkspaceAgentsMdPath(workspaceSlug)),
     ...(instructionConflict && { instructionConflict }),
     ...(legacyMigration && {
@@ -1591,6 +1600,24 @@ export function getWorkspaceMemorySummary(workspaceSlug: string): WorkspaceMemor
     }),
     autoMemory: collectAutoMemorySummary(memoryDir),
   }
+}
+
+function assertNonConfinedGlobalAgentsAccess(workspaceSlug: string): void {
+  getAgentWorkspacePath(workspaceSlug)
+  const workspace = getAgentWorkspaceBySlug(workspaceSlug)
+  if (!isPersonalGlobalAgentsWorkspaceAllowed(workspace)) {
+    throw new Error('当前工作区禁止访问全局指令 GLOBAL_AGENTS.md')
+  }
+}
+
+export function readWorkspaceGlobalAgentsMd(workspaceSlug: string): SkillFileContent {
+  assertNonConfinedGlobalAgentsAccess(workspaceSlug)
+  return readPersonalGlobalAgentsDocument()
+}
+
+export function writeWorkspaceGlobalAgentsMd(workspaceSlug: string, content: string, expectedContent?: string): void {
+  assertNonConfinedGlobalAgentsAccess(workspaceSlug)
+  writePersonalGlobalAgentsDocument(content, expectedContent)
 }
 
 export function readWorkspaceAgentsMd(workspaceSlug: string): SkillFileContent {
