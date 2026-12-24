@@ -3357,3 +3357,12 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 - **Codex 独立审查（1 轮非阻断，CLI `0.180.0-alpha.5.1`，`--base personal --rules docs/personal/review-rules.md`）**：
   - 结论：**无 P0 阻断项**；发现 1 条 P2（`personal-global-agents.ts:56`：不含 NUL 的非法 UTF-8 字节经 `toString('utf8')` 解码为 U+FFFD 后若保存会改写原字节）。核实成立，与 backlog #31 同源，已合并登记至 `docs/personal/backlog.md` #31 暂缓处理。未验证项：安装重启正式 Proma 后在桌面与手机 Web Remote 打开「项目记忆」实测查看、编辑自动保存、受限工作区隐藏入口与手机端写入确认弹窗。
 - **同步文档**：更新 `PERSONAL.md`、`docs/personal/backlog.md`（合并更新待安装批次与 #31）、`docs/personal/changelog.md`。
+
+## 2026-12-24: 安装 5bf69f5f（三项合批）
+
+- 安装申请：`handoff/install-request-2026-12-24.md`；结果：`handoff/install-result-2026-12-24.md`。
+- 安装前复核通过：personal HEAD、origin 与 marker 一致；签名、designated requirement、包内符号和打包日志测试数符合要求。用户确认无进行中的对话或写入，并同意暂停 LaunchAgent 后执行。
+- 备份校验 `914,847` 条目，缺失/多余/不匹配均为 0。启动后清理 1 个草稿会话并备份草稿记录，快照匹配允许的草稿清理。
+- `cool.proma.ops-dashboard` 暂停与恢复成对完成，常驻 `com.noir.assistant` 未暂停。安装日志报告成功。
+- 装后 marker 为 `5bf69f5f`；启动关键标记完整，最新启动窗口 `[FATAL]`/`[ERROR]` 均为 0；自动化任务 53 个，`GLOBAL_AGENTS.md` 与备份一致；Proma 仅监听 `127.0.0.1:17888`，无 CDP 端口。
+- 外层安装命令采集会话未回显单独退出码。按申请不执行 FIFO 实机验收，桌面项目记忆入口、T3 连续问询与 Android Chrome PWA 安全区留待用户手动验收。
