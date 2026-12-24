@@ -1275,6 +1275,8 @@ export interface WorkspaceMemoryFileSummary {
 
 /** 工作区记忆摘要 */
 export interface WorkspaceMemorySummary {
+  /** 全局指令文件（~/.proma/GLOBAL_AGENTS.md，仅非受限工作区可见） */
+  globalAgentsMd?: WorkspaceMemoryFileSummary
   /** 工作区级 AGENTS.md */
   agentsMd: WorkspaceMemoryFileSummary
   /** 迁移时发现内容不同的 legacy CLAUDE.md；必须由用户手动合并。 */

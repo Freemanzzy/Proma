@@ -2,6 +2,7 @@ import { readRegularFileSync, readRegularFile, readRegularBinaryBase64Sync } fro
 import { registerPersonalWorkspaceRoutingIpc, personalWorkspaceMoved } from './lib/personal-workspace-routing-service'
 import { readPersonalCompactionSettings, savePersonalCompactionSettings } from './lib/personal-compaction-settings'
 import { PERSONAL_COMPACTION_CHANNELS, type PersonalCompactionSettings } from '../types/personal-compaction'
+import { PERSONAL_GLOBAL_AGENTS_CHANNELS } from '../types/personal-global-agents'
 /**
  * IPC 处理器模块
  *
@@ -348,6 +349,8 @@ import {
   deleteSkillEntry,
   renameSkillEntry,
   getWorkspaceMemorySummary,
+  readWorkspaceGlobalAgentsMd,
+  writeWorkspaceGlobalAgentsMd,
   readWorkspaceAgentsMd,
   writeWorkspaceAgentsMd,
   listWorkspaceAutoMemoryFiles,
@@ -3403,6 +3406,20 @@ export function registerIpcHandlers(): void {
     AGENT_IPC_CHANNELS.GET_WORKSPACE_MEMORY_SUMMARY,
     async (_, workspaceSlug: string): Promise<WorkspaceMemorySummary> => {
       return getWorkspaceMemorySummary(workspaceSlug)
+    }
+  )
+
+  ipcMain.handle(
+    PERSONAL_GLOBAL_AGENTS_CHANNELS.read,
+    async (_, workspaceSlug: string): Promise<SkillFileContent> => {
+      return readWorkspaceGlobalAgentsMd(workspaceSlug)
+    }
+  )
+
+  ipcMain.handle(
+    PERSONAL_GLOBAL_AGENTS_CHANNELS.write,
+    async (_, workspaceSlug: string, content: string, expectedContent?: string): Promise<void> => {
+      writeWorkspaceGlobalAgentsMd(workspaceSlug, content, expectedContent)
     }
   )
 

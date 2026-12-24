@@ -1,6 +1,7 @@
 import { PERSONAL_T3_STOP_CHANNELS, type PersonalT3StopFeedback } from '../types/personal-t3-stop-feedback'
 import { PERSONAL_ROUTING_CHANNELS, type WorkspaceMoveBanner } from '../types/personal-workspace-routing'
 import { PERSONAL_COMPACTION_CHANNELS, type PersonalCompactionSettings } from '../types/personal-compaction'
+import { PERSONAL_GLOBAL_AGENTS_CHANNELS } from '../types/personal-global-agents'
 /**
  * Preload 脚本
  *
@@ -823,6 +824,12 @@ export interface ElectronAPI {
 
   /** 获取工作区记忆摘要 */
   getWorkspaceMemorySummary: (workspaceSlug: string) => Promise<WorkspaceMemorySummary>
+
+  /** 读取全局指令 GLOBAL_AGENTS.md（仅非受限工作区可用） */
+  readPersonalGlobalAgentsMd: (workspaceSlug: string) => Promise<import('@proma/shared').SkillFileContent>
+
+  /** 写入全局指令 GLOBAL_AGENTS.md（仅非受限工作区可用） */
+  writePersonalGlobalAgentsMd: (workspaceSlug: string, content: string, expectedContent?: string) => Promise<void>
 
   /** 读取工作区 AGENTS.md */
   readWorkspaceAgentsMd: (workspaceSlug: string) => Promise<import('@proma/shared').SkillFileContent>
@@ -2243,6 +2250,14 @@ const electronAPI = {
 
   getWorkspaceMemorySummary: (workspaceSlug: string) => {
     return ipcRenderer.invoke(AGENT_IPC_CHANNELS.GET_WORKSPACE_MEMORY_SUMMARY, workspaceSlug)
+  },
+
+  readPersonalGlobalAgentsMd: (workspaceSlug: string) => {
+    return ipcRenderer.invoke(PERSONAL_GLOBAL_AGENTS_CHANNELS.read, workspaceSlug)
+  },
+
+  writePersonalGlobalAgentsMd: (workspaceSlug: string, content: string, expectedContent?: string) => {
+    return ipcRenderer.invoke(PERSONAL_GLOBAL_AGENTS_CHANNELS.write, workspaceSlug, content, expectedContent)
   },
 
   readWorkspaceAgentsMd: (workspaceSlug: string) => {

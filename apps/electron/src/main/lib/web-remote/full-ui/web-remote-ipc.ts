@@ -296,6 +296,7 @@ function summarize(channel: string): string {
     'planning:delete-group': '确认删除分组',
     'planning:delete-tag': '确认删除标签',
     'planning:delete-reminder': '确认删除提醒',
+    'agent:personal-write-global-agents-md': '确认修改全局指令 GLOBAL_AGENTS.md（影响全部非受限工作区）',
   }
   return labels[channel] ?? `确认执行远程操作：${channel}`
 }
