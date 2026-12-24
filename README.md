@@ -6,23 +6,23 @@
 > **基线**：官方 `v0.19.58`。只跟随官方正式版本（tag），每周自动检查一次。例外：Electron 可在当前大版本内自行升级补丁版以获得安全修复，当前为 `43.8.13`（内置 Node 24.22.3；官方 `v0.19.58` 为 43.2.0），每周检查新补丁版及其发行说明。
 >
 > **本 Fork 的改动**
-> - **手机访问（Web Remote）**：经 Tailscale 私有网络，用手机运行与桌面同一套界面，操作 Mac 上的 Proma：实时对话、Skill、附件、提问与计划审批、Todo、定时任务、文件预览（含 PDF）与下载、推送通知，可添加到主屏幕。手机端布局单独适配（图标顶栏、标题下拉切换页面、两栏视图改为“列表 → 详情”），桌面布局不变；代码高亮改用不依赖 WebAssembly 的引擎，不放宽 CSP。IPC 通道显式分级、默认拒绝；蜂窝网络下经自建 DERP 中继连接；受信 Tailscale 设备免配对码。说明见 [`docs/personal/web-remote.md`](./docs/personal/web-remote.md)。
-> - **工作区访问模式**：项目菜单可设“对其他工作区只读”（写入限制在本工作区、Bash 只放行只读命令），或“外部受限（客户 Bot）”：默认拒绝工具，读写只限项目文件与本会话工作台，Bash 只放行策略文件中的白名单入口，不加载 MCP 与 Skill，飞书与通用 Bridge 命令锁定在本工作区。这是工具层边界，不是系统沙箱。说明见 [`docs/personal/confined-workspace.md`](./docs/personal/confined-workspace.md)。
-> - **飞书桥接**：每个绑定可单独开启桌面同步（`/mirror on|off`）；模型跟随会话，失效时按绑定、Bot 默认、应用设置依次回退；飞书绑定的会话更早触发压缩。
-> - **Agent 上下文与用量**：Read 读图按预算缩图，请求前把较早的图片移出上下文；请求级诊断日志（耗时、请求体大小、超时与重试）；输入框工具栏显示会话用量与缓存命中率；`scripts/personal/usage-cost-report.py` 按天、定时任务、会话、模型汇总用量与相对成本。
-> - **项目规则与工具兼容**：子目录 `AGENTS.md` 首次被访问后记入会话，下一轮自动注入，不再反复要求重试；MCP 工具 schema 顶层的 `oneOf/anyOf/allOf` 移入工具描述，避免 Anthropic 拒绝整次请求。
+> - **手机访问（Web Remote）**：经 Tailscale 私有网络，用手机运行与桌面同一套界面，操作 Mac 上的 Proma：实时对话、Skill、附件、提问与计划审批、Todo、定时任务、文件预览（含 PDF）与下载、推送通知、查看并输入已有终端（受限/只读工作区拒绝）、触屏选区引用、输入框收起/展开（紧凑栏不丢草稿），可添加到主屏幕。手机端布局单独适配（图标顶栏、标题下拉切换页面、两栏视图改为“列表 → 详情”、`viewport-fit=cover` 与安全区适配、PWA `theme-color` 随当前主题与配色动态同步），桌面布局不变；代码高亮改用不依赖 WebAssembly 的引擎，不放宽 CSP。IPC 通道显式分级、默认拒绝；蜂窝网络下经自建 DERP 中继连接；受信 Tailscale 设备免配对码。说明见 [`docs/personal/web-remote.md`](./docs/personal/web-remote.md)。
+> - **全局指令与项目规则**：新增可选全局规则文件 `~/.proma/GLOBAL_AGENTS.md`（非受限工作区按 64 KiB 上限静态前置注入 `<project_context>`，不破坏 Prompt Cache；在「项目记忆」顶部提供查看、创建、防抖自动保存与乐观锁冲突保护入口，手机端写入需一次性确认；受限工作区严格隔离）；子目录 `AGENTS.md` 首次被访问后记入会话，下一轮自动注入，不再反复要求重试；MCP 工具 schema 顶层的 `oneOf/anyOf/allOf` 移入工具描述并补本地校验，避免 Anthropic 拒绝整次请求。
+> - **工作区隔离、路由与批量整理**：项目菜单可设“对其他工作区只读”（写入限制在本工作区、Bash 只放行只读命令），或“外部受限（客户 Bot）”：默认拒绝工具，读写只限项目文件与本会话工作台，Bash 只放行策略文件中的白名单入口，不加载 MCP 与 Skill，飞书与通用 Bridge 命令锁定在本工作区（工具层边界，非系统沙箱，见 [`docs/personal/confined-workspace.md`](./docs/personal/confined-workspace.md)）。支持跨工作区记忆按需只读与用户确认搬移/新建建议（排除受限工作区，见 [`docs/personal/workspace-routing.md`](./docs/personal/workspace-routing.md)），以及离线批量整理工作区脚本（见 [`docs/personal/workspace-reorg.md`](./docs/personal/workspace-reorg.md)）。
+> - **多 Agent 协作与 T3 Code 集成**：协作子 Agent 委派支持显式指定渠道与模型、完成后自动唤醒父会话（见 [`docs/personal/delegation-auto-wake.md`](./docs/personal/delegation-auto-wake.md)）；`subagent-dispatch` 工具层门禁在主会话首次改代码前要求委派或显式确认自做，并对长工具链追加委派检查点提醒。新增 T3 Code 集成：`t3_watch` 异步监视线程完成与连续多轮问询（按问题 ID 逐次唤醒原会话）、桌面/手机 Stop 同步中断已登记线程、本机回环 OAuth 自动续约（见 [`docs/personal/t3-watch.md`](./docs/personal/t3-watch.md)）。
+> - **模型、上下文、用量与定时任务**：Codex 渠道从官方目录动态同步（含跨进程预热与动态兜底，支持 GPT-6.x 系列）；全模型准确上下文窗口识别（Gemini 4 1M、Codex 920K、Grok 500K）与全局 400K 自动压缩上限开关；Read 读图按预算缩图并移出较早图片；请求级诊断日志；输入框工具栏显示会话用量、缓存命中率与压缩阈值；定时任务支持在对话中通过 MCP 工具查询渠道/模型并单条或批量切换模型；`scripts/personal/usage-cost-report.py` 汇总用量与相对成本。
+> - **配色、浏览器与外观**：内置 4 套与明暗模式正交的配色方案（NieR: Automata、Nord、Tokyo Night、Swiss Ink），覆盖界面、桌面/手机终端与聊天代码块，支持 JSON 扩展（见 [`docs/personal/theme-palettes.md`](./docs/personal/theme-palettes.md)）；外观支持浅色、深色、跟随系统。移除内置浏览器（常驻内存且与 ego 重复，源码保留但不打包）；新增 EgoBrowser 原生工具（通过 `ego-browser` CLI 操作 ego lite，未安装时自动隐藏）。
+> - **飞书桥接**：每个绑定可单独开启桌面同步（`/mirror on|off`）；模型跟随会话，失效时按绑定、Bot 默认、应用设置依次回退；飞书绑定的会话更早触发压缩；支持引用附件下载修复与交互卡片转发。
 > - **Skill 全局统一**：`~/.proma/shared-skills/` 存在时，所有工作区共用同一套 Skill，新建工作区不再复制模板。
-> - **协作子 Agent**：委派时可指定渠道与模型，子任务完成后自动唤醒父会话。
-> - **浏览器与外观**：移除内置浏览器（常驻内存且与 ego 重复，源码保留但不打包）；新增 EgoBrowser 原生工具（通过 `ego-browser` CLI 操作 ego lite，未安装时自动隐藏）；外观只保留浅色、深色、跟随系统。
 > - **iOS 模拟器面板（桌面）**：右侧工作区“+ → 打开 iOS 模拟器”，嵌入 [serve-sim](https://github.com/EvanBacon/serve-sim) 实时画面（仅本机 127.0.0.1），用于在桌面上检查手机端改动。
 > - **精简未使用的集成**：隐藏钉钉/Slack 桥接、Copilot 渠道和 Agent Island；保留对应源码与兼容旧数据的运行路径。
-> - **稳定性与性能**：长会话历史窗口化加载；退出流程单阶段并带 15 秒兜底；后台服务诊断日志与定时自检；启动时清理从未使用的空草稿（先备份）；修复定时任务每次启动丢失复用会话的问题。
-> - **个人版打包与安装**：关闭官方自动更新；包内写入 `personal-build.json` 标记；用本机固定自签名证书签名，macOS 文件夹访问与钥匙串授权跨版本保留。安装脚本先备份并逐文件校验数据，健康检查失败自动回滚应用；启动时清除调用者 shell 的 `PROMA_*` 变量；备份前检测会写数据目录的 LaunchAgent，经确认后暂停、结束时恢复；上一版保存在 `/Applications` 之外，较早的更新前备份自动归档到外置硬盘。
+> - **稳定性、文件安全与性能**：所有用户文件读取统一经非阻塞普通文件校验，防止 FIFO/socket/设备文件阻塞主进程；本地 `file://` 与文件名候选链接授权解析及目录预览安全降级；修复 Agent 陈旧队列与同会话重叠运行问题；长会话历史窗口化加载；退出流程单阶段并带 15 秒兜底；后台服务诊断日志与定时自检；启动时清理从未使用的空草稿（先备份）；修复定时任务每次启动丢失复用会话的问题。
+> - **个人版打包与安装**：关闭官方自动更新；包内写入 `personal-build.json` 标记；用本机固定自签名证书签名，macOS 文件夹访问与钥匙串授权跨版本保留。安装脚本先备份并逐文件校验数据，健康检查失败自动回滚应用；启动时清除调用者 shell 的 `PROMA_*` 变量；备份前检测会写数据目录的定时/按需 LaunchAgent，经确认后暂停、结束时恢复（常驻服务不暂停）；上一版保存在 `/Applications` 之外，较早的更新前备份自动归档到外置硬盘。
 >
 > **使用与维护**
 > - 打包：`scripts/personal/package-personal.sh`；安装：`scripts/personal/install-update.sh`（自动备份与回滚，详见脚本 `--help`）；源码与依赖备份：`scripts/personal/backup-source.sh`。
 > - 开发与验证：`scripts/personal/dev.sh` 启动开发实例，数据目录 `~/.proma-dev`，与日常数据隔离。手机端回归：`scripts/personal/mobile-preview.sh start|test|stop`，`fixture` 用合成测试数据（`~/.proma-dev-fixture`，每次重置）跑整套检查。
-> - 维护：Proma 内 Agent 负责同步、测试、打包与文档，Claude Code 负责安装与故障恢复，规则见 [`docs/personal/maintenance.md`](./docs/personal/maintenance.md)；切换与故障回退：[`switch-runbook.md`](./docs/personal/switch-runbook.md)、[`fallback-runbook.md`](./docs/personal/fallback-runbook.md)。
+> - 维护：Proma 内 Agent 负责同步、测试、打包与文档，外部维护者负责安装与故障恢复，规则见 [`docs/personal/maintenance.md`](./docs/personal/maintenance.md)；切换与故障回退：[`switch-runbook.md`](./docs/personal/switch-runbook.md)、[`fallback-runbook.md`](./docs/personal/fallback-runbook.md)。
 >
 > 当前状态与同步规则请见 [`PERSONAL.md`](./PERSONAL.md)，待办见 [`docs/personal/backlog.md`](./docs/personal/backlog.md)，完整变更历史见 [`docs/personal/changelog.md`](./docs/personal/changelog.md)。
 <!-- personal-fork:end -->
