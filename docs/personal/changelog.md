@@ -3366,3 +3366,7 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 - `cool.proma.ops-dashboard` 暂停与恢复成对完成，常驻 `com.noir.assistant` 未暂停。安装日志报告成功。
 - 装后 marker 为 `5bf69f5f`；启动关键标记完整，最新启动窗口 `[FATAL]`/`[ERROR]` 均为 0；自动化任务 53 个，`GLOBAL_AGENTS.md` 与备份一致；Proma 仅监听 `127.0.0.1:17888`，无 CDP 端口。
 - 外层安装命令采集会话未回显单独退出码。按申请不执行 FIFO 实机验收，桌面项目记忆入口、T3 连续问询与 Android Chrome PWA 安全区留待用户手动验收。
+
+## 2026-12-24: 更新中英文 README 个人版说明
+
+- 同步更新 `README.md` 与 `README.en.md` 顶部的 `<!-- personal-fork:start -->` 个人版摘要区块，补齐 2026-11-29 以来已安装的功能与修复：Web Remote 已有终端查看/输入、触屏选区引用、输入框收起/展开、PWA 动态 `theme-color` 与安全区适配；`GLOBAL_AGENTS.md` 全局指令注入与「项目记忆」读写入口；跨工作区记忆路由与离线批量整理；T3 Code 集成（`t3_watch` 连续问询唤醒、Stop 同步中断、回环 OAuth 自动续约）与 `subagent-dispatch` 工具层门禁；Codex 官方目录动态同步、全模型上下文窗口与 400K 自动压缩上限、定时任务 MCP 切换模型；4 套正交配色方案；飞书引用附件与卡片转发；FIFO 非阻塞安全读取、本地链接解析与 Agent 队列生命周期修复；常驻 LaunchAgent 豁免。纯文档改动，不涉及代码或打包。
