@@ -159,6 +159,75 @@ describe('computer use environment', () => {
     expect(args.join(' ')).not.toContain('"browser"')
     expect(args).toContain(`mcp_servers.proma_cua.env.NODE_REPL_TRUSTED_SERVICES=${JSON.stringify(JSON.stringify({ sky: '@oai/sky/service' }))}`)
   })
+  test('Given unified-computer-use plugin cache When probed Then newest valid .mcp.json baseline is reused with desktop-only pruning', () => {
+    const { root, options, runtime } = environment()
+    const pluginBase = join(runtime.codexHome, 'plugins/cache/openai-bundled/unified-computer-use')
+    const altNodeDir = join(root, 'plugin_cua_node')
+    const altRepl = join(altNodeDir, 'bin/node_repl')
+    const altNode = join(altNodeDir, 'bin/node')
+    const altModules = join(altNodeDir, 'lib/node_modules')
+    const altApp = join(root, 'PluginApp.app')
+    for (const p of [altRepl, altNode]) file(p)
+    file(join(altModules, '@oai/sky/package.json'), false)
+    mkdirSync(altApp, { recursive: true })
+    // 旧版、最新合法版、以及更高但损坏的版本
+    mkdirSync(join(pluginBase, '26.9.100'), { recursive: true })
+    writeFileSync(join(pluginBase, '26.9.100/.mcp.json'), JSON.stringify({
+      mcpServers: { cua_repl: { command: altRepl, env: { NODE_REPL_JS_BANNER: 'old-banner' } } },
+    }))
+    mkdirSync(join(pluginBase, '26.1218.51550'), { recursive: true })
+    writeFileSync(join(pluginBase, '26.1218.51550/.mcp.json'), JSON.stringify({
+      mcpServers: {
+        cua_repl: {
+          command: altRepl,
+          args: ['--require-browser-access'],
+          env: {
+            NODE_REPL_NODE_PATH: altNode,
+            NODE_REPL_NODE_MODULE_DIRS: altModules,
+            SKY_CUA_SERVICE_PATH: altApp,
+            NODE_REPL_TRUSTED_SERVICES: JSON.stringify({ browser: '@oai/browser-desktop/service', sky: '@oai/sky/service-v2' }),
+            NODE_REPL_JS_BANNER: 'await import("@oai/cua/tinyskyV2");\n',
+            CUA_REPL_ENABLED_SURFACES: 'browser,computer',
+            BROWSER_USE_AVAILABLE_BACKENDS: 'chrome,iab',
+            CUA_REPL_CONFIRMATION_POLICY_CONFIG: '{"secret":"drop"}',
+            NODE_REPL_TOOL_OVERRIDES: '{"drop":true}',
+            SKY_FUTURE_FLAG: 'enabled',
+            'bad.toml.key': 'inject',
+          },
+        },
+      },
+    }))
+    mkdirSync(join(pluginBase, '27.0.0'), { recursive: true })
+    writeFileSync(join(pluginBase, '27.0.0/.mcp.json'), '{broken json')
+
+    // 未指定 PROMA_CODEX_CUA_NODE_DIR 时，自动沿用插件基线路径与环境
+    const pluginProbe = resolveCodexComputerUseRuntime({ ...options, env: { PATH: join(root, 'bin') } })
+    expect(pluginProbe.available).toBe(true)
+    if (!pluginProbe.available) throw new Error('expected available')
+    expect(pluginProbe.nodeReplBin).toBe(altRepl)
+    expect(pluginProbe.nodeBin).toBe(altNode)
+    expect(pluginProbe.nodeModuleDirs).toBe(altModules)
+    expect(pluginProbe.serviceAppPath).toBe(altApp)
+    const args = buildCodexAppServerArgs(pluginProbe)
+    expect(args).toContain('mcp_servers.proma_cua.args=[]')
+    expect(args).toContain('mcp_servers.proma_cua.env.CUA_REPL_ENABLED_SURFACES="computer"')
+    expect(args).toContain(`mcp_servers.proma_cua.env.NODE_REPL_TRUSTED_SERVICES=${JSON.stringify(JSON.stringify({ sky: '@oai/sky/service-v2' }))}`)
+    expect(args).toContain(`mcp_servers.proma_cua.env.NODE_REPL_JS_BANNER=${JSON.stringify('await import("@oai/cua/tinyskyV2");\n')}`)
+    expect(args).toContain('mcp_servers.proma_cua.env.SKY_FUTURE_FLAG="enabled"')
+    const joined = args.join(' ')
+    expect(joined).not.toContain('BROWSER_USE_AVAILABLE_BACKENDS')
+    expect(joined).not.toContain('CUA_REPL_CONFIRMATION_POLICY_CONFIG')
+    expect(joined).not.toContain('NODE_REPL_TOOL_OVERRIDES')
+    expect(joined).not.toContain('bad.toml.key')
+    expect(joined).not.toContain('@oai/browser-desktop/service')
+
+    // 显式 PROMA_CODEX_CUA_NODE_DIR 仍优先于插件路径，但保留安全裁剪后的 pluginEnv
+    const overrideProbe = resolveCodexComputerUseRuntime(options)
+    expect(overrideProbe.available).toBe(true)
+    if (!overrideProbe.available) throw new Error('expected available')
+    expect(overrideProbe.nodeReplBin).toBe(runtime.nodeReplBin)
+    expect(overrideProbe.pluginEnv?.SKY_FUTURE_FLAG).toBe('enabled')
+  })
 })
 
 describe('managed app-server JSON-RPC', () => {
@@ -231,15 +300,16 @@ describe('managed app-server JSON-RPC', () => {
     expect((await manager.run('one', { code: 'x', signal: controller.signal })).details).toEqual({ aborted: true })
     expect(events(root)).toEqual([])
   })
-  test('Given hung RPC When timeout elapses Then pending clears and Interrupt hook is sent without blocking result', async () => {
+  test('Given hung RPC When timeout elapses Then hung process is disposed and next call recovers on a fresh server', async () => {
     const { manager, root } = server()
     await manager.ensureThread('one')
+    const firstPid = events(root)[0]!.pid!
     const result = await manager.run('one', { code: 'hang', timeoutMs: 1000 })
     expect(result.details).toEqual({ timedOut: true })
     expect(JSON.stringify(result)).toContain('超时')
-    await until(() => events(root).some(e => e.params?.tool === 'turn_ended'))
-    expect(events(root).find(e => e.params?.tool === 'turn_ended')!.params?.arguments?.hook_event_name).toBe('Interrupt')
+    await until(() => !alive(firstPid))
     expect((await manager.run('one', { code: 'recovered' })).details).toEqual({})
+    expect(events(root).filter(e => e.pid)).toHaveLength(2)
   })
   test('Given running RPC When aborted Then it is cancelled and session remains usable', async () => {
     const { manager, root } = server()

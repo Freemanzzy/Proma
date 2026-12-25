@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { accessSync, constants, statSync } from 'node:fs'
+import { accessSync, constants, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
@@ -15,6 +15,8 @@ export interface ComputerUseProbeOptions {
   homeDir?: string
   statSync?: typeof statSync
   accessSync?: typeof accessSync
+  readdirSync?: typeof readdirSync
+  readFileSync?: typeof readFileSync
 }
 export interface ComputerUseRuntime {
   available: true
@@ -24,8 +26,76 @@ export interface ComputerUseRuntime {
   nodeModuleDirs: string
   codexHome: string
   serviceAppPath: string
+  pluginEnv?: Record<string, string>
 }
 export type ComputerUseRuntimeResult = ComputerUseRuntime | { available: false; reason: string }
+
+interface PluginBaseline {
+  command?: string
+  env: Record<string, string>
+}
+
+const VALID_ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/
+const EXCLUDED_PLUGIN_ENV_KEYS = new Set([
+  'CUA_REPL_CONFIRMATION_POLICY_CONFIG',
+  'CUA_REPL_OMIT_CONFIRMATION_POLICY',
+  'CUA_REPL_BROWSER_ENV',
+  'NODE_REPL_INSTRUCTIONS_USE_CASE_BROWSER',
+  'NODE_REPL_INSTRUCTIONS_USE_CASE_CHROME',
+  'NODE_REPL_TOOL_OVERRIDES',
+  'CODEX_CLI_PATH',
+])
+
+function compareVersionDesc(left: string, right: string): number {
+  const a = left.split('.')
+  const b = right.split('.')
+  const len = Math.max(a.length, b.length)
+  for (let i = 0; i < len; i++) {
+    const segA = a[i] ?? '0'
+    const segB = b[i] ?? '0'
+    const numA = /^\d+$/.test(segA) ? Number(segA) : Number.NaN
+    const numB = /^\d+$/.test(segB) ? Number(segB) : Number.NaN
+    if (!Number.isNaN(numA) && !Number.isNaN(numB) && numA !== numB) return numB - numA
+    if (segA !== segB) return segB.localeCompare(segA)
+  }
+  return 0
+}
+
+function loadUnifiedComputerUsePluginBaseline(codexHome: string, options: ComputerUseProbeOptions): PluginBaseline | undefined {
+  const pluginRoot = join(codexHome, 'plugins/cache/openai-bundled/unified-computer-use')
+  if (!isDirectory(pluginRoot, options)) return undefined
+  let versions: string[]
+  try {
+    versions = (options.readdirSync ?? readdirSync)(pluginRoot).map(String).sort(compareVersionDesc)
+  } catch { return undefined }
+  for (const version of versions) {
+    const mcpPath = join(pluginRoot, version, '.mcp.json')
+    if (!isFile(mcpPath, options)) continue
+    try {
+      const parsed = record(JSON.parse((options.readFileSync ?? readFileSync)(mcpPath, 'utf8')))
+      const cuaRepl = record(record(parsed.mcpServers).cua_repl)
+      const rawEnv = record(cuaRepl.env)
+      const env: Record<string, string> = {}
+      for (const [key, value] of Object.entries(rawEnv)) {
+        if (typeof value !== 'string' || !VALID_ENV_KEY.test(key)) continue
+        if (key.startsWith('BROWSER_USE_') || EXCLUDED_PLUGIN_ENV_KEYS.has(key)) continue
+        env[key] = value
+      }
+      const command = typeof cuaRepl.command === 'string' && cuaRepl.command.trim() ? cuaRepl.command.trim() : undefined
+      return { command, env }
+    } catch { continue }
+  }
+  return undefined
+}
+
+function resolveSkyServiceEntry(rawTrustedServices: string | undefined): string {
+  if (!rawTrustedServices) return '@oai/sky/service'
+  try {
+    const parsed = record(JSON.parse(rawTrustedServices))
+    if (typeof parsed.sky === 'string' && parsed.sky.trim()) return parsed.sky.trim()
+  } catch { /* 回退默认 sky 服务入口 */ }
+  return '@oai/sky/service'
+}
 
 function isFile(path: string, options: ComputerUseProbeOptions, executable = false): boolean {
   try {
@@ -50,37 +120,53 @@ export function resolveCodexComputerUseRuntime(options: ComputerUseProbeOptions 
   const env = options.env ?? process.env
   const codexBin = resolveCodexBin(options)
   if (!codexBin) return { available: false, reason: '未检测到 Codex CLI' }
-  const cuaNodeDir = env.PROMA_CODEX_CUA_NODE_DIR?.trim() || '/Applications/ChatGPT.app/Contents/Resources/cua_node'
-  const nodeReplBin = join(cuaNodeDir, 'bin/node_repl')
-  const nodeBin = join(cuaNodeDir, 'bin/node')
-  const nodeModuleDirs = join(cuaNodeDir, 'lib/node_modules')
+  const codexHome = env.CODEX_HOME?.trim() || join(options.homeDir ?? homedir(), '.codex')
+  const explicitNodeDir = env.PROMA_CODEX_CUA_NODE_DIR?.trim()
+  const baseline = loadUnifiedComputerUsePluginBaseline(codexHome, options)
+  const cuaNodeDir = explicitNodeDir || '/Applications/ChatGPT.app/Contents/Resources/cua_node'
+  const nodeReplBin = !explicitNodeDir && baseline?.command && isFile(baseline.command, options, true)
+    ? baseline.command
+    : join(cuaNodeDir, 'bin/node_repl')
+  const nodeBin = !explicitNodeDir && baseline?.env.NODE_REPL_NODE_PATH && isFile(baseline.env.NODE_REPL_NODE_PATH, options, true)
+    ? baseline.env.NODE_REPL_NODE_PATH
+    : join(cuaNodeDir, 'bin/node')
+  const nodeModuleDirs = !explicitNodeDir && baseline?.env.NODE_REPL_NODE_MODULE_DIRS
+    && isFile(join(baseline.env.NODE_REPL_NODE_MODULE_DIRS, '@oai/sky/package.json'), options)
+    ? baseline.env.NODE_REPL_NODE_MODULE_DIRS
+    : join(cuaNodeDir, 'lib/node_modules')
   if (!isFile(nodeReplBin, options, true) || !isFile(nodeBin, options, true) || !isFile(join(nodeModuleDirs, '@oai/sky/package.json'), options)) {
     return { available: false, reason: '未检测到 ChatGPT Computer Use 运行时' }
   }
-  const codexHome = env.CODEX_HOME?.trim() || join(options.homeDir ?? homedir(), '.codex')
   const configuredApp = env.PROMA_CODEX_CUA_APP_PATH?.trim()
   const serviceAppPath = (configuredApp ? [configuredApp] : [
+    baseline?.env.SKY_CUA_SERVICE_PATH,
     join(codexHome, 'computer-use/Codex Computer Use.app'),
     join(nodeModuleDirs, '@oai/sky/Codex Computer Use.app'),
-  ]).find(path => isDirectory(path, options))
+  ]).find((path): path is string => Boolean(path) && isDirectory(path!, options))
   if (!serviceAppPath) return { available: false, reason: '未检测到 Codex Computer Use.app' }
-  return { available: true, codexBin, nodeReplBin, nodeBin, nodeModuleDirs, codexHome, serviceAppPath }
+  return {
+    available: true, codexBin, nodeReplBin, nodeBin, nodeModuleDirs, codexHome, serviceAppPath,
+    ...(baseline && Object.keys(baseline.env).length > 0 ? { pluginEnv: baseline.env } : {}),
+  }
 }
 
-/** 仅启用桌面面；启动官方签名祖先进程，不经过 shell 或第二次 LLM 调用。 */
+/** 仅启用桌面面；优先复用官方插件 env 基线防升级漂移，启动官方签名祖先进程，不经过 shell 或第二次 LLM 调用。 */
 export function buildCodexAppServerArgs(runtime: ComputerUseRuntime): string[] {
-  const env = {
-    NODE_REPL_NATIVE_PIPE_CONNECT_TIMEOUT_MS: '1000',
+  const pluginEnv = runtime.pluginEnv ?? {}
+  const skyService = resolveSkyServiceEntry(pluginEnv.NODE_REPL_TRUSTED_SERVICES)
+  const env: Record<string, string> = {
+    ...pluginEnv,
+    NODE_REPL_NATIVE_PIPE_CONNECT_TIMEOUT_MS: pluginEnv.NODE_REPL_NATIVE_PIPE_CONNECT_TIMEOUT_MS || '1000',
     NODE_REPL_NODE_MODULE_DIRS: runtime.nodeModuleDirs,
     NODE_REPL_NODE_PATH: runtime.nodeBin,
     NODE_REPL_TRUSTED_CODE_PATHS: `${runtime.codexHome}:${runtime.nodeModuleDirs}`,
     CODEX_HOME: runtime.codexHome,
-    NODE_REPL_TRUSTED_SERVICES: JSON.stringify({ sky: '@oai/sky/service' }),
+    NODE_REPL_TRUSTED_SERVICES: JSON.stringify({ sky: skyService }),
     SKY_CUA_SERVICE_PATH: runtime.serviceAppPath,
-    NODE_REPL_LAZY_TRUSTED_WORKER: '0',
+    NODE_REPL_LAZY_TRUSTED_WORKER: pluginEnv.NODE_REPL_LAZY_TRUSTED_WORKER || '0',
     CUA_REPL_ENABLED_SURFACES: 'computer',
     NODE_REPL_UNTRUSTED_ENV_ALLOWLIST: 'CUA_REPL_ENABLED_SURFACES',
-    NODE_REPL_JS_BANNER: 'await import("@oai/cua/tinyskyAlt");\n',
+    NODE_REPL_JS_BANNER: pluginEnv.NODE_REPL_JS_BANNER || 'await import("@oai/cua/tinyskyAlt");\n',
   }
   const configs = [
     'features.hooks=false', 'features.plugins=false', 'mcp_servers.nowledge-mem.enabled=false',
@@ -352,7 +438,12 @@ export class PersonalCodexComputerUseManager {
         }, timeoutMs, signal))
       } catch (error) {
         if (error instanceof RequestCancelled) {
-          void this.finishTurn(sessionId, 'Interrupt')
+          if (error.timedOut) {
+            // 运行中 RPC 超时说明底层 node_repl worker 可能已死循环或挂死；直接回收进程，下次调用自动冷启动恢复。
+            this.dispose()
+          } else {
+            void this.finishTurn(sessionId, 'Interrupt')
+          }
           return cancelledResult()
         }
         return { content: [{ type: 'text', text: error instanceof Error ? error.message : 'Codex Computer Use 调用失败。' }], details: { isError: true } }
