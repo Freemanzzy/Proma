@@ -6,6 +6,7 @@
  */
 
 import * as React from 'react'
+import { PersonalComputerUseSettingsToggle } from './personal-computer-use-settings'
 import { useAtom } from 'jotai'
 import { Camera, Check, ExternalLink, ImagePlus, Play, Volume2 } from 'lucide-react'
 import Picker from '@emoji-mart/react'
@@ -407,6 +408,7 @@ export function GeneralSettings(): React.ReactElement {
             checked={autoCompactionCap400k}
             onCheckedChange={(checked) => { void handleAutoCompactionCapChange(checked) }}
           />
+          <PersonalComputerUseSettingsToggle />
           <SettingsToggle
             label="会话悬浮预览"
             description="鼠标悬停在左侧会话列表项上时，弹出会话内容迷你地图预览"

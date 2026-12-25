@@ -98,6 +98,7 @@ import { getProjectFilesPath, getWorkspaceAttachedDirectories, getWorkspaceAttac
 import { hasActiveAgentSessions, stopAllAgents } from './lib/agent-service'
 import { prepareWebRemoteFullUi, startWebRemoteIfEnabled, stopWebRemote } from './lib/web-remote/web-remote-service'
 import { getTerminalSessionId, stopAllTerminals } from './lib/terminal-service'
+import { disposePersonalCodexComputerUse } from './lib/personal-computer-use-service'
 import { disposePiMcpConnections } from './lib/adapters/pi-mcp-tools'
 import { getAgentSessionMeta, getAgentSessionMoveWorkspaceIds, markRunningDelegationsAsInterrupted } from './lib/agent-session-manager'
 import { permissionService } from './lib/agent-permission-service'
@@ -1032,6 +1033,7 @@ app.on('before-quit', () => {
   disposeAgentIslandService()
   // 关闭 Pi MCP 桥接连接（释放 stdio 子进程）
   disposePiMcpConnections().catch(() => {})
+  disposePersonalCodexComputerUse()
   // 停止个人版实验远程网页服务
   void stopWebRemote()
   // Clean up system tray before quitting

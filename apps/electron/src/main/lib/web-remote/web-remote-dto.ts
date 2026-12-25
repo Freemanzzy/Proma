@@ -104,6 +104,7 @@ export function toolDisplayName(toolName: string): string {
   if (toolName === 'Edit') return '编辑文件'
   if (toolName.startsWith('mcp__planning__')) return `规划：${toolName.slice('mcp__planning__'.length)}`
   if (toolName === 'EgoBrowser') return '操作浏览器'
+  if (toolName === 'CodexComputerUse') return '操控桌面应用'
   return toolName
 }
 

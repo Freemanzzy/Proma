@@ -17,6 +17,7 @@ import { getSettings } from './settings-service'
 import { hasRootProjectAgentsInstruction, type ProjectInstructionManifest } from './project-instruction-resolver'
 import { buildLegacyProjectMigrationPrompt as buildLegacyProjectMigrationRequirement } from './project-instruction-migration'
 import { getEgoSkillPath, resolveEgoBrowserBin } from './adapters/pi-ego-browser-tool'
+import { getPersonalCodexComputerUsePrompt } from './adapters/personal-computer-use-tools'
 import type { VaultUserContextSnapshot } from './vault-service'
 import type { ProductivityToolsSettings } from '../../types'
 
@@ -34,6 +35,7 @@ interface SystemPromptContext {
   sessionWorkbenchLayout?: SessionWorkbenchLayout
   permissionMode: PromaPermissionMode
   collaborationAvailable?: boolean
+  codexComputerUseAvailable?: boolean
   currentModelId?: string
   projectInstructions?: ProjectInstructionManifest
   /** Only explicit guided consent enables Agent-initiated AGENTS.md maintenance. */
@@ -145,6 +147,7 @@ export function buildSystemPrompt(ctx: SystemPromptContext): string {
     WORKFLOW_PROMPT,
     planningPrompt,
     egoBrowserPrompt,
+    getPersonalCodexComputerUsePrompt(ctx.codexComputerUseAvailable === true),
     getPersonalWorkspaceRoutingPrompt(ctx.sessionId),
     ctx.collaborationAvailable
       ? '## 协作\n独立并行探索或对抗审查才使用 \`collaboration\`；先建可见进度项，委派说明保持自包含，收敛结果后更新父任务。子会话不得继续委派。'

@@ -2,6 +2,7 @@ import * as SharedTypes from '@proma/shared'
 import * as ElectronTypes from '../../../../types'
 import { PERSONAL_T3_STOP_CHANNELS } from '../../../../types/personal-t3-stop-feedback'
 import { PERSONAL_ROUTING_CHANNELS } from '../../../../types/personal-workspace-routing'
+import { PERSONAL_COMPUTER_USE_CHANNELS } from '../../../../types/personal-computer-use'
 import { PERSONAL_COMPACTION_CHANNELS } from '../../../../types/personal-compaction'
 import { PERSONAL_GLOBAL_AGENTS_CHANNELS } from '../../../../types/personal-global-agents'
 import { UPDATER_IPC_CHANNELS } from '../../updater/updater-types'
@@ -23,6 +24,7 @@ const EXPORTED_CHANNELS = new Set<string>([
   ...channelValues(PERSONAL_ROUTING_CHANNELS),
   ...channelValues(PERSONAL_T3_STOP_CHANNELS),
   ...channelValues(PERSONAL_COMPACTION_CHANNELS),
+  ...channelValues(PERSONAL_COMPUTER_USE_CHANNELS),
   ...channelValues(PERSONAL_GLOBAL_AGENTS_CHANNELS),
 ])
 
@@ -31,6 +33,9 @@ const RUNTIME_LITERAL_CHANNELS = new Set(['agent:open-terminal', 'file:exists-ba
 /** Explicit reviewed table. Do not replace this with runtime regex inference. */
 export const WEB_REMOTE_CHANNEL_POLICY: Readonly<Record<string, WebRemoteChannelPolicyEntry>> = Object.freeze({
   "agent:personal-t3-stop-feedback": { level: "denied", scope: "none", rationale: "只读 Stop 结果仅发起操作的桌面窗口可见；不向手机广播其他窗口的提示。" },
+  "personal-computer-use:get": { level: "denied", scope: "none", rationale: "桌面自动化状态仅供本机设置页查看，手机端禁止。" },
+  "personal-computer-use:update": { level: "denied", scope: "none", rationale: "桌面自动化开关只能在本机设置，手机端禁止修改。" },
+  "personal-computer-use:changed": { level: "denied", scope: "none", rationale: "桌面自动化状态变更仅发送给本机窗口，手机端禁止订阅。" },
   "personal-compaction:get": { level: "read", scope: "none", rationale: "只读全局 400K 自动压缩布尔开关，供手机端 ContextUsageBadge 同步展示自动压缩阈值，不含敏感数据。" },
   "personal-compaction:update": { level: "denied", scope: "none", rationale: "修改 ~/.proma/personal-settings.json 全局压缩配置属于桌面端设置写入，手机端禁止。" },
   "personal-compaction:changed": { level: "read", scope: "none", rationale: "广播全局 400K 自动压缩布尔开关变更事件，供手机端实时刷新自动压缩阈值展示。" },

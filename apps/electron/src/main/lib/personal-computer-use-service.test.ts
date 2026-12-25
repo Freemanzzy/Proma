@@ -1,0 +1,396 @@
+import { afterEach, describe, expect, test } from 'bun:test'
+import { accessSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { isValidImageContent } from './image-content-validation'
+import { buildCodexAppServerArgs, PersonalCodexComputerUseManager, resolveCodexBin, resolveCodexComputerUseRuntime, type ComputerUseProbeOptions, type ComputerUseRuntime } from './personal-computer-use-service'
+
+const folders: string[] = []
+const managers: PersonalCodexComputerUseManager[] = []
+const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a4WQAAAAASUVORK5CYII='
+function temporary(): string {
+  const root = mkdtempSync(join(tmpdir(), 'proma-cua-service-'))
+  folders.push(root)
+  return root
+}
+function file(path: string, executable = true): void {
+  mkdirSync(join(path, '..'), { recursive: true })
+  writeFileSync(path, '')
+  if (executable) chmodSync(path, 0o755)
+}
+function environment(): { root: string; options: ComputerUseProbeOptions; runtime: ComputerUseRuntime } {
+  const root = temporary()
+  const nodeDir = join(root, 'cua_node')
+  const codexHome = join(root, '.codex')
+  const codexBin = join(root, 'bin/codex')
+  const nodeReplBin = join(nodeDir, 'bin/node_repl')
+  const nodeBin = join(nodeDir, 'bin/node')
+  const nodeModuleDirs = join(nodeDir, 'lib/node_modules')
+  const serviceAppPath = join(codexHome, 'computer-use/Codex Computer Use.app')
+  for (const path of [codexBin, nodeReplBin, nodeBin]) file(path)
+  file(join(nodeModuleDirs, '@oai/sky/package.json'), false)
+  mkdirSync(serviceAppPath, { recursive: true })
+  const options: ComputerUseProbeOptions = {
+    platform: 'darwin', homeDir: root,
+    env: { PATH: join(root, 'bin'), PROMA_CODEX_CUA_NODE_DIR: nodeDir },
+    // 系统 fallback 仅做假探测，单测不读取真实安装或用户目录。
+    statSync: ((path: string) => { if (!path.startsWith(root)) throw new Error('fixture only'); return statSync(path) }) as typeof statSync,
+    accessSync,
+  }
+  return { root, options, runtime: { available: true, codexBin, nodeReplBin, nodeBin, nodeModuleDirs, codexHome, serviceAppPath } }
+}
+interface Event {
+  method?: string
+  id?: number
+  pid?: number
+  descendantPid?: number
+  args?: string[]
+  params?: { ephemeral?: boolean; threadId?: string; tool?: string; server?: string; arguments?: Record<string, unknown>; _meta?: Record<string, string>; clientInfo?: unknown; capabilities?: unknown }
+}
+function events(root: string): Event[] {
+  const path = join(root, 'events.jsonl')
+  return existsSync(path) ? readFileSync(path, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line) as Event) : []
+}
+async function until(check: () => boolean, limit = 3_000): Promise<void> {
+  const deadline = Date.now() + limit
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error('fixture wait timed out')
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+}
+function alive(pid: number): boolean { try { process.kill(pid, 0); return true } catch { return false } }
+function server(options: { idleTimeoutMs?: number; maxFrameBytes?: number; ignoreTerm?: boolean; withDescendant?: boolean } = {}): { root: string; manager: PersonalCodexComputerUseManager } {
+  const { root, runtime } = environment()
+  writeFileSync(runtime.codexBin, `#!${process.execPath}
+import { appendFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+import { spawn as spawnChild } from 'node:child_process';
+const log = ${JSON.stringify(join(root, 'events.jsonl'))};
+const emit = value => appendFileSync(log, JSON.stringify(value) + '\\n');
+emit({pid:process.pid,args:process.argv.slice(2)});
+${options.ignoreTerm ? "process.on('SIGTERM', () => {});" : ''}
+${options.withDescendant ? `const descendant = spawnChild(process.execPath, ['-e', 'process.on("SIGTERM",()=>{});console.log("ready");setInterval(()=>{},1000)'], {stdio:['ignore','pipe','ignore']});descendant.stdout.once('data',()=>emit({descendantPid:descendant.pid}));` : ''}
+let thread = 0;
+function send(id,result) { process.stdout.write(JSON.stringify({jsonrpc:'2.0',id,result})+'\\n'); }
+createInterface({input:process.stdin}).on('line', line => {
+ const msg = JSON.parse(line); emit(msg);
+ if(msg.method === 'initialize') {
+   process.stdout.write('not-json\\n'+JSON.stringify({jsonrpc:'2.0',method:'notice'})+'\\n');
+   const output=JSON.stringify({jsonrpc:'2.0',id:msg.id,result:{}})+'\\n';
+   process.stdout.write(output.slice(0,10)); setTimeout(()=>process.stdout.write(output.slice(10)),5); return;
+ }
+ if(msg.method === 'thread/start') { const id='thread-'+(++thread); setTimeout(()=>send(msg.id, {thread:{id}}),10); return; }
+ if(msg.method !== 'mcpServer/tool/call') return;
+ const code=msg.params.arguments.code;
+ if(code==='hang') return;
+ if(code==='unknown') { send(msg.id,{content:[{type:'audio',data:'SECRET_BASE64'}]}); return; }
+ if(code==='crash') { process.exit(7); return; }
+ if(code==='oversize') { process.stdout.write('x'.repeat(10000)); return; }
+ if(code==='rpc-error') { process.stdout.write(JSON.stringify({id:msg.id,error:{message:'private diagnostic'}})+'\\n'); return; }
+ const content=code==='long' ? [{type:'text',text:'文'.repeat(90000)},{type:'audio',data:'SECRET_BASE64'}] : [
+   {type:'text',text:code ?? msg.params.tool}, {type:'image',mimeType:'image/png',data:${JSON.stringify(png)}},
+   {type:'image',mimeType:'image/png',data:'invalid'}
+ ];
+ setTimeout(()=>send(msg.id,{content,isError:code==='error-result'}), code==='slow' ? 70 : 0);
+});
+`)
+  chmodSync(runtime.codexBin, 0o755)
+  const manager = new PersonalCodexComputerUseManager({ resolveRuntime: () => runtime, ...options, killTimeoutMs: 80, warn: () => {} })
+  managers.push(manager)
+  return { root, manager }
+}
+afterEach(async () => {
+  for (const manager of managers.splice(0)) manager.dispose()
+  // dispose 为非阻塞；等待精确 fixture PID 退出后再删除临时文件。
+  const pids = folders.flatMap(root => events(root).flatMap(e => [e.pid, e.descendantPid].filter((pid): pid is number => typeof pid === 'number')))
+  await until(() => pids.every(pid => !alive(pid)))
+  for (const root of folders.splice(0)) rmSync(root, { recursive: true, force: true })
+})
+
+describe('computer use environment', () => {
+  test('Given isolated macOS components When probed Then all resolved paths and PATH executable match', () => {
+    const { options, runtime } = environment()
+    expect(resolveCodexBin(options)).toBe(runtime.codexBin)
+    expect(resolveCodexComputerUseRuntime(options)).toEqual(runtime)
+    expect(resolveCodexComputerUseRuntime({ ...options, platform: 'linux' })).toEqual({ available: false, reason: '仅支持 macOS' })
+  })
+  test('Given missing or nonexecutable Codex When probed Then CLI reason is exact', () => {
+    const { options, runtime } = environment()
+    chmodSync(runtime.codexBin, 0o644)
+    expect(resolveCodexComputerUseRuntime(options)).toEqual({ available: false, reason: '未检测到 Codex CLI' })
+    rmSync(runtime.codexBin)
+    expect(resolveCodexBin(options)).toBeUndefined()
+  })
+  for (const missing of ['bin/node_repl', 'bin/node', 'lib/node_modules/@oai/sky/package.json']) {
+    test(`Given missing ${missing} When probed Then runtime reason is exact`, () => {
+      const { options } = environment()
+      rmSync(join(options.env!.PROMA_CODEX_CUA_NODE_DIR!, missing))
+      expect(resolveCodexComputerUseRuntime(options)).toEqual({ available: false, reason: '未检测到 ChatGPT Computer Use 运行时' })
+    })
+  }
+  test('Given missing app or app packaged beside sky When probed Then fallback is directory-only', () => {
+    const { options, runtime } = environment()
+    rmSync(runtime.serviceAppPath, { recursive: true })
+    expect(resolveCodexComputerUseRuntime(options)).toEqual({ available: false, reason: '未检测到 Codex Computer Use.app' })
+    const fallback = join(runtime.nodeModuleDirs, '@oai/sky/Codex Computer Use.app')
+    file(fallback, false)
+    expect(resolveCodexComputerUseRuntime(options).available).toBe(false)
+    rmSync(fallback)
+    mkdirSync(fallback)
+    expect(resolveCodexComputerUseRuntime(options)).toEqual({ ...runtime, serviceAppPath: fallback })
+  })
+  test('Given explicit component overrides When probed Then all overrides win', () => {
+    const { options, runtime, root } = environment()
+    const alternate = join(root, 'other-codex')
+    file(alternate)
+    const customHome = join(root, 'custom-home')
+    const customApp = join(root, 'Custom.app')
+    mkdirSync(customApp)
+    expect(resolveCodexComputerUseRuntime({ ...options, env: { ...options.env, PROMA_CODEX_BIN: ` ${alternate} `, CODEX_HOME: customHome, PROMA_CODEX_CUA_APP_PATH: customApp } })).toEqual({ ...runtime, codexBin: alternate, codexHome: customHome, serviceAppPath: customApp })
+    const missing = join(root, 'Missing.app')
+    expect(resolveCodexComputerUseRuntime({ ...options, env: { ...options.env, PROMA_CODEX_CUA_APP_PATH: missing } })).toEqual({ available: false, reason: '未检测到 Codex Computer Use.app' })
+  })
+  test('Given runtime When arguments are built Then only computer surface and minimal tested settings are enabled', () => {
+    const { runtime } = environment()
+    const args = buildCodexAppServerArgs(runtime)
+    expect(args.slice(0, 2)).toEqual(['app-server', '--stdio'])
+    for (const value of ['features.hooks=false', 'features.plugins=false', 'mcp_servers.nowledge-mem.enabled=false', 'mcp_servers.node_repl.enabled=false', 'mcp_servers.computer-use.enabled=false', 'mcp_servers.proma_cua.args=[]', 'mcp_servers.proma_cua.env.CUA_REPL_ENABLED_SURFACES="computer"']) expect(args).toContain(value)
+    expect(args.join(' ')).not.toContain('--require-browser-access')
+    expect(args.join(' ')).not.toContain('"browser"')
+    expect(args).toContain(`mcp_servers.proma_cua.env.NODE_REPL_TRUSTED_SERVICES=${JSON.stringify(JSON.stringify({ sky: '@oai/sky/service' }))}`)
+  })
+})
+
+describe('managed app-server JSON-RPC', () => {
+  test('Given untouched sessions When ending a turn Then no process starts', async () => {
+    const { manager, root } = server()
+    await manager.endSessionTurn('unused')
+    expect(events(root)).toEqual([])
+  })
+  test('Given concurrent sessions When called Then handshake is shared, threads are deduplicated and images sanitized', async () => {
+    const { manager, root } = server()
+    const results = await Promise.all([manager.run('one', { code: 'first', title: 't'.repeat(150) }), manager.run('one', { code: 'second' }), manager.run('two', { code: 'third' })])
+    expect(events(root).filter(e => e.pid)).toHaveLength(1)
+    expect(events(root).filter(e => e.method === 'initialize')).toEqual([expect.objectContaining({ params: { clientInfo: { name: 'proma-personal', version: '0.1.0' }, capabilities: { experimentalApi: true } } })])
+    expect(events(root).filter(e => e.method === 'initialized')).toHaveLength(1)
+    expect(events(root).filter(e => e.method === 'thread/start')).toHaveLength(2)
+    expect(events(root).filter(e => e.method === 'thread/start').every(e => e.params?.ephemeral === true)).toBe(true)
+    const calls = events(root).filter(e => e.params?.tool === 'js')
+    const first = calls.find(e => e.params?.arguments?.code === 'first')!
+    const second = calls.find(e => e.params?.arguments?.code === 'second')!
+    const third = calls.find(e => e.params?.arguments?.code === 'third')!
+    expect(first.params?.threadId).toBe(second.params?.threadId)
+    expect(first.params?.threadId).not.toBe(third.params?.threadId)
+    expect(first.params?.arguments?.title).toBe('t'.repeat(120))
+    expect(first.params?.server).toBe('proma_cua')
+    const metadata = JSON.parse(first.params!._meta!['x-codex-turn-metadata']!)
+    expect(metadata).toEqual({ session_id: first.params?.threadId, thread_id: first.params?.threadId, turn_id: expect.any(String) })
+    expect(JSON.parse(second.params!._meta!['x-codex-turn-metadata']!).turn_id).toBe(metadata.turn_id)
+    expect(results[0]!.content[0]).toEqual({ type: 'text', text: 'first' })
+    for (const result of results) {
+      const images = result.content.filter(block => block.type === 'image')
+      expect(images).toHaveLength(1)
+      expect(isValidImageContent(images[0]!)).toBe(true)
+      expect(JSON.stringify(result)).toContain('已忽略 1 个无效图片')
+    }
+    expect(events(root)[0]!.args).toContain('mcp_servers.proma_cua.env.CUA_REPL_ENABLED_SURFACES="computer"')
+  })
+  test('Given direct concurrent thread requests When started Then pendingThreads also deduplicates', async () => {
+    const { manager, root } = server()
+    const [one, two] = await Promise.all([manager.ensureThread('one'), manager.ensureThread('one')])
+    expect(one).toBe(two)
+    expect(events(root).filter(e => e.method === 'thread/start')).toHaveLength(1)
+  })
+  test('Given resets and queued execution When ending a turn Then order and idempotent hook metadata are exact', async () => {
+    const { manager, root } = server()
+    const reset = await manager.run('one', { reset: true })
+    expect(JSON.stringify(reset)).toContain('已重置')
+    await manager.endSessionTurn('one')
+    expect(events(root).filter(e => e.params?.tool === 'turn_ended')).toHaveLength(0)
+    const run = manager.run('one', { reset: true, code: 'slow' })
+    const end = manager.endSessionTurn('one', 'Interrupt')
+    await Promise.all([run, end, manager.endSessionTurn('one')])
+    const calls = events(root).filter(e => e.method === 'mcpServer/tool/call')
+    expect(calls.map(e => e.params?.tool)).toEqual(['js_reset', 'js_reset', 'js', 'turn_ended'])
+    const meta = JSON.parse(calls[2]!.params!._meta!['x-codex-turn-metadata']!)
+    expect(calls[3]!.params?.arguments).toEqual({ hook_event_name: 'Interrupt', session_id: calls[2]!.params?.threadId, turn_id: meta.turn_id })
+    await manager.run('one', { code: 'next' })
+    await manager.endSessionTurn('one')
+    const hooks = events(root).filter(e => e.params?.tool === 'turn_ended')
+    expect(hooks).toHaveLength(2)
+    expect(hooks[1]!.params?.arguments?.hook_event_name).toBe('Stop')
+    expect(hooks[1]!.params?.arguments?.turn_id).not.toBe(meta.turn_id)
+  })
+  test('Given invalid params or pre-aborted signal When called Then validation prevents startup', async () => {
+    const { manager, root } = server()
+    for (const timeoutMs of [999, 600001, 1000.5, NaN, Infinity, null as unknown as number]) expect(() => manager.run('one', { code: 'x', timeoutMs })).toThrow('timeoutMs')
+    expect(() => manager.run('one', {})).toThrow('code')
+    expect(() => manager.run('one', { code: ' ' })).toThrow('code')
+    expect(() => manager.run('one', { code: 'x', title: 2 as unknown as string })).toThrow('title')
+    const controller = new AbortController(); controller.abort()
+    expect((await manager.run('one', { code: 'x', signal: controller.signal })).details).toEqual({ aborted: true })
+    expect(events(root)).toEqual([])
+  })
+  test('Given hung RPC When timeout elapses Then pending clears and Interrupt hook is sent without blocking result', async () => {
+    const { manager, root } = server()
+    await manager.ensureThread('one')
+    const result = await manager.run('one', { code: 'hang', timeoutMs: 1000 })
+    expect(result.details).toEqual({ timedOut: true })
+    expect(JSON.stringify(result)).toContain('超时')
+    await until(() => events(root).some(e => e.params?.tool === 'turn_ended'))
+    expect(events(root).find(e => e.params?.tool === 'turn_ended')!.params?.arguments?.hook_event_name).toBe('Interrupt')
+    expect((await manager.run('one', { code: 'recovered' })).details).toEqual({})
+  })
+  test('Given running RPC When aborted Then it is cancelled and session remains usable', async () => {
+    const { manager, root } = server()
+    const controller = new AbortController()
+    const running = manager.run('one', { code: 'hang', signal: controller.signal })
+    await until(() => events(root).some(e => e.params?.arguments?.code === 'hang'))
+    controller.abort()
+    const result = await running
+    expect(result.details).toEqual({ aborted: true })
+    expect(JSON.stringify(result)).toContain('中止')
+    await until(() => events(root).some(e => e.params?.tool === 'turn_ended'))
+    expect((await manager.run('one', { code: 'after' })).content[0]).toEqual({ type: 'text', text: 'after' })
+  })
+  test('Given a child crash When retrying Then pending requests fail promptly and a fresh initialization succeeds', async () => {
+    const { manager, root } = server()
+    const results = await Promise.all([manager.run('one', { code: 'crash' }), manager.run('two', { code: 'hang' })])
+    expect(results.every(result => result.details.isError)).toBe(true)
+    expect((await manager.run('one', { code: 'after-crash' })).details).toEqual({})
+    expect(events(root).filter(e => e.method === 'initialize')).toHaveLength(2)
+    expect(events(root).filter(e => e.method === 'thread/start')).toHaveLength(3)
+  })
+  test('Given excessive unframed stdout When received Then connection is bounded and recoverable', async () => {
+    const { manager, root } = server({ maxFrameBytes: 4096 })
+    expect((await manager.run('one', { code: 'oversize' })).details.isError).toBe(true)
+    expect((await manager.run('one', { code: 'safe' })).details).toEqual({})
+    expect(events(root).filter(e => e.pid)).toHaveLength(2)
+  })
+  test('Given oversized text, unknown content and RPC errors When normalized Then output is bounded without base64 leaks', async () => {
+    const { manager } = server()
+    const result = await manager.run('one', { code: 'long' })
+    const text = result.content.filter(block => block.type === 'text').map(block => block.text).join('')
+    expect(Buffer.byteLength(text)).toBeLessThan(124000)
+    expect(text.startsWith('文'.repeat(7000))).toBe(true)
+    expect(text).toContain('已安全截断')
+    expect(text).not.toContain('SECRET_BASE64')
+    expect(text).not.toContain('�')
+    const failed = await manager.run('one', { code: 'error-result' })
+    expect(failed.details.isError).toBe(true)
+    expect(failed.content[0]).toEqual({ type: 'text', text: 'Codex Computer Use 返回错误：' })
+    const rpc = await manager.run('one', { code: 'rpc-error' })
+    expect(rpc.details.isError).toBe(true)
+    expect(JSON.stringify(rpc)).not.toContain('private diagnostic')
+  })
+  test('Given aborted call with an already queued successor When cancellation completes Then old hook precedes new turn', async () => {
+    const { manager, root } = server()
+    const controller = new AbortController()
+    const first = manager.run('one', { code: 'hang', signal: controller.signal })
+    const next = manager.run('one', { reset: true, code: 'next' })
+    await until(() => events(root).some(e => e.params?.arguments?.code === 'hang'))
+    controller.abort()
+    expect((await first).details.aborted).toBe(true)
+    expect((await next).details).toEqual({})
+    const calls = events(root).filter(e => e.method === 'mcpServer/tool/call')
+    expect(calls.map(e => e.params?.tool)).toEqual(['js', 'turn_ended', 'js_reset', 'js'])
+    const firstMeta = JSON.parse(calls[0]!.params!._meta!['x-codex-turn-metadata']!)
+    const nextMeta = JSON.parse(calls[3]!.params!._meta!['x-codex-turn-metadata']!)
+    expect(firstMeta.turn_id).not.toBe(nextMeta.turn_id)
+    expect(calls[1]!.params?.arguments?.turn_id).toBe(firstMeta.turn_id)
+  })
+  test('Given a queued call When its signal aborts Then it returns immediately without interrupting the active call', async () => {
+    const { manager, root } = server()
+    const activeController = new AbortController()
+    const active = manager.run('one', { code: 'hang', signal: activeController.signal })
+    await until(() => events(root).some(e => e.params?.arguments?.code === 'hang'))
+    const controller = new AbortController()
+    const queued = manager.run('one', { code: 'must-not-run', signal: controller.signal })
+    controller.abort()
+    expect((await queued).details).toEqual({ aborted: true })
+    expect(events(root).some(e => e.params?.tool === 'turn_ended')).toBe(false)
+    activeController.abort()
+    await active
+    await manager.endSessionTurn('one')
+    expect(events(root).some(e => e.params?.arguments?.code === 'must-not-run')).toBe(false)
+  })
+  test('Given a queued call When its overall deadline expires Then queue waiting is bounded and no desktop action is issued', async () => {
+    const { manager, root } = server()
+    const controller = new AbortController()
+    const active = manager.run('one', { code: 'hang', signal: controller.signal })
+    await until(() => events(root).some(e => e.params?.arguments?.code === 'hang'))
+    const queued = await manager.run('one', { reset: true, code: 'must-not-run', timeoutMs: 1000 })
+    expect(queued.details).toEqual({ timedOut: true })
+    expect(events(root).some(e => e.params?.tool === 'turn_ended')).toBe(false)
+    controller.abort()
+    await active
+    await manager.endSessionTurn('one')
+    expect(events(root).some(e => e.params?.arguments?.code === 'must-not-run' || e.params?.tool === 'js_reset')).toBe(false)
+  })
+  test('Given disposal with queued work When pending settles Then old generation cannot restart a process', async () => {
+    const { manager, root } = server()
+    const first = manager.run('one', { code: 'hang' })
+    const queued = manager.run('one', { code: 'must-not-run' })
+    const rejected = queued.then(() => 'unexpected success', (error: Error) => error.message)
+    await until(() => events(root).some(e => e.params?.arguments?.code === 'hang'))
+    manager.dispose()
+    expect((await first).details.isError).toBe(true)
+    expect(await rejected).toContain('连接已关闭')
+    expect(events(root).filter(e => e.pid)).toHaveLength(1)
+    expect(events(root).some(e => e.params?.arguments?.code === 'must-not-run')).toBe(false)
+    expect((await manager.run('one', { code: 'new-generation' })).details).toEqual({})
+  })
+  test('Given failed initialization When retried after repairing the runtime Then startup can self-heal without diagnostic leaks', async () => {
+    const { manager, root } = server()
+    const path = join(root, 'bin/codex')
+    const script = readFileSync(path, 'utf8')
+    writeFileSync(path, `#!${process.execPath}\nprocess.stderr.write('private startup diagnostic');process.exit(1);\n`)
+    const failed = await manager.run('one', { code: 'first' })
+    expect(failed.details.isError).toBe(true)
+    expect(JSON.stringify(failed)).not.toContain('private startup diagnostic')
+    writeFileSync(path, script)
+    expect((await manager.run('one', { code: 'after-repair' })).details).toEqual({})
+  })
+  test('Given threadId-shaped response When starting Then alternate protocol shape is accepted', async () => {
+    const { manager, root } = server()
+    const path = join(root, 'bin/codex')
+    writeFileSync(path, readFileSync(path, 'utf8').replace('{thread:{id}}', '{threadId:id}'))
+    expect((await manager.ensureThread('one')).threadId).toBe('thread-1')
+  })
+  test('Given reset failure When reset and code are requested Then code does not execute', async () => {
+    const { manager, root } = server()
+    const path = join(root, 'bin/codex')
+    writeFileSync(path, readFileSync(path, 'utf8').replace('const code=msg.params.arguments.code;', "if(msg.params.tool==='js_reset'){send(msg.id,{isError:true,content:[{type:'text',text:'reset failed'}]});return;}const code=msg.params.arguments.code;"))
+    expect((await manager.run('one', { reset: true, code: 'must-not-run' })).details.isError).toBe(true)
+    expect(events(root).filter(e => e.params?.tool === 'js')).toEqual([])
+  })
+  test('Given unknown audio content When returned Then a short text summary never echoes base64', async () => {
+    const { manager } = server()
+    expect((await manager.run('one', { code: 'unknown' })).content).toEqual([{ type: 'text', text: '已忽略不支持的工具结果内容。' }])
+  })
+  test('Given idle server When timeout expires Then its exact process exits and next call restarts', async () => {
+    const { manager, root } = server({ idleTimeoutMs: 50 })
+    await manager.run('one', { code: 'first' })
+    const pid = events(root)[0]!.pid!
+    await until(() => !alive(pid))
+    expect((await manager.run('one', { code: 'next' })).details).toEqual({})
+    expect(events(root).filter(e => e.pid)).toHaveLength(2)
+  })
+  test('Given a descendant ignoring SIGTERM When root exits during disposal Then group fallback still reaps the descendant', async () => {
+    const { manager, root } = server({ withDescendant: true })
+    await manager.run('one', { code: 'first' })
+    await until(() => events(root).some(e => e.descendantPid))
+    const descendant = events(root).find(e => e.descendantPid)!.descendantPid!
+    manager.dispose()
+    await until(() => !alive(descendant))
+  })
+  test('Given a process ignoring SIGTERM When disposed Then dispose is synchronous and SIGKILL ends it', async () => {
+    const { manager, root } = server({ ignoreTerm: true })
+    const pending = manager.run('one', { code: 'hang' })
+    await until(() => events(root).some(e => e.params?.arguments?.code === 'hang'))
+    const pid = events(root)[0]!.pid!
+    expect(manager.dispose()).toBeUndefined()
+    expect((await pending).details.isError).toBe(true)
+    await until(() => !alive(pid))
+  })
+})

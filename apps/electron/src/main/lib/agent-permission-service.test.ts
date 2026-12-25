@@ -76,3 +76,45 @@ test('Given an EgoBrowser call When auto permission is evaluated Then it require
   expect((await otherSessionResult).behavior).toBe('deny')
 })
 
+
+test('Given an CodexComputerUse call When auto permission is evaluated Then it requires approval and allows session-only whitelisting', async () => {
+  const service = new AgentPermissionService()
+  const controller = new AbortController()
+  const firstRequests: Array<{ requestId: string; allowAlways?: boolean }> = []
+  const canUseTool = service.createCanUseTool('session-cua-1', (request) => {
+    firstRequests.push(request)
+  })
+
+  const firstResult = canUseTool(
+    'CodexComputerUse',
+    { code: 'console.log("first")' },
+    permissionOptions(controller.signal, 'cua-tool-1'),
+  )
+
+  expect(firstRequests).toHaveLength(1)
+  expect(firstRequests[0]?.allowAlways).not.toBe(false)
+  expect(service.respondToPermission(firstRequests[0]!.requestId, 'allow', true)).toBe('session-cua-1')
+  expect((await firstResult).behavior).toBe('allow')
+
+  const secondResult = canUseTool(
+    'CodexComputerUse',
+    { code: 'console.log("same session")' },
+    permissionOptions(controller.signal, 'cua-tool-2'),
+  )
+  expect((await secondResult).behavior).toBe('allow')
+  expect(firstRequests).toHaveLength(1)
+
+  const secondSessionRequests: Array<{ requestId: string }> = []
+  const otherSessionResult = service.createCanUseTool('session-cua-2', (request) => {
+    secondSessionRequests.push(request)
+  })(
+    'CodexComputerUse',
+    { code: 'console.log("other session")' },
+    permissionOptions(controller.signal, 'cua-tool-3'),
+  )
+
+  expect(secondSessionRequests).toHaveLength(1)
+  expect(service.respondToPermission(secondSessionRequests[0]!.requestId, 'deny', false)).toBe('session-cua-2')
+  expect((await otherSessionResult).behavior).toBe('deny')
+})
+
