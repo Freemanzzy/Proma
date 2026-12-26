@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import * as os from 'node:os'
 import { join } from 'node:path'
-import type { AgentSessionMetadataChange } from '@proma/shared'
+import type { AgentSessionMetadataChange, SDKMessage } from '@proma/shared'
 
 type AgentSessionManager = typeof import('./agent-session-manager')
 type AgentSessionContextPrompt = typeof import('./agent-session-context-prompt')
@@ -757,4 +757,34 @@ test('R3 existing delegated markers cannot outlive or bypass their parent origin
   expect(manager.listAgentSessions().find(s => s.id === 'stale-grandchild')?.confinedOrigin).toBeUndefined()
   const child = manager.createAgentSession('Descendant', undefined, 'customer', undefined, undefined, undefined, undefined, { parentSessionId: 'stale-child' })
   expect(child.confinedOrigin).toBeUndefined()
+})
+
+
+describe('超大工具截图存储', () => {
+  for (const format of ['pi', 'anthropic']) {
+    test(`Given 超大 ${format} 工具结果 When 持久化 Then 剥离 base64 并保留截图附件和原消息`, () => {
+      const sessionId = `screenshot-${format}`
+      writeAgentSessionsIndex([{ id: sessionId, title: '截图', workspaceId: 'workspace-a', createdAt: 1, updatedAt: 1 }])
+      writeAgentSessionJsonl(sessionId, [])
+      const data = 'a'.repeat(300_000)
+      const screenshots = [{ localPath: '/fixture/attachments/cua.png', filename: 'cua.png', mimeType: 'image/png', bytes: 225_000 }]
+      const image = format === 'pi' ? { type: 'image', data, mimeType: 'image/png' } : { type: 'image', source: { type: 'base64', media_type: 'image/png', data } }
+      const message = { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'cua', content: [image] }] }, tool_use_result: { screenshots } }
+      manager.appendSDKMessages(sessionId, [message as unknown as SDKMessage])
+      const raw = readFileSync(join(tempHome, '.proma/agent-sessions', `${sessionId}.jsonl`), 'utf8')
+      const stored = JSON.parse(raw)
+      expect(raw.length).toBeLessThan(256 * 1024)
+      expect(stored.message.content[0].content[0]).toEqual({ type: 'image', ...(format === 'pi' ? { mimeType: 'image/png' } : {}), _truncated: true, _originalLength: data.length })
+      expect(stored.tool_use_result.screenshots).toEqual(screenshots)
+      expect(JSON.stringify(message)).toContain(data)
+    })
+  }
+  test('Given 小于阈值的 Pi 图片 When 持久化 Then 不修改消息', () => {
+    const sessionId = 'small-screenshot'
+    writeAgentSessionsIndex([{ id: sessionId, title: '小截图', workspaceId: 'workspace-a', createdAt: 1, updatedAt: 1 }])
+    writeAgentSessionJsonl(sessionId, [])
+    const message = { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'cua', content: [{ type: 'image', data: 'a'.repeat(100), mimeType: 'image/png' }] }] }, tool_use_result: { screenshots: [] } }
+    manager.appendSDKMessages(sessionId, [message as unknown as SDKMessage])
+    expect(JSON.parse(readFileSync(join(tempHome, '.proma/agent-sessions', `${sessionId}.jsonl`), 'utf8'))).toEqual(message)
+  })
 })

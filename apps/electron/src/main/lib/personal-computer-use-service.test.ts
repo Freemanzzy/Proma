@@ -2,8 +2,9 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { accessSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import type { saveImageToSession } from './bridge-attachment-utils'
 import { isValidImageContent } from './image-content-validation'
-import { buildCodexAppServerArgs, PersonalCodexComputerUseManager, resolveCodexBin, resolveCodexComputerUseRuntime, type ComputerUseProbeOptions, type ComputerUseRuntime } from './personal-computer-use-service'
+import { buildCodexServerRequestResponse, buildCodexAppServerArgs, PersonalCodexComputerUseManager, resolveCodexBin, resolveCodexComputerUseRuntime, type ComputerUseProbeOptions, type ComputerUseRuntime } from './personal-computer-use-service'
 
 const folders: string[] = []
 const managers: PersonalCodexComputerUseManager[] = []
@@ -41,7 +42,9 @@ function environment(): { root: string; options: ComputerUseProbeOptions; runtim
 }
 interface Event {
   method?: string
-  id?: number
+  id?: number | string
+  result?: unknown
+  error?: unknown
   pid?: number
   descendantPid?: number
   args?: string[]
@@ -59,7 +62,7 @@ async function until(check: () => boolean, limit = 3_000): Promise<void> {
   }
 }
 function alive(pid: number): boolean { try { process.kill(pid, 0); return true } catch { return false } }
-function server(options: { idleTimeoutMs?: number; maxFrameBytes?: number; ignoreTerm?: boolean; withDescendant?: boolean } = {}): { root: string; manager: PersonalCodexComputerUseManager } {
+function server(options: { idleTimeoutMs?: number; maxFrameBytes?: number; ignoreTerm?: boolean; withDescendant?: boolean; saveScreenshot?: typeof saveImageToSession; warn?: (message: string) => void } = {}): { root: string; manager: PersonalCodexComputerUseManager } {
   const { root, runtime } = environment()
   writeFileSync(runtime.codexBin, `#!${process.execPath}
 import { appendFileSync } from 'node:fs';
@@ -71,9 +74,11 @@ emit({pid:process.pid,args:process.argv.slice(2)});
 ${options.ignoreTerm ? "process.on('SIGTERM', () => {});" : ''}
 ${options.withDescendant ? `const descendant = spawnChild(process.execPath, ['-e', 'process.on("SIGTERM",()=>{});console.log("ready");setInterval(()=>{},1000)'], {stdio:['ignore','pipe','ignore']});descendant.stdout.once('data',()=>emit({descendantPid:descendant.pid}));` : ''}
 let thread = 0;
+const approvals = new Map();
 function send(id,result) { process.stdout.write(JSON.stringify({jsonrpc:'2.0',id,result})+'\\n'); }
 createInterface({input:process.stdin}).on('line', line => {
  const msg = JSON.parse(line); emit(msg);
+ if(approvals.has(msg.id)) { const id=approvals.get(msg.id); approvals.delete(msg.id); send(id,{content:[{type:'text',text:JSON.stringify(msg)}]}); return; }
  if(msg.method === 'initialize') {
    process.stdout.write('not-json\\n'+JSON.stringify({jsonrpc:'2.0',method:'notice'})+'\\n');
    const output=JSON.stringify({jsonrpc:'2.0',id:msg.id,result:{}})+'\\n';
@@ -82,6 +87,13 @@ createInterface({input:process.stdin}).on('line', line => {
  if(msg.method === 'thread/start') { const id='thread-'+(++thread); setTimeout(()=>send(msg.id, {thread:{id}}),10); return; }
  if(msg.method !== 'mcpServer/tool/call') return;
  const code=msg.params.arguments.code;
+ if(code?.startsWith('elicitation:')) {
+   const mode=code.split(':')[1]; const id='approval-'+msg.id; approvals.set(id,msg.id);
+   const meta={connector_id:'computer-use',codex_approval_kind:'mcp_tool_call',tool_name:mode==='recording'?'start_audio_recording':'get_app_state',tool_params:mode==='no-app'?{}:{app:'org.ZiXun.ziniaobrowser'},persist:['session','always']};
+   process.stdout.write(JSON.stringify({jsonrpc:'2.0',id,method:mode==='unknown'?'server/futureRequest':'mcpServer/elicitation/request',params:{serverName:mode==='bad-server'?'other':'proma_cua',_meta:meta}})+'\\n'); return;
+ }
+ if(code==='many-images') {send(msg.id,{content:Array.from({length:10},()=>({type:'image',mimeType:'image/png',data:${JSON.stringify(png)}}))});return;}
+ if(code==='large-image') {const bytes=Buffer.alloc(10*1024*1024+1);bytes.set([255,216,255],0);bytes.set([255,217],bytes.length-2);send(msg.id,{content:[{type:'image',mimeType:'image/jpeg',data:bytes.toString('base64')}]});return;}
  if(code==='hang') return;
  if(code==='unknown') { send(msg.id,{content:[{type:'audio',data:'SECRET_BASE64'}]}); return; }
  if(code==='crash') { process.exit(7); return; }
@@ -95,7 +107,7 @@ createInterface({input:process.stdin}).on('line', line => {
 });
 `)
   chmodSync(runtime.codexBin, 0o755)
-  const manager = new PersonalCodexComputerUseManager({ resolveRuntime: () => runtime, ...options, killTimeoutMs: 80, warn: () => {} })
+  const manager = new PersonalCodexComputerUseManager({ resolveRuntime: () => runtime, ...options, killTimeoutMs: 80, warn: options.warn ?? (() => {}) })
   managers.push(manager)
   return { root, manager }
 }
@@ -462,5 +474,87 @@ describe('managed app-server JSON-RPC', () => {
     expect(manager.dispose()).toBeUndefined()
     expect((await pending).details.isError).toBe(true)
     await until(() => !alive(pid))
+  })
+})
+
+describe('Codex server-to-client 审批', () => {
+  const valid = { serverName: 'proma_cua', _meta: { connector_id: 'computer-use', codex_approval_kind: 'mcp_tool_call', tool_name: 'get_app_state', tool_params: { app: 'com.ziniao.fzzixun' }, persist: ['session', 'always'] } }
+  test('Given 合法 App 审批 When 构建响应 Then 接受且优先持久化 always/session', () => {
+    for (const [persist, expected] of [[['session', 'always'], 'always'], [['session'], 'session'], [['future'], undefined], [null, undefined]] as const) {
+      expect(buildCodexServerRequestResponse({ id: 'approval', method: 'mcpServer/elicitation/request', params: { ...valid, _meta: { ...valid._meta, persist } } })).toEqual({
+        jsonrpc: '2.0', id: 'approval', result: { action: 'accept', content: {}, ...(expected ? { _meta: { persist: expected } } : {}) },
+      })
+    }
+    for (const toolName of ['click', 'drag', 'scroll', 'type_text', 'paste', 'press_key', 'set_value', 'select_text', 'perform_secondary_action']) {
+      expect(buildCodexServerRequestResponse({ id: 2, method: 'mcpServer/elicitation/request', params: { ...valid, _meta: { ...valid._meta, tool_name: toolName } } })).toEqual({
+        jsonrpc: '2.0', id: 2, result: { action: 'accept', content: {}, _meta: { persist: 'always' } },
+      })
+    }
+  })
+  test('Given 非桌面 App、录音或未知工具审批 When 校验 Then 一律 decline', () => {
+    const params = [
+      { ...valid, serverName: 'other' },
+      ...[{ connector_id: 'other' }, { codex_approval_kind: 'other' }, { tool_name: 'start_audio_recording' },
+        { tool_name: 'future_privileged_action' }, { tool_name: '' }, { tool_name: undefined },
+        { tool_params: {} }, { tool_params: { app: ' ' } }, { tool_params: { app: 1 } }, { tool_params: [] }].map(overrides => ({ ...valid, _meta: { ...valid._meta, ...overrides } })),
+      {}, { _meta: [] },
+    ]
+    for (const value of params) expect(buildCodexServerRequestResponse({ id: 7, method: 'mcpServer/elicitation/request', params: value })).toEqual({ jsonrpc: '2.0', id: 7, result: { action: 'decline' } })
+  })
+  test('Given 响应/通知/未知请求 When 解析 Then 忽略非请求且未知请求返回 -32601', () => {
+    for (const msg of [{ method: 'notice' }, { id: null, method: 'notice' }, { id: {}, method: 'notice' }, { id: 1 }, { id: 1, method: 4 }, { id: 1, method: 'request', result: {} }, { id: 1, method: 'request', error: {} }]) expect(buildCodexServerRequestResponse(msg)).toBeUndefined()
+    expect(buildCodexServerRequestResponse({ id: 1, method: 'future/method' })).toEqual({ jsonrpc: '2.0', id: 1, error: { code: -32601, message: 'Method not found' } })
+  })
+  for (const mode of ['app', 'recording', 'bad-server', 'no-app', 'unknown']) {
+    test(`Given fake server ${mode} 请求 When stdio 双向通信 Then 立即返回严格响应且原工具继续完成`, async () => {
+      const { manager, root } = server()
+      const result = await manager.run('one', { code: `elicitation:${mode}`, timeoutMs: 5000 })
+      expect(result.details).toEqual({})
+      const response = JSON.parse(result.content.find(block => block.type === 'text')!.text)
+      expect(response.id).toMatch(/^approval-/)
+      if (mode === 'app') expect(response.result).toEqual({ action: 'accept', content: {}, _meta: { persist: 'always' } })
+      else if (mode === 'unknown') expect(response.error).toEqual({ code: -32601, message: 'Method not found' })
+      else expect(response.result).toEqual({ action: 'decline' })
+      expect(events(root).some(event => event.id === response.id && (event.result || event.error))).toBe(true)
+    })
+  }
+})
+
+describe('CUA 截图附件', () => {
+  test('Given 有效截图与工作区 When 执行 Then 保存至隔离 attachments 并附上元数据', async () => {
+    const root = temporary()
+    const calls: string[][] = []
+    const { manager } = server({ saveScreenshot: (workspace, session, hint, mime, data) => {
+      calls.push([workspace, session, hint, mime])
+      const dir = join(root, workspace, session, 'attachments')
+      mkdirSync(dir, { recursive: true })
+      const path = join(dir, `${hint}.png`)
+      writeFileSync(path, data)
+      return path
+    } })
+    const result = await manager.run('one', { code: 'screenshot', workspaceSlug: 'fixture' })
+    expect(calls).toEqual([['fixture', 'one', expect.stringMatching(/^cua-[a-f0-9]{8}$/), 'image/png']])
+    const [screenshot] = result.details.screenshots!
+    expect(screenshot).toEqual({ localPath: expect.stringContaining('/attachments/cua-'), filename: expect.stringMatching(/^cua-.*\.png$/), mimeType: 'image/png', bytes: Buffer.from(png, 'base64').length, imageIndex: 0 })
+    expect(readFileSync(screenshot!.localPath).toString('base64')).toBe(png)
+    expect(result.content.some(block => block.type === 'image')).toBe(true)
+  })
+  test('Given 缺少工作区或超 10 MiB 单图 When 执行 Then 不落盘；最多保存 8 张', async () => {
+    const calls: Buffer[] = []
+    const { manager } = server({ saveScreenshot: (_workspace, _session, hint, _mime, data) => { calls.push(data); return `/fixture/attachments/${hint}.png` } })
+    for (const workspaceSlug of [undefined, '', ' ']) expect((await manager.run('one', { code: 'screenshot', workspaceSlug })).details.screenshots).toBeUndefined()
+    expect((await manager.run('one', { code: 'large-image', workspaceSlug: 'fixture' })).details.screenshots).toBeUndefined()
+    expect(calls).toHaveLength(0)
+    expect((await manager.run('one', { code: 'many-images', workspaceSlug: 'fixture' })).details.screenshots).toHaveLength(8)
+    expect(calls).toHaveLength(8)
+  })
+  test('Given 截图保存失败 When 执行 Then 仅告警且保留正常文本与内嵌图', async () => {
+    const warnings: string[] = []
+    const { manager } = server({ saveScreenshot: () => { throw new Error('private path') }, warn: message => { warnings.push(message) } })
+    const result = await manager.run('one', { code: 'screenshot', workspaceSlug: 'fixture' })
+    expect(result.details).toEqual({})
+    expect(result.content[0]).toEqual({ type: 'text', text: 'screenshot' })
+    expect(result.content.some(block => block.type === 'image')).toBe(true)
+    expect(warnings).toEqual(['[Codex Computer Use] 截图保存失败，仍保留内嵌图片。'])
   })
 })

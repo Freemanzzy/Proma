@@ -19,9 +19,10 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { MessageResponse } from '@/components/ai-elements/message'
-import { getToolIcon, extractFilePath } from './tool-utils'
+import { getToolIcon, getToolDisplayName, getInputSummary, extractFilePath } from './tool-utils'
 import { getToolPhrase, getToolResultSummary, shouldShowToolKindLabel } from './tool-phrase'
 import { ToolResultRenderer } from './tool-result-renderers'
+import { extractToolResultScreenshots, ToolResultScreenshots, type ToolResultScreenshotItem } from './personal-tool-result-screenshots'
 import { PreviewOpenButton } from './tool-result-renderers/preview-open-button'
 import { getTaskGetStatusLabel, parseTaskGetResult, type ParsedTaskGetResult } from './tool-result-renderers/task-get-result'
 import { parseTaskListResult, type ParsedTaskListItem } from './tool-result-renderers/task-list-result'
@@ -41,6 +42,7 @@ import type {
 // ===== useToolResult Hook =====
 
 interface ToolResultData {
+  screenshots: ToolResultScreenshotItem[]
   result?: string
   isError?: boolean
 }
@@ -67,7 +69,7 @@ function useToolResult(toolUseId: string, allMessages: SDKMessage[]): ToolResult
                 .map((c) => c.text)
                 .join('\n')
             }
-            return { result, isError: resultBlock.is_error }
+            return { result, isError: resultBlock.is_error, screenshots: extractToolResultScreenshots(resultBlock.content, userMsg.tool_use_result) }
           }
         }
       }
@@ -354,9 +356,12 @@ function ToolUseBlock({ block, allMessages, animate = false, index = 0, dimmed =
   // Agent/Task 子代理内容默认折叠
   const [childrenExpanded, setChildrenExpanded] = React.useState(false)
 
-  const phrase = getToolPhrase(block.name, block.input)
+  const desktopSummary = block.name === 'CodexComputerUse' ? getInputSummary(block.name, block.input) : null
+  const phrase = block.name === 'CodexComputerUse'
+    ? { label: desktopSummary ?? getToolDisplayName(block.name), loadingLabel: desktopSummary ?? getToolDisplayName(block.name) }
+    : getToolPhrase(block.name, block.input)
   const ToolIcon = getToolIcon(block.name)
-  const toolKindLabel = block.name.startsWith('mcp__') ? block.name.split('__').slice(1).join(' / ') : block.name
+  const toolKindLabel = block.name === 'CodexComputerUse' ? getToolDisplayName(block.name) : block.name.startsWith('mcp__') ? block.name.split('__').slice(1).join(' / ') : block.name
   const showToolKindLabel = shouldShowToolKindLabel(block.name, block.input, toolKindLabel, phrase.label)
 
   const isCompleted = toolResult !== null
@@ -545,6 +550,8 @@ function ToolUseBlock({ block, allMessages, animate = false, index = 0, dimmed =
             <PreviewOpenButton filePath={filePath} />
           )}
         </button>
+
+      {!!toolResult?.screenshots.length && <ToolResultScreenshots screenshots={toolResult.screenshots} />}
 
       {shouldShowResult && resultText && expanded && (
         <div className={cn(
