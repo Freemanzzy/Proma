@@ -3386,4 +3386,8 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
   2. 运行中 RPC 超时（区别于排队超时与用户手动 Abort）改为直接 `dispose()` 回收托管进程组，防止死循环 JS 占死底层 `node_repl` worker 拖死后续调用。
   3. 复测：新增 1 条插件基线单测并更新超时恢复断言，`personal-computer-use-service.test.ts` 30 pass / 0 fail；全仓 typecheck 6 workspace 全绿；全量 `bun test` **1751 pass / 0 fail / 0 error**（7979 expect() calls，199 files）；Electron 四项构建全通过；本机真实通路实测自动命中官方插件基线（`HAS_BROWSER_ENV=false`、冷启动 4109ms、热调用 18ms、退出零残留）。
   4. 追加 1 轮针对加固 diff 的 `codex-code-review`（CLI `0.180.0-alpha.5.1`，51s，报告 `20261226-013729-uncommitted.md`）：0 P0/P1，发现 1 条 P2（`finishTurn` 4 秒短超时不应触发全局 `dispose()`，避免误伤其他会话的健康长调用）→ 已采纳并立即移除 `finishTurn` 中的 `dispose()`，仅保留运行中 RPC 超时回收。
-- **交付与未验证项**：同步更新 `PERSONAL.md` 与本记录，未改应用 version。尚未合并进 `personal`、尚未打包或安装；即将启动隔离开发实例验证设置页开关与真实桌面交互。
+- **开发实例端到端验证（2026-12-26，隔离数据目录 `~/.proma-dev-fixture`）**：
+  - 使用 `PROMA_DEV_DATA_DIR_NAME=.proma-dev-fixture bash scripts/personal/mobile-preview.sh start` 启动隔离 Electron 开发实例（与正式版 `~/.proma` 隔离），Web Remote full-ui 分级覆盖率 `100%`（`invoke=392, event=8`）。
+  - 用户在开发窗口实测验证通过：通用设置页「Codex Computer Use（桌面应用）」开关与本机组件状态正常显示且可持久化；普通工作区对话真实调用 `CodexComputerUse` 桌面交互与回合收尾均通过。
+  - 验证完成后经 `mobile-preview.sh stop` 干净停机，核验无残留 Electron / `codex app-server` / `proma_cua` 进程。
+- **交付与准备**：同步更新 `PERSONAL.md` 与本记录，未改应用 version（保持 `0.19.58`）；准备 `--no-ff` 合并进 `personal`、推送远端、运行 `scripts/personal/package-personal.sh` 打包并向交接目录写入 `install-request-2026-12-26.md`。
