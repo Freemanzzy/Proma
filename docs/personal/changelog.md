@@ -3414,3 +3414,12 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
   - 第 2 轮（CLI `0.180.0-alpha.5.1`，`--uncommitted --rules docs/personal/review-rules.md`，86 秒，报告 `20261226-182602-uncommitted.md`）：**0 P0、1 P1**（审批仅排除了 `start_audio_recording`，未对 `tool_name` 设白名单，未来新增工具可能绕过审批）→ 已采纳根治：将 `buildCodexServerRequestResponse` 收紧为 `@oai/sky` mac 端 10 个明确桌面 UI 工具白名单（`get_app_state`/`click`/`drag`/`scroll`/`type_text`/`paste`/`press_key`/`set_value`/`select_text`/`perform_secondary_action`），未知工具默认 `decline` 并补单测。
 - **本机真实紫鸟浏览器通路冒烟（主 Agent）**：通过 `PersonalCodexComputerUseManager` 直连本机 `codex app-server` + `org.ZiXun.ziniaobrowser`（只读 `getApp` + `getScreenshot`，临时隔离落盘目录）：自动响应审批 5.3s 完成，捕获 608,895 字节 JPEG 截图并落盘，验证实时态与模拟截断历史态均可正确提取，退出后零 `proma_cua` / `codex app-server` 残留。
 - **开发实例端到端验收（2026-12-26，隔离数据目录 `~/.proma-dev-fixture`）**：启动隔离 Electron 开发实例（Web Remote full-ui 覆盖率 100%，`invoke=392, event=8`），用户实测验证通过：紫鸟浏览器本体直连无死锁、对话工具行直接展示操作截图缩略图并支持放大与历史回看；验收后经 `mobile-preview.sh stop` 干净停机，零进程残留。未改应用 version（保持 `0.19.58`），准备 `--no-ff` 合并进 `personal`、推送、打包并生成 `install-request-2026-12-26-2.md`。
+
+## 2026-12-26: 安装 2af19c26（Codex Computer Use 浏览器与截图）
+
+- 安装申请：`handoff/install-request-2026-12-26-2.md`；结果：`handoff/install-result-2026-12-26-2.md`。
+- 安装前复核通过：HEAD、origin 与 marker 一致；签名、designated requirement、包内符号和 1778 pass / 0 fail / 0 error 测试结果符合要求。用户确认无活动阻塞会话/写入并同意退出和暂停作业后执行。
+- 备份校验 `919,560` 条目，缺失/多余/不匹配均为 0。安装前后会话均 2721、渠道均 7，快照一致。
+- `cool.proma.ops-dashboard` 暂停/恢复成对完成，常驻 `com.noir.assistant` 未暂停。安装日志报告成功。
+- 装后 marker 为 `2af19c26`；启动关键标记齐全，最新启动窗口 `[FATAL]`/`[ERROR]` 均为 0；自动化任务 53 个，`GLOBAL_AGENTS.md` 与备份逐字节一致；Web Remote 仅在本机监听 17888 端口，无 CDP 端口。
+- 外层采集未回显独立退出码，安装结果依据成功日志与装后健康检查确认。紫鸟浏览器操作、工具截图展示和历史截图回看的正式版验收待用户完成。
