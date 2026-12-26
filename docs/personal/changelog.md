@@ -3391,3 +3391,12 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
   - 用户在开发窗口实测验证通过：通用设置页「Codex Computer Use（桌面应用）」开关与本机组件状态正常显示且可持久化；普通工作区对话真实调用 `CodexComputerUse` 桌面交互与回合收尾均通过。
   - 验证完成后经 `mobile-preview.sh stop` 干净停机，核验无残留 Electron / `codex app-server` / `proma_cua` 进程。
 - **交付与准备**：同步更新 `PERSONAL.md` 与本记录，未改应用 version（保持 `0.19.58`）；准备 `--no-ff` 合并进 `personal`、推送远端、运行 `scripts/personal/package-personal.sh` 打包并向交接目录写入 `install-request-2026-12-26.md`。
+
+## 2026-12-26: 安装 8345d728（Codex Computer Use）
+
+- 安装申请：`handoff/install-request-2026-12-26.md`；结果：`handoff/install-result-2026-12-26.md`。
+- 安装前复核通过：HEAD、origin 与 marker 一致；签名、designated requirement、包内关键符号及打包测试数均符合要求。用户确认无活动会话/写入并同意退出和暂停写入作业后执行。
+- 备份校验 `919,406` 条目，缺失/多余/不匹配均为 0。安装前后会话均 2714、渠道均 7，`SNAPSHOT MATCH`。
+- `cool.proma.ops-dashboard` 暂停/恢复成对完成，常驻 `com.noir.assistant` 未暂停。安装日志报告成功。
+- 装后 marker 为 `8345d728`；启动关键标记齐全，最新启动窗口 `[FATAL]`/`[ERROR]` 均为 0；自动化任务 53 个；`GLOBAL_AGENTS.md` 与备份一致；Proma 监听 `127.0.0.1:17888`，无 CDP 端口。
+- 外层采集会话未回显独立退出码，安装结果由成功日志和装后健康检查确认。Codex Computer Use 设置、真实桌面调用与 Web Remote 权限边界的人工验收待用户完成。
