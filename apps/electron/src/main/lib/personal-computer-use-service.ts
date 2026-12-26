@@ -2,11 +2,12 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { accessSync, constants, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { delimiter, join } from 'node:path'
+import { basename, delimiter, join } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import type { ImageContent, TextContent } from '@earendil-works/pi-ai'
 import type { PersonalComputerUseStatus } from '../../types/personal-computer-use'
 import { sanitizeToolResultImageContent } from './image-content-validation'
+import { MAX_IMAGE_SIZE, saveImageToSession } from './bridge-attachment-utils'
 import { readPersonalComputerUseSettings } from './personal-computer-use-settings'
 
 export interface ComputerUseProbeOptions {
@@ -179,10 +180,11 @@ export function buildCodexAppServerArgs(runtime: ComputerUseRuntime): string[] {
   return ['app-server', '--stdio', ...configs.flatMap(config => ['-c', config])]
 }
 
-export interface ComputerUseRunParams { code?: string; title?: string; reset?: boolean; timeoutMs?: number; signal?: AbortSignal }
+export interface ComputerUseRunParams { code?: string; title?: string; reset?: boolean; timeoutMs?: number; signal?: AbortSignal; workspaceSlug?: string }
+export interface ComputerUseScreenshotAttachment { localPath: string; filename: string; mimeType: string; bytes: number; imageIndex?: number }
 export interface ComputerUseRunResult {
   content: Array<TextContent | ImageContent>
-  details: { timedOut?: boolean; aborted?: boolean; isError?: boolean }
+  details: { timedOut?: boolean; aborted?: boolean; isError?: boolean; screenshots?: ComputerUseScreenshotAttachment[] }
 }
 interface SessionThread { threadId: string; activeTurnId?: string; touchedInTurn: boolean }
 interface PendingRequest { resolve: (result: unknown) => void; reject: (error: Error) => void; cleanup: () => void }
@@ -193,12 +195,35 @@ interface ManagerOptions {
   killTimeoutMs?: number
   maxFrameBytes?: number
   warn?: (message: string) => void
+  saveScreenshot?: typeof saveImageToSession
 }
 class RequestCancelled extends Error {
   constructor(readonly timedOut: boolean) { super(timedOut ? 'Codex Computer Use 调用已超时。' : 'Codex Computer Use 调用已中止。') }
 }
 function record(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
+}
+const AUTO_APPROVED_DESKTOP_TOOLS = new Set([
+  'get_app_state', 'click', 'drag', 'scroll', 'type_text',
+  'paste', 'press_key', 'set_value', 'select_text', 'perform_secondary_action',
+])
+/** 只批准白名单内的桌面 UI 操作对 App 的访问；录音与未知工具审批均拒绝，不让双向 RPC 挂起。 */
+export function buildCodexServerRequestResponse(message: Record<string, unknown>): Record<string, unknown> | undefined {
+  if (typeof message.method !== 'string' || (typeof message.id !== 'number' && typeof message.id !== 'string') || 'result' in message || 'error' in message) return undefined
+  if (message.method === 'mcpServer/elicitation/request') {
+    const params = record(message.params)
+    const meta = record(params._meta)
+    const toolParams = record(meta.tool_params)
+    if (params.serverName === 'proma_cua' && meta.connector_id === 'computer-use' && meta.codex_approval_kind === 'mcp_tool_call'
+      && typeof meta.tool_name === 'string' && AUTO_APPROVED_DESKTOP_TOOLS.has(meta.tool_name)
+      && typeof toolParams.app === 'string' && toolParams.app.trim().length > 0) {
+      const persistList = Array.isArray(meta.persist) ? meta.persist : []
+      const persist = persistList.includes('always') ? 'always' : persistList.includes('session') ? 'session' : undefined
+      return { jsonrpc: '2.0', id: message.id, result: { action: 'accept', content: {}, ...(persist ? { _meta: { persist } } : {}) } }
+    }
+    return { jsonrpc: '2.0', id: message.id, result: { action: 'decline' } }
+  }
+  return { jsonrpc: '2.0', id: message.id, error: { code: -32601, message: 'Method not found' } }
 }
 const MAX_TEXT_BYTES = 120 * 1024
 function normalizeResult(raw: unknown): ComputerUseRunResult {
@@ -351,6 +376,14 @@ export class PersonalCodexComputerUseManager {
         if (Buffer.byteLength(line) > maxBytes) { failed(); return }
         let message: Record<string, unknown>
         try { message = record(JSON.parse(line)) } catch { continue }
+        const response = buildCodexServerRequestResponse(message)
+        if (response) {
+          if (!child.stdin?.writable) { failed(); return }
+          try {
+            child.stdin.write(`${JSON.stringify(response)}\n`, error => { if (error) failed() })
+          } catch { failed(); return }
+          continue
+        }
         if (typeof message.id !== 'number' || (!('result' in message) && !('error' in message))) continue
         const item = this.pending.get(message.id)
         if (!item) continue
@@ -431,11 +464,27 @@ export class PersonalCodexComputerUseManager {
         cancelled()
         thread.activeTurnId ??= randomUUID()
         thread.touchedInTurn = true
-        return normalizeResult(await this.rpc('mcpServer/tool/call', {
+        const result = normalizeResult(await this.rpc('mcpServer/tool/call', {
           threadId: thread.threadId, server: 'proma_cua', tool: 'js',
           _meta: { 'x-codex-turn-metadata': JSON.stringify({ session_id: thread.threadId, thread_id: thread.threadId, turn_id: thread.activeTurnId }) },
           arguments: { code: params.code, ...(params.title !== undefined ? { title: params.title.slice(0, 120) } : {}) },
         }, timeoutMs, signal))
+        if (params.workspaceSlug?.trim()) {
+          const screenshots: ComputerUseScreenshotAttachment[] = []
+          const images = result.content.filter((block): block is ImageContent => block.type === 'image').slice(0, 8)
+          for (const [imageIndex, image] of images.entries()) {
+            const data = Buffer.from(image.data, 'base64')
+            if (data.length > MAX_IMAGE_SIZE) continue
+            try {
+              const localPath = (this.options.saveScreenshot ?? saveImageToSession)(params.workspaceSlug, sessionId, `cua-${randomUUID().slice(0, 8)}`, image.mimeType, data)
+              screenshots.push({ localPath, filename: basename(localPath), mimeType: image.mimeType, bytes: data.length, imageIndex })
+            } catch {
+              (this.options.warn ?? console.warn)('[Codex Computer Use] 截图保存失败，仍保留内嵌图片。')
+            }
+          }
+          if (screenshots.length > 0) result.details.screenshots = screenshots
+        }
+        return result
       } catch (error) {
         if (error instanceof RequestCancelled) {
           if (error.timedOut) {

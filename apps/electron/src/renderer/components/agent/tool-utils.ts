@@ -23,6 +23,7 @@ import {
   Code2,
   ImagePlus,
   MousePointer2,
+  Monitor,
   Layers,
   LoaderCircle,
   List,
@@ -84,6 +85,7 @@ export const TOOL_ICONS: Record<string, LucideIcon> = {
   ReadMcpResourceTool: Database,
   ListMcpResourcesTool: Server,
   SendMessage: Send,
+  CodexComputerUse: Monitor,
   EgoBrowser: Globe,
   BrowserObserve: Globe,
   BrowserFind: Search,
@@ -161,6 +163,7 @@ const TOOL_DISPLAY_NAMES: Record<string, string> = {
   ReadMcpResourceTool: '读取 MCP 资源',
   ListMcpResourcesTool: '列出 MCP 资源',
   SendMessage: '发送消息',
+  CodexComputerUse: '操控桌面应用',
   EgoBrowser: '操作 ego 浏览器',
   BrowserObserve: '查看受管浏览器',
   BrowserFind: '语义定位网页元素',
@@ -249,6 +252,12 @@ export function getInputSummary(
         return query.length > 60 ? query.slice(0, 60) + '…' : query
       }
       return null
+    }
+
+    case 'CodexComputerUse': {
+      const summary = typeof input.title === 'string' && input.title.trim()
+        ? input.title.trim() : typeof input.code === 'string' ? input.code.split(/\r?\n/, 1)[0]?.trim() : undefined
+      return summary ? summary.slice(0, 80) : null
     }
 
     case 'EgoBrowser': {

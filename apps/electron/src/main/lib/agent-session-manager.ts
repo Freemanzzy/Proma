@@ -664,6 +664,9 @@ function sanitizeOversizedMessage(msg: SDKMessage, originalLength: number): SDKM
               const dataLen = String((item.source as Record<string, unknown>).data).length
               return { type: 'image', _truncated: true, _originalLength: dataLen }
             }
+            if (item?.type === 'image' && typeof item.data === 'string' && item.data.length > 0) {
+              return { type: 'image', ...(typeof item.mimeType === 'string' ? { mimeType: item.mimeType } : {}), _truncated: true, _originalLength: item.data.length }
+            }
             return item
           })
         }

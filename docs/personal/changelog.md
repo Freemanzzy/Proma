@@ -3400,3 +3400,17 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 - `cool.proma.ops-dashboard` 暂停/恢复成对完成，常驻 `com.noir.assistant` 未暂停。安装日志报告成功。
 - 装后 marker 为 `8345d728`；启动关键标记齐全，最新启动窗口 `[FATAL]`/`[ERROR]` 均为 0；自动化任务 53 个；`GLOBAL_AGENTS.md` 与备份一致；Proma 监听 `127.0.0.1:17888`，无 CDP 端口。
 - 外层采集会话未回显独立退出码，安装结果由成功日志和装后健康检查确认。Codex Computer Use 设置、真实桌面调用与 Web Remote 权限边界的人工验收待用户完成。
+
+## 2026-12-26: Codex Computer Use App 审批、独立浏览器指引与操作截图展示
+
+- **双向 RPC 根因修复（用户确认的方案 A）**：`personal-computer-use-service.ts` 导出纯函数 `buildCodexServerRequestResponse` 并接通 app-server 的 server-to-client 请求。仅在 `proma_cua`、`computer-use`、`mcp_tool_call`、非 `start_audio_recording`、非空 `tool_params.app` 全部满足时自动 accept，按 `always` 优先于 `session` 透传持久化选择；其他审批 decline，未知请求返回 `-32601`。通知和 RPC 响应不误判为请求；stdin 不可写、写入异常与回调错误均进入现有故障回收，不再静默等到超时。
+- **截图落盘与轻量历史**：Pi 工具入口透传 `workspaceSlug`。有效截图复用 `saveImageToSession` 保存至会话 `attachments/`，最多 8 张、每张解码后不超过 10 MiB；成功元数据放入 `details.screenshots`，保存失败只告警，不影响文本和内嵌图。`agent-session-manager.ts` 在原有超限分支同时剥离 Pi `image.data` 与 Anthropic `image.source.data`；小消息和 `tool_use_result.screenshots` 不变。
+- **浏览器分工与 Prompt Cache**：工具描述、`promptSnippet` 和系统提示词均保持静态字符串，明确桌面面可通过 `cua.getApp(...)` 操作紫鸟客户端、紫鸟浏览器、Chrome 等独立浏览器窗口，不含内置 `cua.getBrowser()`；普通公开/登录态网页仍优先 EgoBrowser。补充 `app.getScreenshot()` / `app.getAXStateAndScreenshot()` 的视觉确认与画面反馈习惯，保留外部/不可逆操作前确认要求。
+- **前端最小接入**：新增独立 `personal-tool-result-screenshots.tsx`，解析 Pi/Anthropic 图片与附件元数据，按图片索引合并、限制 8 张、过滤非法 MIME/空 base64。`ContentBlock.tsx` 仅补充结果解析和折叠区外的截图卡片；历史截断图按需复用既有附件读取通道（Web Remote 走 session 授权），提供加载/失败状态、ImageLightbox 多图翻页与桌面另存。`tool-utils.ts` 增加 Monitor 图标、中文名及标题优先/80 字代码首行摘要，工具行接入该摘要。
+- **测试与构建**：新增 **27 条**单测（服务 11、工具 2、会话存储 3、截图提取 9、展示工具函数 2），更新既有静态提示词断言。5 个定向文件 **102 pass / 0 fail**；最终全量 `env -u PROMA_DEV_DATA_DIR_NAME bun test` **1778 pass / 0 fail / 0 error，8123 expect() calls，201 files，75.26 秒**。`bun run typecheck` **6 个 workspace 全绿**；Electron `build:main`、`build:preload`、`build:renderer`、`build:web-preload` 均 code 0（renderer 13.53 秒，仅既有 chunk 体积提示）。验证命令均使用 `perl` 时间盒，测试 HOME 指向独立临时目录。
+- **测试波动说明**：并行审查期间新增协议测试的 1 秒 fixture 时间盒出现一次超时，已放宽至 5 秒；既有 T3 OAuth fake CLI 的 3 秒启动时间盒出现两次超时，未修改无关实现，单文件复跑 17 pass，最终独立全量复跑通过。
+- **Codex 独立审查（2 轮收口）**：
+  - 第 1 轮（CLI `0.180.0-alpha.5.1`，`--uncommitted --rules docs/personal/review-rules.md`，82 秒，报告 `20261226-181453-uncommitted.md`）：**0 P0、1 P2**（多张截图中前序图片过大或落盘失败、后序落盘成功时，成功附件数组与原图片索引可能错位）→ 已采纳根治：为 `ComputerUseScreenshotAttachment` 增加 `imageIndex`，在 `extractToolResultScreenshots` 中按原图片索引对齐映射（并拼接去空白后的 `base64`），补充回归单测。
+  - 第 2 轮（CLI `0.180.0-alpha.5.1`，`--uncommitted --rules docs/personal/review-rules.md`，86 秒，报告 `20261226-182602-uncommitted.md`）：**0 P0、1 P1**（审批仅排除了 `start_audio_recording`，未对 `tool_name` 设白名单，未来新增工具可能绕过审批）→ 已采纳根治：将 `buildCodexServerRequestResponse` 收紧为 `@oai/sky` mac 端 10 个明确桌面 UI 工具白名单（`get_app_state`/`click`/`drag`/`scroll`/`type_text`/`paste`/`press_key`/`set_value`/`select_text`/`perform_secondary_action`），未知工具默认 `decline` 并补单测。
+- **本机真实紫鸟浏览器通路冒烟（主 Agent）**：通过 `PersonalCodexComputerUseManager` 直连本机 `codex app-server` + `org.ZiXun.ziniaobrowser`（只读 `getApp` + `getScreenshot`，临时隔离落盘目录）：自动响应审批 5.3s 完成，捕获 608,895 字节 JPEG 截图并落盘，验证实时态与模拟截断历史态均可正确提取，退出后零 `proma_cua` / `codex app-server` 残留。
+- **开发实例端到端验收（2026-12-26，隔离数据目录 `~/.proma-dev-fixture`）**：启动隔离 Electron 开发实例（Web Remote full-ui 覆盖率 100%，`invoke=392, event=8`），用户实测验证通过：紫鸟浏览器本体直连无死锁、对话工具行直接展示操作截图缩略图并支持放大与历史回看；验收后经 `mobile-preview.sh stop` 干净停机，零进程残留。未改应用 version（保持 `0.19.58`），准备 `--no-ff` 合并进 `personal`、推送、打包并生成 `install-request-2026-12-26-2.md`。

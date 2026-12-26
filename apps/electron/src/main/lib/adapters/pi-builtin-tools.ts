@@ -1434,7 +1434,7 @@ export async function buildPiBuiltinTools(
     console.error('[Pi 桥接] 注入 EgoBrowser 工具失败:', error)
   }
 
-  tools.push(...buildPersonalCodexComputerUseTools(sdk, { sessionId: ctx.sessionId, triggeredBy: ctx.triggeredBy }))
+  tools.push(...buildPersonalCodexComputerUseTools(sdk, { sessionId: ctx.sessionId, workspaceSlug: ctx.workspaceSlug, triggeredBy: ctx.triggeredBy }))
 
   const cloudTools = buildPromaCloudTools(sdk, ctx)
   tools.push(...cloudTools)
