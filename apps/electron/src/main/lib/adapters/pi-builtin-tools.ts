@@ -54,6 +54,7 @@ import { fetchInstallerManifest, findInstallerSource } from '../installer-manife
 import { shouldOfferWindowsShellInstaller } from './windows-shell-installer'
 import { buildPiCollaborationTools } from '../agent-collaboration-tools'
 import { buildEgoBrowserTools } from './pi-ego-browser-tool'
+import { buildPersonalCodexComputerUseTools } from './personal-computer-use-tools'
 import { buildPersonalT3WatchTools } from './personal-t3-watch-tools'
 import { isPersonalT3WatchEnabled, personalT3WatchAction } from '../personal-t3-watch-service'
 import { isT3WorkspaceAllowed } from '../personal-t3-watch-io'
@@ -1432,6 +1433,8 @@ export async function buildPiBuiltinTools(
   } catch (error) {
     console.error('[Pi 桥接] 注入 EgoBrowser 工具失败:', error)
   }
+
+  tools.push(...buildPersonalCodexComputerUseTools(sdk, { sessionId: ctx.sessionId, triggeredBy: ctx.triggeredBy }))
 
   const cloudTools = buildPromaCloudTools(sdk, ctx)
   tools.push(...cloudTools)

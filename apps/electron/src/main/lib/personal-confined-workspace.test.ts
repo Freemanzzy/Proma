@@ -171,7 +171,7 @@ test('Bash quoting survives a real shell as exact argv with no shell expansion',
 for (const tool of ['TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList', 'TodoRead', 'CompactContext']) {
   test(`session-only tool allowed: ${tool}`, () => expect(decision(tool, {}).behavior).toBe('allow'))
 }
-for (const tool of ['EgoBrowser', 'VisionRelay', 'WebSearch', 'WebFetch', 'mcp__test__read', 'mcp__planning__list_todos', 'mcp__automation__list_automations', 'mcp__collaboration__delegate_agent', 'proma_workspace_configure_mcp_server', 'TerminalOpen', 'TerminalExecute', 'TerminalList', 'TerminalRead', 'TerminalInterrupt', 'TerminalClose', 'AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode', 'SelectWorktree', 'InstallWindowsShell', 'PowerShell', 'REPL', 'Workflow', 'NotebookEdit', 'FutureUnknownTool']) {
+for (const tool of ['EgoBrowser', 'CodexComputerUse', 'VisionRelay', 'WebSearch', 'WebFetch', 'mcp__test__read', 'mcp__planning__list_todos', 'mcp__automation__list_automations', 'mcp__collaboration__delegate_agent', 'proma_workspace_configure_mcp_server', 'TerminalOpen', 'TerminalExecute', 'TerminalList', 'TerminalRead', 'TerminalInterrupt', 'TerminalClose', 'AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode', 'SelectWorktree', 'InstallWindowsShell', 'PowerShell', 'REPL', 'Workflow', 'NotebookEdit', 'FutureUnknownTool']) {
   test(`default deny product/MCP/unknown tool: ${tool}`, () => {
     expect(decision(tool, {}).behavior).toBe('deny')
     expect(isConfinedToolNameAllowed(tool)).toBe(false)

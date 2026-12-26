@@ -3370,3 +3370,24 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 ## 2026-12-24: 更新中英文 README 个人版说明
 
 - 同步更新 `README.md` 与 `README.en.md` 顶部的 `<!-- personal-fork:start -->` 个人版摘要区块，补齐 2026-11-29 以来已安装的功能与修复：Web Remote 已有终端查看/输入、触屏选区引用、输入框收起/展开、PWA 动态 `theme-color` 与安全区适配；`GLOBAL_AGENTS.md` 全局指令注入与「项目记忆」读写入口；跨工作区记忆路由与离线批量整理；T3 Code 集成（`t3_watch` 连续问询唤醒、Stop 同步中断、回环 OAuth 自动续约）与 `subagent-dispatch` 工具层门禁；Codex 官方目录动态同步、全模型上下文窗口与 400K 自动压缩上限、定时任务 MCP 切换模型；4 套正交配色方案；飞书引用附件与卡片转发；FIFO 非阻塞安全读取、本地链接解析与 Agent 队列生命周期修复；常驻 LaunchAgent 豁免。纯文档改动，不涉及代码或打包。
+
+## 2026-12-26: Codex Computer Use 桌面原生工具（功能分支 `feat/codex-computer-use-20261226`）
+
+- **调用架构**：新增独立 `personal-computer-use-service.ts`、`personal-computer-use-settings.ts`、`adapters/personal-computer-use-tools.ts` 与类型模块。主进程按需托管官方 `codex app-server --stdio`，以 JSON-RPC `mcpServer/tool/call` 直调仅启用 `computer` 面的 `proma_cua`，复用 ChatGPT `cua_node`、`@oai/sky/service`；不启用浏览器面、不附带额外 LLM 请求。探测支持 `PROMA_CODEX_BIN`、`PROMA_CODEX_CUA_NODE_DIR`、`PROMA_CODEX_CUA_APP_PATH` 与 `CODEX_HOME` 覆盖，不可用原因只返回不含本机路径的中文说明。
+- **授权与设置**：Pi 原生工具 `CodexComputerUse` 仅开放给用户交互主会话与协作子 Agent；confined、Automation、外部 Bridge 与未知来源均拒绝。`personal-settings.json` 新增默认开启的 `codexComputerUseEnabled`，严格读主文件、损坏读取回退而写入拒绝，原子更新保留其他字段。通用设置页增加独立轻量组件，显示可用状态、订阅变更、切换失败回滚；缺少组件时仍允许保存偏好。关闭立即 dispose，工具执行前再次检查开关。三个设置 IPC 在 Web Remote 显式登记为 `denied`。
+- **并发与生命周期**：共享初始化 Promise；每 Proma 会话隔离 ephemeral thread，pending thread 去重；同会话 reset、code 与 turn hook 串行。时间盒覆盖排队等待，排队中超时或中止立即返回且不影响当前调用；运行中超时或中止立即返回明确结果，回合收束屏障阻止已排队的新调用误用旧 turn。Stop/Interrupt 以 4 秒超时通知 `turn_ended`，未使用工具不启动进程，重复结束幂等。退出/故障清空 pending 与会话状态，代际校验阻止旧队列在 dispose 后重启；15 分钟空闲回收。按精确进程组 SIGTERM + 1.5 秒 SIGKILL 兜底，根进程先退出但后代仍活跃时保留组清理，所有回收 timer 均 unref，不阻塞退出。
+- **结果与缓存边界**：行帧/残余缓冲限制 32 MiB，stderr 只保留有界诊断尾部且不回显原文；文本总量限制 120 KiB、保留头部 API 文档并在 UTF-8 边界安全截断，未知块不输出 base64。所有图片经过 `sanitizeToolResultImageContent`，复用既有图片上下文预算。系统提示词仅依据本轮实际工具可用性插入固定静态文案，无动态路径或时间。
+- **自动化测试**：新增 47 条（服务 29、设置 4、工具 12、confined 拒绝 1、会话权限 1），并补充 Web Remote 3 个通道的分级断言。独立临时 fake app-server 覆盖初始化/通知/拆帧、真实启动参数、懒启动与并发去重、多会话 thread、turn metadata、reset 顺序、超时与中止、排队调用的回合屏障、dispose 代际防重启、异常退出/初始化失败自愈、超大帧与输出、图片校验、空闲回收及进程组后代清理。设置测试覆盖默认值、其他字段保留、损坏主文件与 sidecar 不提拔；工具测试覆盖来源矩阵、运行时二次开关和提示词字节稳定性。
+- **最终验证**：所有命令均经 `perl -e 'alarm N; exec @ARGV'` 时间盒执行，HOME 指向独立临时目录并清理，未设置开发数据目录覆盖。根目录 `bun run typecheck`：6 个 workspace 均 code 0；根目录全量 `bun test`：**1750 pass / 0 fail / 0 error，7961 expect() calls，199 files，65.30 秒**；父会话独立复跑 6 个核心测试文件 209 pass / 0 fail。Electron `build:main`、`build:preload`、`build:renderer`、`build:web-preload` 全部 code 0；renderer 5739 modules、12.79 秒，仅有 chunk 超过 500 kB 的非阻断体积提示。
+- **本机真实通路复测（父会话）**：直接通过 `PersonalCodexComputerUseManager` 连接本机真实 `codex` + `cua_node` + `SkyComputerUseService`（仅只读调用，不操作窗口）：`resolveCodexComputerUseRuntime()` 检测就绪；冷启动 6795ms 成功返回 33 个真实应用并实证 `cua` 仅暴露桌面面（`hasGetBrowser === 'undefined'`）；同会话热调用 20ms；`reset`、`endSessionTurn('Stop')`、`dispose()` 全部通过且退出后无 `proma_cua` 残留进程。
+- **Codex 独立代码审查**：运行 `codex-code-review`（CLI `0.180.0-alpha.5.1`，`--uncommitted` + `--rules docs/personal/review-rules.md`，用时 68s，报告 `20261226-011744-uncommitted.md`）：**未发现 P0/P1/P2 问题**。
+- **第一性原理加固（同日追加）**：
+  1. `resolveCodexComputerUseRuntime` / `buildCodexAppServerArgs` 改为优先扫描 `~/.codex/plugins/cache/openai-bundled/unified-computer-use/<最新合法版本>/.mcp.json` 作为基线（语义版本号降序、损坏版本自动回退、env 键严格白名单校验、剔除全部 `BROWSER_USE_*` 与浏览器确认策略键、强制 `args=[]`、`CUA_REPL_ENABLED_SURFACES="computer"` 与仅保留 `sky` 服务），找不到插件缓存时回退默认值，显式 `PROMA_CODEX_*` 覆盖仍最高优先；降低 ChatGPT.app 升级漂移风险。
+  2. 运行中 RPC 超时（区别于排队超时与用户手动 Abort）改为直接 `dispose()` 回收托管进程组，防止死循环 JS 占死底层 `node_repl` worker 拖死后续调用。
+  3. 复测：新增 1 条插件基线单测并更新超时恢复断言，`personal-computer-use-service.test.ts` 30 pass / 0 fail；全仓 typecheck 6 workspace 全绿；全量 `bun test` **1751 pass / 0 fail / 0 error**（7979 expect() calls，199 files）；Electron 四项构建全通过；本机真实通路实测自动命中官方插件基线（`HAS_BROWSER_ENV=false`、冷启动 4109ms、热调用 18ms、退出零残留）。
+  4. 追加 1 轮针对加固 diff 的 `codex-code-review`（CLI `0.180.0-alpha.5.1`，51s，报告 `20261226-013729-uncommitted.md`）：0 P0/P1，发现 1 条 P2（`finishTurn` 4 秒短超时不应触发全局 `dispose()`，避免误伤其他会话的健康长调用）→ 已采纳并立即移除 `finishTurn` 中的 `dispose()`，仅保留运行中 RPC 超时回收。
+- **开发实例端到端验证（2026-12-26，隔离数据目录 `~/.proma-dev-fixture`）**：
+  - 使用 `PROMA_DEV_DATA_DIR_NAME=.proma-dev-fixture bash scripts/personal/mobile-preview.sh start` 启动隔离 Electron 开发实例（与正式版 `~/.proma` 隔离），Web Remote full-ui 分级覆盖率 `100%`（`invoke=392, event=8`）。
+  - 用户在开发窗口实测验证通过：通用设置页「Codex Computer Use（桌面应用）」开关与本机组件状态正常显示且可持久化；普通工作区对话真实调用 `CodexComputerUse` 桌面交互与回合收尾均通过。
+  - 验证完成后经 `mobile-preview.sh stop` 干净停机，核验无残留 Electron / `codex app-server` / `proma_cua` 进程。
+- **交付与准备**：同步更新 `PERSONAL.md` 与本记录，未改应用 version（保持 `0.19.58`）；准备 `--no-ff` 合并进 `personal`、推送远端、运行 `scripts/personal/package-personal.sh` 打包并向交接目录写入 `install-request-2026-12-26.md`。

@@ -1,5 +1,6 @@
 import { PERSONAL_T3_STOP_CHANNELS, type PersonalT3StopFeedback } from '../types/personal-t3-stop-feedback'
 import { PERSONAL_ROUTING_CHANNELS, type WorkspaceMoveBanner } from '../types/personal-workspace-routing'
+import { PERSONAL_COMPUTER_USE_CHANNELS, type PersonalComputerUseSettings, type PersonalComputerUseStatus } from '../types/personal-computer-use'
 import { PERSONAL_COMPACTION_CHANNELS, type PersonalCompactionSettings } from '../types/personal-compaction'
 import { PERSONAL_GLOBAL_AGENTS_CHANNELS } from '../types/personal-global-agents'
 /**
@@ -665,6 +666,9 @@ export interface ElectronAPI {
   dismissPersonalWorkspaceMove: (sessionId: string) => Promise<void>
   onPersonalT3StopFeedback: (callback: (event: PersonalT3StopFeedback) => void) => () => void
   onPersonalWorkspaceMoveChanged: (callback: (event: { sessionId: string; suggestion: WorkspaceMoveBanner | null }) => void) => () => void
+  getPersonalComputerUseStatus: () => Promise<PersonalComputerUseStatus>
+  updatePersonalComputerUseSettings: (updates: Partial<PersonalComputerUseSettings>) => Promise<PersonalComputerUseStatus>
+  onPersonalComputerUseChanged: (callback: (status: PersonalComputerUseStatus) => void) => () => void
   getPersonalCompactionSettings: () => Promise<PersonalCompactionSettings>
   updatePersonalCompactionSettings: (updates: Partial<PersonalCompactionSettings>) => Promise<PersonalCompactionSettings>
   onPersonalCompactionSettingsChanged: (callback: (settings: PersonalCompactionSettings) => void) => () => void
@@ -2004,6 +2008,13 @@ const electronAPI = {
     const listener = (_event: unknown, value: { sessionId: string; suggestion: WorkspaceMoveBanner | null }) => callback(value)
     ipcRenderer.on(PERSONAL_ROUTING_CHANNELS.changed, listener)
     return () => ipcRenderer.removeListener(PERSONAL_ROUTING_CHANNELS.changed, listener)
+  },
+  getPersonalComputerUseStatus: () => ipcRenderer.invoke(PERSONAL_COMPUTER_USE_CHANNELS.get),
+  updatePersonalComputerUseSettings: (updates: Partial<PersonalComputerUseSettings>) => ipcRenderer.invoke(PERSONAL_COMPUTER_USE_CHANNELS.update, updates),
+  onPersonalComputerUseChanged: (callback: (status: PersonalComputerUseStatus) => void) => {
+    const listener = (_event: unknown, value: PersonalComputerUseStatus) => callback(value)
+    ipcRenderer.on(PERSONAL_COMPUTER_USE_CHANNELS.changed, listener)
+    return () => ipcRenderer.removeListener(PERSONAL_COMPUTER_USE_CHANNELS.changed, listener)
   },
   getPersonalCompactionSettings: () => ipcRenderer.invoke(PERSONAL_COMPACTION_CHANNELS.get),
   updatePersonalCompactionSettings: (updates: Partial<PersonalCompactionSettings>) => ipcRenderer.invoke(PERSONAL_COMPACTION_CHANNELS.update, updates),

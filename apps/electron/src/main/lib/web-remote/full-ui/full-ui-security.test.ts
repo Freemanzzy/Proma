@@ -108,6 +108,9 @@ describe('Web Remote full-ui security policy', () => {
     expect(getWebRemoteChannelPolicy('not-registered')).toBeUndefined()
     expect(getWebRemoteChannelPolicy('agent:get-sdk-messages-window')).toMatchObject({ level: 'denied', scope: 'none' })
     expect(getWebRemoteChannelPolicy('agent:log-history-load-timing')).toMatchObject({ level: 'denied', scope: 'none' })
+    for (const channel of ['personal-computer-use:get', 'personal-computer-use:update', 'personal-computer-use:changed']) {
+      expect(getWebRemoteChannelPolicy(channel)).toEqual({ level: 'denied', scope: 'none', rationale: expect.any(String) })
+    }
     expect(policySummary().denied).toBeGreaterThan(0)
   })
 
