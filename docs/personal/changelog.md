@@ -3441,3 +3441,12 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
   - 真机 `codex app-server` + `node_repl` + UNIX socket 监听验证 4 类场景（多会话切换、中途 reset、内核超时重置、优雅退出）均准确发出 `ComputerUseIPCCodexTurnEndedRequest`；真机 `SkyComputerUseService` + `DistributedNotificationCenter` 验证单次 `getApp` 与 `endSessionTurn` 精确触发配对激活/释放事件。
   - 3 轮 Codex 独立代码审查（CLI `0.180.0-alpha.5.1`，`--uncommitted --rules docs/personal/review-rules.md`）：第 1 轮修 `will-quit` 等待与 `reset` 失败保护（2 P2）；第 2 轮修会话切换失败保护与 `turn_ended` 的 `isError` 校验（1 P1 + 1 P2）；第 3 轮修短超时透传（1 P2）；第 4 轮（`20261227-153814-uncommitted.md`）**0 findings / 0 P0** 通过。
   - 未改应用 version（保持 `0.19.58`），待 `--no-ff` 合并进 `personal`、推送远端、运行 `scripts/personal/package-personal.sh` 打包并向交接目录写入 `install-request-2026-12-27.md`。
+
+## 2026-12-27: 安装 e9ac321b（Codex Computer Use 优雅释放）
+
+- 结果单：`handoff/install-result-2026-12-27.md`。安装前以提升权限复核签名：`codesign --verify --deep --strict` 通过，Authority 为 `Proma Personal Code Signing`；仓库与包 marker 均为 `e9ac321b`，版本 `0.19.58`，工作区干净。
+- 打包日志 `proma-personal-package-20261227.log`：1786 pass / 0 fail / 0 error；包内无 `app-update.yml`，修复符号在 `app.asar` 可见。
+- 用户确认无阻塞对话或写入并同意退出后安装。数据备份逐文件校验 950,622 个条目，missing/extra/mismatched 均为 0；安装前、安装后与备份快照一致（sessions 2743、channels 7、automations 54，errors 0）。
+- 安装脚本退出码 0。LaunchAgent 扫描仅报告常驻作业，未暂停或恢复作业；4 个 Keystone plist 无法解析并汇总跳过。
+- 安装版 marker 与签名复核通过；启动日志出现 `personal main process started`、`config-dir name=.proma`、`web-remote-start port=17888`、`scheduler-start`，本次启动后 `[FATAL]`/`[ERROR]` 均为 0；Web Remote 正在 17888 端口监听。
+- 安装版 Codex Computer Use 结束态与多会话切换等人工验收待用户完成；若菜单栏仍显示旧会话活跃态，先在 ChatGPT 菜单栏停止一次或重启 ChatGPT / `SkyComputerUseService`。
