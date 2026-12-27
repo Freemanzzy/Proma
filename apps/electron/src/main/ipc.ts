@@ -1,7 +1,7 @@
 import { readRegularFileSync, readRegularFile, readRegularBinaryBase64Sync } from './lib/personal-safe-file-read'
 import { registerPersonalWorkspaceRoutingIpc, personalWorkspaceMoved } from './lib/personal-workspace-routing-service'
 import { savePersonalComputerUseSettings } from './lib/personal-computer-use-settings'
-import { getPersonalCodexComputerUseStatus, disposePersonalCodexComputerUse } from './lib/personal-computer-use-service'
+import { getPersonalCodexComputerUseStatus, disposePersonalCodexComputerUseGracefully } from './lib/personal-computer-use-service'
 import { PERSONAL_COMPUTER_USE_CHANNELS, type PersonalComputerUseSettings } from '../types/personal-computer-use'
 import { readPersonalCompactionSettings, savePersonalCompactionSettings } from './lib/personal-compaction-settings'
 import { PERSONAL_COMPACTION_CHANNELS, type PersonalCompactionSettings } from '../types/personal-compaction'
@@ -1422,7 +1422,7 @@ export function registerIpcHandlers(): void {
   ipcMain.handle(PERSONAL_COMPUTER_USE_CHANNELS.get, () => getPersonalCodexComputerUseStatus())
   ipcMain.handle(PERSONAL_COMPUTER_USE_CHANNELS.update, (_event, updates: Partial<PersonalComputerUseSettings>) => {
     const settings = savePersonalComputerUseSettings(updates)
-    if (!settings.codexComputerUseEnabled) disposePersonalCodexComputerUse()
+    if (!settings.codexComputerUseEnabled) void disposePersonalCodexComputerUseGracefully()
     const status = getPersonalCodexComputerUseStatus()
     BrowserWindow.getAllWindows().forEach(win => win.webContents.send(PERSONAL_COMPUTER_USE_CHANNELS.changed, status))
     return status

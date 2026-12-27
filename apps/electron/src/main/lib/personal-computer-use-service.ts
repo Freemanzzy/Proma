@@ -192,6 +192,7 @@ interface ManagerOptions {
   resolveRuntime?: () => ComputerUseRuntimeResult
   spawn?: typeof spawn
   idleTimeoutMs?: number
+  turnIdleTimeoutMs?: number
   killTimeoutMs?: number
   maxFrameBytes?: number
   warn?: (message: string) => void
@@ -252,6 +253,16 @@ function normalizeResult(raw: unknown): ComputerUseRunResult {
   return { content: sanitizeToolResultImageContent(content), details: { ...(result.isError === true ? { isError: true } : {}) } }
 }
 
+function isKernelResetResponse(raw: Record<string, unknown>): boolean {
+  const telemetry = record(record(raw._meta)['codex/telemetry'])
+  if (telemetry.error_code === 'execution_timeout') return true
+  for (const value of Array.isArray(raw.content) ? raw.content : []) {
+    const block = record(value)
+    if (block.type === 'text' && typeof block.text === 'string' && /kernel reset|kernel state was reset/i.test(block.text)) return true
+  }
+  return false
+}
+
 export class PersonalCodexComputerUseManager {
   private child?: ChildProcess
   private starting?: Promise<void>
@@ -260,43 +271,58 @@ export class PersonalCodexComputerUseManager {
   private pending = new Map<number, PendingRequest>()
   private sessionThreads = new Map<string, SessionThread>()
   private pendingThreads = new Map<string, Promise<SessionThread>>()
-  private sessionQueues = new Map<string, Promise<unknown>>()
-  private turnEndings = new Map<string, Promise<void>>()
+  private operationQueue: Promise<unknown> = Promise.resolve()
   private idleTimer?: ReturnType<typeof setTimeout>
+  private turnIdleTimer?: ReturnType<typeof setTimeout>
   private activeOperations = 0
   private generation = 0
   constructor(private readonly options: ManagerOptions = {}) {}
 
   private clearIdle(): void { if (this.idleTimer) clearTimeout(this.idleTimer); this.idleTimer = undefined }
+  private clearTurnIdle(): void { if (this.turnIdleTimer) clearTimeout(this.turnIdleTimer); this.turnIdleTimer = undefined }
+  hasActiveTurn(): boolean {
+    for (const thread of this.sessionThreads.values()) {
+      if (thread.touchedInTurn && thread.activeTurnId) return true
+    }
+    return false
+  }
   private scheduleIdle(): void {
     this.clearIdle()
+    this.clearTurnIdle()
     if (!this.child || this.pending.size || this.activeOperations || this.starting) return
-    this.idleTimer = setTimeout(() => this.dispose(), this.options.idleTimeoutMs ?? 15 * 60_000)
+    this.idleTimer = setTimeout(() => { void this.disposeGracefully({ onlyIfIdle: true }) }, this.options.idleTimeoutMs ?? 15 * 60_000)
     this.idleTimer.unref()
+    if (this.hasActiveTurn()) {
+      this.turnIdleTimer = setTimeout(() => {
+        for (const [sid, thread] of this.sessionThreads.entries()) {
+          if (thread.touchedInTurn && thread.activeTurnId) void this.endSessionTurn(sid, 'Stop')
+        }
+      }, this.options.turnIdleTimeoutMs ?? 3 * 60_000)
+      this.turnIdleTimer.unref()
+    }
   }
-  private enqueue<T>(sessionId: string, work: () => Promise<T>): Promise<T> {
+  private enqueue<T>(work: () => Promise<T>): Promise<T> {
     this.activeOperations++
     this.clearIdle()
+    this.clearTurnIdle()
     const generation = this.generation
-    const next = (this.sessionQueues.get(sessionId) ?? Promise.resolve()).catch(() => {}).then(async () => {
-      // 中止结果可立即返回，但下一次执行必须等待旧回合的 hook 收束。
-      await this.turnEndings.get(sessionId)
+    // 全局串行队列：桌面焦点唯一，且 @oai/sky MacComputerUseClient 在单 worker 内仅维护单个 activeTurn 槽位。
+    const next = this.operationQueue.catch(() => {}).then(async () => {
       if (generation !== this.generation) throw new Error('Codex Computer Use 连接已关闭，请重试。')
       return work()
     })
-    this.sessionQueues.set(sessionId, next)
+    this.operationQueue = next
     void next.finally(() => {
       this.activeOperations--
-      if (this.sessionQueues.get(sessionId) === next) this.sessionQueues.delete(sessionId)
       this.scheduleIdle()
     }).catch(() => {})
     return next
   }
   private clearState(): void {
     this.clearIdle()
+    this.clearTurnIdle()
     this.generation++
-    this.sessionQueues.clear()
-    this.turnEndings.clear()
+    this.operationQueue = Promise.resolve()
     this.child = undefined
     this.ready = false
     this.starting = undefined
@@ -322,6 +348,21 @@ export class PersonalCodexComputerUseManager {
     const child = this.child
     this.clearState()
     if (child) this.stopChild(child)
+  }
+  async disposeGracefully(options: { onlyIfIdle?: boolean } = {}): Promise<void> {
+    const child = this.child
+    if (!child) return
+    if (options.onlyIfIdle && (this.activeOperations > 0 || this.pending.size > 0 || this.starting)) return
+    const generation = this.generation
+    if (this.ready) {
+      for (const [sid, thread] of this.sessionThreads.entries()) {
+        if (this.child !== child || this.generation !== generation) return
+        if (options.onlyIfIdle && this.activeOperations > 0) return
+        if (thread.touchedInTurn && thread.activeTurnId) await this.finishTurn(sid, 'Stop', 2_000)
+      }
+    }
+    if (options.onlyIfIdle && (this.activeOperations > 0 || this.pending.size > 0 || this.starting)) return
+    if (this.child === child && this.generation === generation) this.dispose()
   }
   private rpc(method: string, params: unknown, timeoutMs = 30_000, signal?: AbortSignal): Promise<unknown> {
     const child = this.child
@@ -425,7 +466,7 @@ export class PersonalCodexComputerUseManager {
     return creation
   }
   run(sessionId: string, params: ComputerUseRunParams): Promise<ComputerUseRunResult> {
-    const timeoutMs = params.timeoutMs === undefined ? 120_000 : params.timeoutMs
+    const timeoutMs = params.timeoutMs === undefined ? 115_000 : params.timeoutMs
     if (!Number.isInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > 600_000) throw new Error('timeoutMs 必须是 1000–600000 范围内的整数。')
     if (params.code !== undefined && (typeof params.code !== 'string' || !params.code.trim())) throw new Error('code 必须是非空字符串。')
     if (params.reset !== true && !params.code?.trim()) throw new Error('code 必填且必须是非空字符串。')
@@ -440,23 +481,44 @@ export class PersonalCodexComputerUseManager {
       const error = signal.reason instanceof RequestCancelled ? signal.reason : new RequestCancelled(false)
       return { content: [{ type: 'text', text: error.message }], details: error.timedOut ? { timedOut: true } : { aborted: true } }
     }
+    let startedWork = false
     let resolveAbort: (() => void) | undefined
     const aborted = new Promise<ComputerUseRunResult>(resolve => {
-      resolveAbort = () => resolve(cancelledResult())
+      resolveAbort = () => {
+        const error = signal.reason instanceof RequestCancelled ? signal.reason : undefined
+        // 活动中的超时交给 operation 先发 turn_ended 再 dispose，避免后续立刻重试踩到旧 generation。
+        if (startedWork && error?.timedOut) return
+        resolve(cancelledResult())
+      }
       signal.addEventListener('abort', resolveAbort, { once: true })
     })
+    const jsTimeoutMs = timeoutMs >= 10_000 ? timeoutMs - 5_000 : timeoutMs
     // 时间盒覆盖排队等待。排队中的取消只撤销本次调用，不中断前一个调用的回合。
-    const operation = this.enqueue<ComputerUseRunResult>(sessionId, async () => {
+    const operation = this.enqueue<ComputerUseRunResult>(async () => {
       if (signal.aborted) return cancelledResult()
+      startedWork = true
       const generation = this.generation
       const cancelled = (): void => {
         if (signal.aborted) throw signal.reason
         if (generation !== this.generation) throw new Error('Codex Computer Use 连接已关闭，请重试。')
       }
       try {
+        // 切换会话前先释放其他会话在 SkyComputerUseService 中的活跃控制态，防止覆盖 MacComputerUseClient 单槽位 activeTurn。
+        const switched = await this.finishOtherSessions(sessionId, 'Stop', Math.min(4_000, timeoutMs), signal)
+        cancelled()
+        if (!switched) {
+          return { content: [{ type: 'text', text: 'Codex Computer Use 切换会话前未能释放上一会话的桌面控制态，请重试。' }], details: { isError: true } }
+        }
         const thread = await this.ensureThread(sessionId)
         cancelled()
         if (params.reset === true) {
+          // js_reset 会重启 worker 并清空 MacComputerUseClient.activeTurn；重置前必须先发送 turn_ended 释放桌面控制态。
+          if (thread.touchedInTurn && thread.activeTurnId) {
+            const ended = await this.finishTurn(sessionId, 'Stop', Math.min(4_000, timeoutMs), signal)
+            cancelled()
+            if (!ended) return { content: [{ type: 'text', text: 'Codex Computer Use 重置前未能释放上一回合桌面控制态，请重试。' }], details: { isError: true } }
+          }
+          cancelled()
           const reset = record(await this.rpc('mcpServer/tool/call', { threadId: thread.threadId, server: 'proma_cua', tool: 'js_reset', arguments: {} }, timeoutMs, signal))
           if (reset.isError === true) return normalizeResult(reset)
           if (!params.code) return { content: [{ type: 'text', text: 'Codex Computer Use JS 会话已重置。' }], details: {} }
@@ -464,11 +526,16 @@ export class PersonalCodexComputerUseManager {
         cancelled()
         thread.activeTurnId ??= randomUUID()
         thread.touchedInTurn = true
-        const result = normalizeResult(await this.rpc('mcpServer/tool/call', {
+        const raw = record(await this.rpc('mcpServer/tool/call', {
           threadId: thread.threadId, server: 'proma_cua', tool: 'js',
           _meta: { 'x-codex-turn-metadata': JSON.stringify({ session_id: thread.threadId, thread_id: thread.threadId, turn_id: thread.activeTurnId }) },
-          arguments: { code: params.code, ...(params.title !== undefined ? { title: params.title.slice(0, 120) } : {}) },
+          arguments: { code: params.code, timeout_ms: jsTimeoutMs, ...(params.title !== undefined ? { title: params.title.slice(0, 120) } : {}) },
         }, timeoutMs, signal))
+        if (isKernelResetResponse(raw)) {
+          // node_repl 内部超时重启 worker 会清空 activeTurn；在同 threadId 上补一次轻量请求恢复 activeTurn 后立刻发 turn_ended 释放控制态。
+          await this.reprimeAndFinishTurn(sessionId, 'Interrupt')
+        }
+        const result = normalizeResult(raw)
         if (params.workspaceSlug?.trim()) {
           const screenshots: ComputerUseScreenshotAttachment[] = []
           const images = result.content.filter((block): block is ImageContent => block.type === 'image').slice(0, 8)
@@ -488,10 +555,12 @@ export class PersonalCodexComputerUseManager {
       } catch (error) {
         if (error instanceof RequestCancelled) {
           if (error.timedOut) {
-            // 运行中 RPC 超时说明底层 node_repl worker 可能已死循环或挂死；直接回收进程，下次调用自动冷启动恢复。
-            this.dispose()
+            // 超时回收前先短超时尝试发送 turn_ended 释放 SkyComputerUseService 控制态，再 dispose 清理卡死进程组。
+            await this.finishTurn(sessionId, 'Interrupt', 2_000)
+            if (generation === this.generation) this.dispose()
           } else {
-            void this.finishTurn(sessionId, 'Interrupt')
+            const ended = await this.finishTurn(sessionId, 'Interrupt', 4_000)
+            if (!ended && generation === this.generation) this.dispose()
           }
           return cancelledResult()
         }
@@ -505,24 +574,50 @@ export class PersonalCodexComputerUseManager {
     })
   }
 
-  private finishTurn(sessionId: string, hookEventName: 'Stop' | 'Interrupt'): Promise<void> {
+  private async finishOtherSessions(currentSessionId: string, hookEventName: 'Stop' | 'Interrupt', timeoutMs = 4_000, signal?: AbortSignal): Promise<boolean> {
+    if (!this.ready) return true
+    for (const [sid, thread] of this.sessionThreads.entries()) {
+      if (sid !== currentSessionId && thread.touchedInTurn && thread.activeTurnId) {
+        if (!await this.finishTurn(sid, hookEventName, timeoutMs, signal)) return false
+      }
+    }
+    return true
+  }
+  private async reprimeAndFinishTurn(sessionId: string, hookEventName: 'Stop' | 'Interrupt'): Promise<void> {
     const thread = this.sessionThreads.get(sessionId)
-    if (!this.ready || !thread?.touchedInTurn || !thread.activeTurnId) return Promise.resolve()
+    if (!this.ready || !thread?.touchedInTurn || !thread.activeTurnId) return
+    await this.rpc('mcpServer/tool/call', {
+      threadId: thread.threadId, server: 'proma_cua', tool: 'js',
+      _meta: { 'x-codex-turn-metadata': JSON.stringify({ session_id: thread.threadId, thread_id: thread.threadId, turn_id: thread.activeTurnId }) },
+      arguments: { code: 'await cua.listApps({ emit: false });', timeout_ms: 4_000 },
+    }, 5_000).catch(() => {})
+    await this.finishTurn(sessionId, hookEventName, 4_000)
+  }
+  private finishTurn(sessionId: string, hookEventName: 'Stop' | 'Interrupt', timeoutMs = 4_000, signal?: AbortSignal): Promise<boolean> {
+    const thread = this.sessionThreads.get(sessionId)
+    if (!this.ready || !thread?.touchedInTurn || !thread.activeTurnId) return Promise.resolve(true)
     const turnId = thread.activeTurnId
-    thread.activeTurnId = undefined
-    thread.touchedInTurn = false
-    const ending = this.rpc('mcpServer/tool/call', { threadId: thread.threadId, server: 'proma_cua', tool: 'turn_ended', arguments: {
+    return this.rpc('mcpServer/tool/call', { threadId: thread.threadId, server: 'proma_cua', tool: 'turn_ended', arguments: {
       hook_event_name: hookEventName, session_id: thread.threadId, turn_id: turnId,
-    } }, 4_000).then(() => {}).catch(() => {
+    } }, timeoutMs, signal).then((raw) => {
+      if (record(raw).isError === true) {
+        (this.options.warn ?? console.warn)('[Codex Computer Use] 回合结束通知返回工具错误。')
+        return false
+      }
+      if (thread.activeTurnId === turnId) {
+        thread.activeTurnId = undefined
+        thread.touchedInTurn = false
+      }
+      return true
+    }).catch(() => {
       (this.options.warn ?? console.warn)('[Codex Computer Use] 回合结束通知失败。')
-    }).finally(() => { if (this.turnEndings.get(sessionId) === ending) this.turnEndings.delete(sessionId) })
-    this.turnEndings.set(sessionId, ending)
-    return ending
+      return false
+    })
   }
   endSessionTurn(sessionId: string, hookEventName: 'Stop' | 'Interrupt' = 'Stop'): Promise<void> {
     const thread = this.sessionThreads.get(sessionId)
-    if (!this.sessionQueues.has(sessionId) && (!this.ready || !thread?.touchedInTurn || !thread.activeTurnId)) return Promise.resolve()
-    return this.enqueue(sessionId, () => this.finishTurn(sessionId, hookEventName))
+    if (!this.activeOperations && (!this.ready || !thread?.touchedInTurn || !thread.activeTurnId)) return Promise.resolve()
+    return this.enqueue(() => this.finishTurn(sessionId, hookEventName).then(() => {}))
       .catch(() => { /* 退出清理或连接换代时无需重试旧回合。 */ })
   }
 }
@@ -534,4 +629,6 @@ export function getPersonalCodexComputerUseStatus(): PersonalComputerUseStatus {
 }
 export function runPersonalCodexComputerUse(sessionId: string, params: ComputerUseRunParams): Promise<ComputerUseRunResult> { return manager.run(sessionId, params) }
 export function endPersonalCodexComputerUseTurn(sessionId: string, reason: 'Stop' | 'Interrupt' = 'Stop'): Promise<void> { return manager.endSessionTurn(sessionId, reason) }
+export function hasActivePersonalCodexComputerUseTurn(): boolean { return manager.hasActiveTurn() }
 export function disposePersonalCodexComputerUse(): void { manager.dispose() }
+export function disposePersonalCodexComputerUseGracefully(): Promise<void> { return manager.disposeGracefully() }

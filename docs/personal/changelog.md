@@ -3423,3 +3423,21 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 - `cool.proma.ops-dashboard` 暂停/恢复成对完成，常驻 `com.noir.assistant` 未暂停。安装日志报告成功。
 - 装后 marker 为 `2af19c26`；启动关键标记齐全，最新启动窗口 `[FATAL]`/`[ERROR]` 均为 0；自动化任务 53 个，`GLOBAL_AGENTS.md` 与备份逐字节一致；Web Remote 仅在本机监听 17888 端口，无 CDP 端口。
 - 外层采集未回显独立退出码，安装结果依据成功日志与装后健康检查确认。紫鸟浏览器操作、工具截图展示和历史截图回看的正式版验收待用户完成。
+
+## 2026-12-27: 修复 Codex Computer Use 菜单栏控制态未自动关闭
+
+- **根因定位（真机实证）**：排查 ChatGPT macOS 菜单栏在 Proma 结束 `CodexComputerUse` 后仍显示控制态（`computerUseActive=1`）的原因。完整链路为 `PersonalCodexComputerUseManager` → `codex app-server` → `node_repl`（`proma_cua`）→ `@oai/sky` `MacComputerUseClient` → `SkyComputerUseService` → `DistributedNotificationCenter`（`com.openai.codex.computer-use.status-item-state-changed`）→ ChatGPT 菜单栏。定位并复现了 5 条会导致 `SkyComputerUseService` 的 `CodexComputerUseSessionTracker` 永远收不到 `ComputerUseIPCCodexTurnEndedRequest` 的路径：
+  1. 多会话并发/交替调用共享单 worker 内的 `MacComputerUseClient.activeTurn` 单槽位，后会话覆盖前会话导致前会话 `endSessionTurn` 静默跳过。
+  2. 回合中途 `reset: true`（`js_reset`）或 `node_repl` 内部 JS 执行超时（`execution_timeout` 重置内核）会清空 worker 内 `activeTurn`，导致后续 `turn_ended` 无法匹配。
+  3. RPC 超时/空闲回收/关闭开关/应用退出时直接 `dispose()` 杀进程而未先发送 `turn_ended`。
+  4. 默认 `timeoutMs` 为 `120_000` 与 utility 进程请求超时竞态，且未向 `node_repl` 透传 `timeout_ms`（沿用内置 30s 超时重置内核）。
+  5. 回合等待用户交互（`AskUserQuestion`、`ExitPlanMode`）或长时间无新桌面调用时未主动释放控制态。
+- **最小根因修复**：
+  - `apps/electron/src/main/lib/personal-computer-use-service.ts`：改为全局串行操作队列，切换会话前先释放其他会话的 `turn_ended`（释放失败或工具返回 `isError` 时拒绝覆盖并保留重试状态，同时尊重调用方超时与取消信号）；`reset: true` 前先发 `turn_ended`；默认超时收束为 `115_000` 并向 `node_repl` 透传 `timeout_ms`（预留 5s 缓冲）；检测 `execution_timeout`/内核重置后在同 `threadId`+`turnId` 补一次 `cua.listApps({ emit: false })` 恢复 `activeTurn` 并立即发送 `turn_ended`；RPC 超时先短超时发 `turn_ended` 再 `dispose()`；新增 3 分钟活跃回合无新调用自动释放定时器（保留常驻子进程）以及 `disposeGracefully()` / `hasActiveTurn()`。
+  - `apps/electron/src/main/lib/agent-orchestrator.ts`：在 `AskUserQuestion` 与 `ExitPlanMode` 阻塞等待用户前立即调用 `endPersonalCodexComputerUseTurn(sessionId, 'Stop')` 释放控制态。
+  - `apps/electron/src/main/index.ts` & `apps/electron/src/main/ipc.ts`：关闭设置开关、空闲回收、应用 `before-quit` 均改走 `disposePersonalCodexComputerUseGracefully()`；`will-quit` 在存在活跃桌面回合时拦截一次并最多等待 2.5s 完成优雅释放后再退出。
+- **测试、实机协议验证与 Codex 独立审查**：
+  - 新增 8 条定向单测覆盖多会话切换、中途 `reset`、内核超时自愈、RPC 超时回收、3 分钟回合空闲自动释放、释放失败保护与优雅退出；定向 2 文件 **63 pass / 0 fail**，全量 `env -u PROMA_DEV_DATA_DIR_NAME bun test` **1786 pass / 0 fail / 0 error**（201 files），`bun run typecheck` **6/6 全绿**。
+  - 真机 `codex app-server` + `node_repl` + UNIX socket 监听验证 4 类场景（多会话切换、中途 reset、内核超时重置、优雅退出）均准确发出 `ComputerUseIPCCodexTurnEndedRequest`；真机 `SkyComputerUseService` + `DistributedNotificationCenter` 验证单次 `getApp` 与 `endSessionTurn` 精确触发配对激活/释放事件。
+  - 3 轮 Codex 独立代码审查（CLI `0.180.0-alpha.5.1`，`--uncommitted --rules docs/personal/review-rules.md`）：第 1 轮修 `will-quit` 等待与 `reset` 失败保护（2 P2）；第 2 轮修会话切换失败保护与 `turn_ended` 的 `isError` 校验（1 P1 + 1 P2）；第 3 轮修短超时透传（1 P2）；第 4 轮（`20261227-153814-uncommitted.md`）**0 findings / 0 P0** 通过。
+  - 未改应用 version（保持 `0.19.58`），待 `--no-ff` 合并进 `personal`、推送远端、运行 `scripts/personal/package-personal.sh` 打包并向交接目录写入 `install-request-2026-12-27.md`。
