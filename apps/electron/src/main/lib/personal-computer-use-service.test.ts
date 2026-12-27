@@ -62,7 +62,7 @@ async function until(check: () => boolean, limit = 3_000): Promise<void> {
   }
 }
 function alive(pid: number): boolean { try { process.kill(pid, 0); return true } catch { return false } }
-function server(options: { idleTimeoutMs?: number; maxFrameBytes?: number; ignoreTerm?: boolean; withDescendant?: boolean; saveScreenshot?: typeof saveImageToSession; warn?: (message: string) => void } = {}): { root: string; manager: PersonalCodexComputerUseManager } {
+function server(options: { idleTimeoutMs?: number; turnIdleTimeoutMs?: number; maxFrameBytes?: number; ignoreTerm?: boolean; withDescendant?: boolean; failTurnEnded?: boolean | 'tool-error'; saveScreenshot?: typeof saveImageToSession; warn?: (message: string) => void } = {}): { root: string; manager: PersonalCodexComputerUseManager } {
   const { root, runtime } = environment()
   writeFileSync(runtime.codexBin, `#!${process.execPath}
 import { appendFileSync } from 'node:fs';
@@ -86,6 +86,11 @@ createInterface({input:process.stdin}).on('line', line => {
  }
  if(msg.method === 'thread/start') { const id='thread-'+(++thread); setTimeout(()=>send(msg.id, {thread:{id}}),10); return; }
  if(msg.method !== 'mcpServer/tool/call') return;
+ ${options.failTurnEnded === 'tool-error'
+    ? `if(msg.params.tool==='turn_ended') { send(msg.id,{content:[{type:'text',text:'turn_ended tool error'}],isError:true}); return; }`
+    : options.failTurnEnded
+      ? `if(msg.params.tool==='turn_ended') { process.stdout.write(JSON.stringify({id:msg.id,error:{message:'turn_ended failed'}})+'\\n'); return; }`
+      : ''}
  const code=msg.params.arguments.code;
  if(code?.startsWith('elicitation:')) {
    const mode=code.split(':')[1]; const id='approval-'+msg.id; approvals.set(id,msg.id);
@@ -95,6 +100,7 @@ createInterface({input:process.stdin}).on('line', line => {
  if(code==='many-images') {send(msg.id,{content:Array.from({length:10},()=>({type:'image',mimeType:'image/png',data:${JSON.stringify(png)}}))});return;}
  if(code==='large-image') {const bytes=Buffer.alloc(10*1024*1024+1);bytes.set([255,216,255],0);bytes.set([255,217],bytes.length-2);send(msg.id,{content:[{type:'image',mimeType:'image/jpeg',data:bytes.toString('base64')}]});return;}
  if(code==='hang') return;
+ if(code==='kernel-reset') { send(msg.id,{content:[{type:'text',text:'js execution timed out; kernel reset, rerun your request'}],isError:true,_meta:{'codex/telemetry':{error_code:'execution_timeout'}}}); return; }
  if(code==='unknown') { send(msg.id,{content:[{type:'audio',data:'SECRET_BASE64'}]}); return; }
  if(code==='crash') { process.exit(7); return; }
  if(code==='oversize') { process.stdout.write('x'.repeat(10000)); return; }
@@ -337,11 +343,13 @@ describe('managed app-server JSON-RPC', () => {
   })
   test('Given a child crash When retrying Then pending requests fail promptly and a fresh initialization succeeds', async () => {
     const { manager, root } = server()
-    const results = await Promise.all([manager.run('one', { code: 'crash' }), manager.run('two', { code: 'hang' })])
-    expect(results.every(result => result.details.isError)).toBe(true)
+    const [first, second] = await Promise.allSettled([manager.run('one', { code: 'crash' }), manager.run('two', { code: 'hang' })])
+    expect(first.status).toBe('fulfilled')
+    if (first.status === 'fulfilled') expect(first.value.details.isError).toBe(true)
+    expect(second.status).toBe('rejected')
     expect((await manager.run('one', { code: 'after-crash' })).details).toEqual({})
     expect(events(root).filter(e => e.method === 'initialize')).toHaveLength(2)
-    expect(events(root).filter(e => e.method === 'thread/start')).toHaveLength(3)
+    expect(events(root).filter(e => e.method === 'thread/start')).toHaveLength(2)
   })
   test('Given excessive unframed stdout When received Then connection is bounded and recoverable', async () => {
     const { manager, root } = server({ maxFrameBytes: 4096 })
@@ -556,5 +564,89 @@ describe('CUA 截图附件', () => {
     expect(result.content[0]).toEqual({ type: 'text', text: 'screenshot' })
     expect(result.content.some(block => block.type === 'image')).toBe(true)
     expect(warnings).toEqual(['[Codex Computer Use] 截图保存失败，仍保留内嵌图片。'])
+  })
+})
+
+describe('桌面控制态自动释放（防菜单栏卡死）', () => {
+  test('Given 会话 A 尚未结束 When 会话 B 调用 Then 先释放会话 A 的 turn_ended 再执行会话 B', async () => {
+    const { manager, root } = server()
+    await manager.run('sess-a', { code: 'a1' })
+    await manager.run('sess-b', { code: 'b1' })
+    await manager.endSessionTurn('sess-b', 'Stop')
+    const calls = events(root).filter(e => e.method === 'mcpServer/tool/call')
+    expect(calls.map(e => e.params?.tool)).toEqual(['js', 'turn_ended', 'js', 'turn_ended'])
+    const metaA = JSON.parse(calls[0]!.params!._meta!['x-codex-turn-metadata']!)
+    const metaB = JSON.parse(calls[2]!.params!._meta!['x-codex-turn-metadata']!)
+    expect(calls[1]!.params?.arguments).toEqual({ hook_event_name: 'Stop', session_id: metaA.thread_id, turn_id: metaA.turn_id })
+    expect(calls[3]!.params?.arguments).toEqual({ hook_event_name: 'Stop', session_id: metaB.thread_id, turn_id: metaB.turn_id })
+  })
+  test('Given 回合已触发过桌面操作 When 中途 reset Then 重置前先发送 turn_ended 释放旧控制态', async () => {
+    const { manager, root } = server()
+    await manager.run('one', { code: 'first' })
+    await manager.run('one', { reset: true, code: 'after-reset' })
+    await manager.endSessionTurn('one', 'Stop')
+    const calls = events(root).filter(e => e.method === 'mcpServer/tool/call')
+    expect(calls.map(e => e.params?.tool)).toEqual(['js', 'turn_ended', 'js_reset', 'js', 'turn_ended'])
+    const firstMeta = JSON.parse(calls[0]!.params!._meta!['x-codex-turn-metadata']!)
+    expect(calls[1]!.params?.arguments).toEqual({ hook_event_name: 'Stop', session_id: firstMeta.thread_id, turn_id: firstMeta.turn_id })
+  })
+  test('Given node_repl 内核超时重置 When 返回 execution_timeout Then 自动在同 thread 上补齐 activeTurn 并发送 turn_ended', async () => {
+    const { manager, root } = server()
+    const res = await manager.run('one', { code: 'kernel-reset', timeoutMs: 20_000 })
+    expect(res.details.isError).toBe(true)
+    const calls = events(root).filter(e => e.method === 'mcpServer/tool/call')
+    expect(calls.map(e => e.params?.tool)).toEqual(['js', 'js', 'turn_ended'])
+    expect(calls[0]!.params?.arguments?.timeout_ms).toBe(15_000)
+    expect(calls[1]!.params?.arguments?.code).toBe('await cua.listApps({ emit: false });')
+    const meta0 = JSON.parse(calls[0]!.params!._meta!['x-codex-turn-metadata']!)
+    const meta1 = JSON.parse(calls[1]!.params!._meta!['x-codex-turn-metadata']!)
+    expect(meta1).toEqual(meta0)
+    expect(calls[2]!.params?.arguments).toEqual({ hook_event_name: 'Interrupt', session_id: meta0.thread_id, turn_id: meta0.turn_id })
+  })
+  test('Given RPC 超时 When 触发回收 Then 先尝试发 turn_ended 再 dispose 且后续立即重试不撞旧 generation', async () => {
+    const { manager, root } = server()
+    await manager.run('one', { code: 'first' })
+    const timedOut = await manager.run('one', { code: 'hang', timeoutMs: 1_000 })
+    expect(timedOut.details).toEqual({ timedOut: true })
+    const callsBeforeRetry = events(root).filter(e => e.method === 'mcpServer/tool/call')
+    expect(callsBeforeRetry.map(e => e.params?.tool)).toEqual(['js', 'js', 'turn_ended'])
+    expect(callsBeforeRetry[2]!.params?.arguments?.hook_event_name).toBe('Interrupt')
+    expect((await manager.run('one', { code: 'immediate-retry' })).details).toEqual({})
+    expect(events(root).filter(e => e.pid)).toHaveLength(2)
+  })
+  test('Given 活跃回合长时间无新调用 When turnIdleTimeoutMs 到期 Then 自动释放 turn_ended 且保留后台进程', async () => {
+    const { manager, root } = server({ turnIdleTimeoutMs: 60, idleTimeoutMs: 10_000 })
+    await manager.run('one', { code: 'first' })
+    const pid = events(root)[0]!.pid!
+    await until(() => events(root).some(e => e.params?.tool === 'turn_ended'))
+    expect(alive(pid)).toBe(true)
+    const hook = events(root).find(e => e.params?.tool === 'turn_ended')!
+    expect(hook.params?.arguments?.hook_event_name).toBe('Stop')
+  })
+  test('Given 重置前 turn_ended 失败 When reset 调用 Then 不执行 js_reset 且保留活跃回合状态以便后续重试', async () => {
+    const { manager, root } = server({ failTurnEnded: true })
+    await manager.run('one', { code: 'first' })
+    const res = await manager.run('one', { reset: true, code: 'after-reset' })
+    expect(res.details.isError).toBe(true)
+    expect(manager.hasActiveTurn()).toBe(true)
+    const calls = events(root).filter(e => e.method === 'mcpServer/tool/call')
+    expect(calls.map(e => e.params?.tool)).toEqual(['js', 'turn_ended'])
+  })
+  test('Given 切换会话前 turn_ended 返回工具错误 When 会话 B 调用 Then 阻止覆盖旧控制态且保留活跃回合状态', async () => {
+    const { manager, root } = server({ failTurnEnded: 'tool-error' })
+    await manager.run('sess-a', { code: 'a1' })
+    const res = await manager.run('sess-b', { code: 'b1' })
+    expect(res.details.isError).toBe(true)
+    expect(manager.hasActiveTurn()).toBe(true)
+    const calls = events(root).filter(e => e.method === 'mcpServer/tool/call')
+    expect(calls.map(e => e.params?.tool)).toEqual(['js', 'turn_ended'])
+  })
+  test('Given 优雅退出或空闲退出 When disposeGracefully 执行 Then 销毁进程前先发送 turn_ended', async () => {
+    const { manager, root } = server()
+    await manager.run('one', { code: 'first' })
+    const pid = events(root)[0]!.pid!
+    await manager.disposeGracefully()
+    await until(() => !alive(pid))
+    expect(events(root).filter(e => e.params?.tool === 'turn_ended')).toHaveLength(1)
   })
 })
