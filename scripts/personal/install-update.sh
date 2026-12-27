@@ -5,7 +5,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 # shellcheck source=launch-env.sh
 source "$ROOT/scripts/personal/launch-env.sh"
 TIMEOUT=120
-HEALTH_SECONDS=60
+HEALTH_SECONDS=15
 DRY_RUN=0
 TEST_MODE=0
 SIMULATE_FAILURE=0
@@ -18,9 +18,10 @@ APPS_DIR="/Applications"
 DATA_DIR="$HOME/.proma"
 BACKUP_ROOT="$HOME/.proma-switch-backups"
 LOGS_DIR="$HOME/Library/Logs/@proma/electron"
-ARCHIVE_DIR="/Volumes/Lexar ssd 2tb/proma 备份/switch-backups"
+ARCHIVE_DIR=""
 ARCHIVE_SET=0
-KEEP_LOCAL=1
+KEEP_LOCAL=2
+FULL_VERIFY=0
 PREVIOUS_DIR=""
 PREVIOUS_DIR_SET=0
 PAUSE_LAUNCH_AGENTS=0
@@ -39,11 +40,17 @@ usage() {
 用法: install-update.sh NEW_APP [--timeout SEC] [--health-seconds SEC]
        [--apps-dir DIR] [--data-dir DIR] [--backup-root DIR] [--logs-dir DIR]
        [--previous-dir DIR] [--archive-dir DIR | --no-archive] [--keep-local N]
+       [--full-verify]
        [--pause-launch-agents] [--agent-wait SEC] [--launch-agents-dir DIR] [--launchctl CMD]
        [--dry-run] [--test-mode] [--simulate-health-failure] [--simulate-copy-failure]
        [--simulate-backup-mismatch] [--simulate-draft-cleanup | --simulate-unbacked-session-removal]
-安装成功后，除最新 N 份（默认 1）外的旧更新前备份会复制到 --archive-dir（默认外置硬盘
-“proma 备份/switch-backups”），校验通过后才删除本机副本；外置硬盘未挂载或校验失败则保留本机副本。
+快速轻量化安装流程（默认）：
+- 备份优先使用 macOS APFS 零空间克隆（cp -cR），跨卷或不支持克隆时自动回退 cp -a；
+- 校验默认使用 --core-only 校验核心状态（配置、SQLite、memory、skills、web-remote），
+  涉及数据格式迁移时请传 --full-verify 执行全量逐文件 SHA-256 校验；
+- 健康观察默认 15 秒（--health-seconds 可调）；
+- 安装成功后默认只在本机保留最新 2 份克隆备份（--keep-local，超出部分在未开启归档时移入废纸篓，不直接永久删除），
+  不再自动把全量副本写入外置硬盘；如需归档旧备份到外置盘，请显式传入 --archive-dir DIR。
 默认目标为 /Applications 与 ~/.proma；--test-mode 仅允许配合临时目录使用，跳过真实应用启动。
 默认检测已加载且引用数据目录的用户 LaunchAgent；非常驻作业在备份前拒绝（exit 5）。
 仅 KeepAlive 为 true 或非空字典、且无定时/按需触发键的作业视为常驻，只提示、不暂停；
@@ -53,7 +60,6 @@ usage() {
 --launch-agents-dir 默认 $HOME/Library/LaunchAgents；--launchctl 默认 launchctl。
 --dry-run 只读列出检测结果，不暂停、不因命中而退出 5。演练默认跳过检测；显式指定检测目录时，
 --launch-agents-dir 与 --launchctl 必须都显式指定且位于 /tmp 内（含 realpath 校验）。
-无法解析的 plist 仅汇总数量；--dry-run 额外列出其文件名（不含目录）。
 演练参数 --simulate-health-failure / --simulate-copy-failure / --simulate-backup-mismatch
 必须同时指定 --test-mode；后者仅修改独立的临时备份副本，不跟随链接；
 若备份根为符号链接或位于源数据目录内则拒绝（exit 2）。
@@ -77,6 +83,7 @@ while (($#)); do
     --archive-dir) ARCHIVE_DIR="$2"; ARCHIVE_SET=1; shift 2;;
     --no-archive) ARCHIVE_DIR=""; ARCHIVE_SET=1; shift;;
     --keep-local) KEEP_LOCAL="$2"; shift 2;;
+    --full-verify) FULL_VERIFY=1; shift;;
     --pause-launch-agents) PAUSE_LAUNCH_AGENTS=1; shift;;
     --agent-wait) AGENT_WAIT="$2"; shift 2;;
     --launch-agents-dir) LAUNCH_AGENTS_DIR="$2"; LAUNCH_AGENTS_DIR_SET=1; shift 2;;
@@ -535,8 +542,22 @@ fi
 [[ ! -e "$BACKUP_ROOT/$STAMP" ]] || { echo "ERROR: 备份目录已存在: $BACKUP_ROOT/$STAMP" >&2; exit 2; }
 BACKUP="$BACKUP_ROOT/$STAMP"
 mkdir -p "$BACKUP"
+# 优先使用 macOS APFS CoW 零空间克隆（cp -cR -p），仅当源目录不是符号链接且同卷支持 clonefile 时生效；
+# 否则自动回退到物理拷贝 cp -a。
+clone_or_copy_data() {
+  local src="$1" dst="$2"
+  if [[ "$(uname -s)" == "Darwin" ]] && [[ ! -L "$src" ]]; then
+    if cp -cR -p "$src" "$dst" 2>/dev/null; then
+      echo "备份方式: APFS 零空间克隆 (cp -cR -p)"
+      return 0
+    fi
+    rm -rf "$dst"
+  fi
+  echo "备份方式: 完整物理拷贝 (cp -a)"
+  cp -a "$src" "$dst"
+}
 echo "备份数据: $DATA_DIR -> $BACKUP/proma"
-cp -a "$DATA_DIR" "$BACKUP/proma"
+clone_or_copy_data "$DATA_DIR" "$BACKUP/proma"
 if (( SIMULATE_BACKUP_MISMATCH )); then
   python3 - "$BACKUP/proma" "$DATA_DIR" <<'PY'
 import os, sys, tempfile
@@ -545,20 +566,30 @@ root=Path(sys.argv[1]); source=Path(sys.argv[2]).resolve()
 if root.is_symlink() or os.path.commonpath([root.resolve(),source])==str(source):
     print('ERROR: 拒绝模拟备份差异：备份根为符号链接或位于源数据目录内。',file=sys.stderr)
     raise SystemExit(2)
-for base, dirs, files in os.walk(root,followlinks=False):
-    dirs[:]=[name for name in dirs if not (Path(base)/name).is_symlink()]
-    target=next((Path(base)/name for name in sorted(files) if not (Path(base)/name).is_symlink() and (Path(base)/name).is_file()),None)
-    if target is not None:
-        with os.fdopen(os.open(target,os.O_WRONLY|os.O_APPEND|os.O_NOFOLLOW),'ab') as handle:
-            handle.write(b'\nSIMULATED BACKUP MISMATCH\n')
-        break
+# 优先修改根目录的 .json/.db 核心文件，确保 --core-only 与全量模式都能捕获差异。
+top_candidates=[p for p in sorted(root.iterdir()) if not p.is_symlink() and p.is_file() and (p.name.endswith('.json') or p.name=='planning.db')]
+target=top_candidates[0] if top_candidates else None
+if target is None:
+    for base, dirs, files in os.walk(root,followlinks=False):
+        dirs[:]=[name for name in dirs if not (Path(base)/name).is_symlink()]
+        target=next((Path(base)/name for name in sorted(files) if not (Path(base)/name).is_symlink() and (Path(base)/name).is_file()),None)
+        if target is not None: break
+if target is not None:
+    with os.fdopen(os.open(target,os.O_WRONLY|os.O_APPEND|os.O_NOFOLLOW),'ab') as handle:
+        handle.write(b'\nSIMULATED BACKUP MISMATCH\n')
 else:
-    with tempfile.NamedTemporaryFile(dir=root,prefix='simulated-backup-mismatch-',delete=False) as handle:
+    with tempfile.NamedTemporaryFile(dir=root,prefix='simulated-backup-mismatch-',suffix='.json',delete=False) as handle:
         handle.write(b'SIMULATED BACKUP MISMATCH\n')
 PY
 fi
 BACKUP_VERIFY_IN_PROGRESS=1
-python3 "$ROOT/scripts/personal/verify-backup.py" "$DATA_DIR" "$BACKUP/proma"
+if (( FULL_VERIFY )); then
+  echo "备份校验模式: full（全量逐文件 SHA-256）"
+  python3 "$ROOT/scripts/personal/verify-backup.py" "$DATA_DIR" "$BACKUP/proma"
+else
+  echo "备份校验模式: core-only（核心配置、SQLite、memory/skills/web-remote；如需全量请传 --full-verify）"
+  python3 "$ROOT/scripts/personal/verify-backup.py" --core-only "$DATA_DIR" "$BACKUP/proma"
+fi
 BACKUP_VERIFY_IN_PROGRESS=0
 BEFORE_SNAPSHOT="$BACKUP/health-snapshot-before.json"
 AFTER_SNAPSHOT="$BACKUP/health-snapshot-after.json"
@@ -742,16 +773,34 @@ printf '个人版版本: %s\n' "$NEW_VERSION"
 printf '备份快照: %s\n' "$BACKUP/health-snapshot-before.json"
 echo "失败包若发生后续人工回滚会保留为 Proma.failed-*.app；旧包为 ${PREVIOUS_PATH}（可自行移到废纸篓清空）。"
 echo "官方更新缓存可手动移动到：$BACKUP_ROOT/updater-caches-$STAMP/（脚本不自动移动）。"
-# 旧备份归档：安装已成功，以下任何失败都只提示、不影响安装结果，且绝不在校验通过前删除本机副本。
+# 旧备份滚动清理/归档：安装已成功，以下任何失败都只提示、不影响安装结果。
 trap - ERR
 set +e
 archive_old_backups() {
   local all old item target
   all="$(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -name '20*' | sort -r)"
   old="$(printf '%s\n' "$all" | sed '/^$/d' | tail -n +"$((KEEP_LOCAL + 1))")"
-  [[ -n "$old" ]] || { echo "旧备份归档：本机更新前备份不超过 ${KEEP_LOCAL} 份，无需归档。"; return 0; }
+  [[ -n "$old" ]] || { echo "旧备份归档：本机更新前备份不超过 ${KEEP_LOCAL} 份，无需清理或归档。"; return 0; }
   if [[ -z "$ARCHIVE_DIR" ]]; then
-    echo "旧备份归档：已关闭；本机保留全部备份：$(printf '%s\n' "$all" | tr '\n' ' ')"; return 0
+    # 默认轻量化模式：不向外置硬盘复制全量副本，也不直接删除历史备份；
+    # 超出 --keep-local 的旧本机副本移入废纸篓（$HOME/.Trash，--test-mode 移到 $PREVIOUS_DIR/.trash），
+    # 保证可人工找回且本机不无限堆积；如需强制归档至外置硬盘可显式传入 --archive-dir。
+    local trash_root target
+    if (( TEST_MODE )); then trash_root="$PREVIOUS_DIR/.trash"; else trash_root="$HOME/.Trash"; fi
+    mkdir -p "$trash_root" || { echo "旧备份归档：无法创建废纸篓目录，保留本机旧备份。" >&2; return 0; }
+    while IFS= read -r item; do
+      [[ -n "$item" ]] || continue
+      target="$trash_root/proma-switch-backup-$(basename "$item")"
+      if [[ -e "$target" ]]; then
+        target="$trash_root/proma-switch-backup-$(basename "$item")-$(date +%Y%m%d-%H%M%S)-$$"
+      fi
+      if mv "$item" "$target"; then
+        echo "旧备份归档：未开启外置归档，已将超额旧本机备份移入废纸篓（保留最新 ${KEEP_LOCAL} 份，可自行清空）：$target"
+      else
+        echo "旧备份归档：移入废纸篓失败，保留：$item" >&2
+      fi
+    done <<< "$old"
+    return 0
   fi
   local vol
   vol="$(python3 -c 'import sys;p=sys.argv[1].split("/");print("/".join(p[:3]) if len(p)>2 and p[1]=="Volumes" else "")' "$ARCHIVE_DIR")"
