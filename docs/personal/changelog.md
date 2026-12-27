@@ -3450,3 +3450,16 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 - 安装脚本退出码 0。LaunchAgent 扫描仅报告常驻作业，未暂停或恢复作业；4 个 Keystone plist 无法解析并汇总跳过。
 - 安装版 marker 与签名复核通过；启动日志出现 `personal main process started`、`config-dir name=.proma`、`web-remote-start port=17888`、`scheduler-start`，本次启动后 `[FATAL]`/`[ERROR]` 均为 0；Web Remote 正在 17888 端口监听。
 - 安装版 Codex Computer Use 结束态与多会话切换等人工验收待用户完成；若菜单栏仍显示旧会话活跃态，先在 ChatGPT 菜单栏停止一次或重启 ChatGPT / `SkyComputerUseService`。
+
+## 2026-12-27: 安装流程轻量化与存储精简防膨胀
+
+- **痛点与诊断**：此前单次应用升级耗时约 30 分钟（物理拷贝 43 GB / 95 万文件 + 双重全量 SHA-256 + 60s 观察 + 15 分钟外置盘 `ditto` 全量归档与二次校验），且本机 `~/.proma-switch-backups` 堆积至 169 GB、外置盘 `proma 备份/` 堆积至 ~1.1 TB。
+- **安装脚本瘦身（仅改运维脚本与文档，无应用代码变更，无需重装 App）**：
+  - `scripts/personal/install-update.sh`：本地备份优先使用 macOS APFS CoW 零空间克隆（`cp -cR -p`，跨卷或不支持时回退 `cp -a`）；常规升级默认启用 `verify-backup.py --core-only`（数据格式迁移时传 `--full-verify` 做全量 SHA-256）；默认健康观察窗口缩至 15 秒（`--health-seconds` 可调）；默认不再向外部硬盘自动复制全量副本，本机保留最新 2 份克隆并将超额旧本机备份移入废纸篓（不直接永久删除；如需归档外置盘仍可显式传 `--archive-dir`）。
+  - `scripts/personal/verify-backup.py`：新增 `--core-only` 范围，严格校验根级 `*.json`/`GLOBAL_AGENTS.md`/`planning.db*`、`web-remote/`、`shared-skills/`、`channels/`、`automations/`、`bridges/`、`feishu/`、`wechat/`、`default-skills/`、`personal-workspace-routing/` 以及各工作区 `memory/`/`skills/`/`.context/` 与顶层配置；在真实 `~/.proma` 实测仅需 **0.65 秒**（原全量校验耗时 ~7 分钟）。
+  - `scripts/personal/prune-proma-storage.sh`：新增一键存储体检与白名单精简脚本（默认只读 dry-run，`--apply` 将超额备份/失败包/旧 dev 目录移入废纸篓、仅清理超期会话工作台内可再生缓存及确认干净的 Git `wt-*`，严格保护 `workspace-files/`、`attachments/`、`plan/`、`memory/`、`skills/` 与核心配置）。
+  - `scripts/personal/test-personal-scripts.py` & `docs/personal/maintenance.md`：补齐 APFS 克隆、滚动移入废纸篓、`--core-only` 与 `prune-proma-storage.sh` 自动化测试，并同步更新 `maintenance.md` §4 数据规则。
+- **验证与 Codex 独立审查**：
+  - `python3 scripts/personal/test-personal-scripts.py` 全部通过；真实 `~/.proma` 上 `--core-only` 自检 `0.65s` PASS，`prune-proma-storage.sh` 预览 0 项待清理。
+  - 4 轮 Codex 独立代码审查（CLI `0.180.0-alpha.5.1`）：前 3 轮逐条采纳修复超额备份改为移入废纸篓（P0）、`prune` 剪除 `attachments/`/`plan/` 子树（P1）、`prune` 备份与干净 Git `wt-*` 统一移入废纸篓且跳过非 Git `wt-*` 整棵子树（P0/P1/P2）、校验缓存目录自身 mtime（P2）及补齐 `channels/`/`automations/`/`bridges/`/`GLOBAL_AGENTS.md` 到 `--core-only` 白名单（P2）；复跑全套脚本测试通过。
+  - 同步完成本机与外置硬盘全套清理（经用户授权）：MacBook 释放 **142 GiB**（可用空间 `59 GiB -> 201 GiB`，`~/.proma` 从 `43 GB / 950,622 entries` 降至 `24 GB / 267,775 entries`），外置硬盘释放 **~900 GiB**（可用空间 `260 GiB -> 1.2 TiB`，使用率 `87% -> 38%`）。

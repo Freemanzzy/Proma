@@ -12,6 +12,10 @@ import zipfile
 
 CHUNK = 1024 * 1024
 PROMA_BACKUP_EXCLUDES = ('.DS_Store', '*.lock', '__MACOSX')
+CORE_VERIFY_TOP_DIRS = {'web-remote', 'shared-skills', 'shared-skills-inactive', 'personal-workspace-routing', 'channels', 'automations', 'bridges', 'feishu', 'wechat', 'default-skills'}
+CORE_VERIFY_TOP_FILES_GLOBS = ('*.json', '*.json.bak', 'GLOBAL_AGENTS.md', 'planning.db', 'planning.db-wal', 'planning.db-shm')
+CORE_VERIFY_WORKSPACE_SUBDIRS = {'memory', 'skills', '.context'}
+CORE_VERIFY_SKIP_DIRS = {'node_modules', '.venv', 'venv', '.next', '__pycache__', '.git'}
 
 def digest_stream(handle):
     digest = hashlib.sha256(); size = 0
@@ -29,28 +33,65 @@ def excluded(name: str, rules: list[str], presets: list[str]) -> bool:
             return True
     return any(fnmatch.fnmatchcase(name, rule) or PurePosixPath(name).match(rule) for rule in rules)
 
-def source_entries(root: Path, rules: list[str], presets: list[str]):
+def in_core_scope(rel: str, is_dir: bool) -> bool:
+    """Fast verification scope: Proma core state (configs, SQLite DB, workspace memory/skills/context,
+    web-remote, shared-skills). Skips bulky session workbenches, sdk-config, and build caches."""
+    parts = PurePosixPath(rel).parts
+    if not parts:
+        return True
+    if any(part in CORE_VERIFY_SKIP_DIRS for part in parts):
+        return False
+    top = parts[0]
+    if len(parts) == 1:
+        if is_dir:
+            return top in CORE_VERIFY_TOP_DIRS or top == 'agent-workspaces'
+        return any(fnmatch.fnmatchcase(top, pat) for pat in CORE_VERIFY_TOP_FILES_GLOBS)
+    if top in CORE_VERIFY_TOP_DIRS:
+        return True
+    if top == 'agent-workspaces':
+        if len(parts) == 2:
+            # Workspace directory itself or workspace-level config files (e.g. mcp.json, AGENTS.md)
+            return True
+        # Depth >= 3: only verify workspace-level memory/skills/.context or top-level workspace config files
+        third = parts[2]
+        if len(parts) == 3 and not is_dir:
+            return True
+        return third in CORE_VERIFY_WORKSPACE_SUBDIRS
+    return False
+
+def source_entries(root: Path, rules: list[str], presets: list[str], core_only: bool = False):
     result = {}
     seen = 0
     for base, dirs, files in os.walk(root, followlinks=False):
         base_path = Path(base)
-        dirs[:] = sorted(d for d in dirs if not excluded((base_path / d).relative_to(root).as_posix(), rules, presets))
+        kept_dirs = []
+        for d in sorted(dirs):
+            rel_d = (base_path / d).relative_to(root).as_posix()
+            if excluded(rel_d, rules, presets):
+                continue
+            if core_only and not in_core_scope(rel_d, is_dir=True):
+                continue
+            kept_dirs.append(d)
+        dirs[:] = kept_dirs
         for name in sorted(dirs + files):
             path = base_path / name
             rel = path.relative_to(root).as_posix()
             if excluded(rel, rules, presets): continue
-            seen += 1
-            if seen % 1000 == 0: print(f'进度: 已校验 {seen} 条目（{root.name}）', file=sys.stderr)
             try: st = path.lstat()
             except OSError as exc:
                 result[rel] = ('error', str(exc)); continue
+            is_dir = stat.S_ISDIR(st.st_mode)
+            if core_only and not in_core_scope(rel, is_dir=is_dir):
+                continue
+            seen += 1
+            if seen % 1000 == 0: print(f'进度: 已校验 {seen} 条目（{root.name}）', file=sys.stderr)
             mode = stat.S_IMODE(st.st_mode)
             if stat.S_ISLNK(st.st_mode):
                 result[rel] = ('link', os.readlink(path))
             elif stat.S_ISREG(st.st_mode):
                 with path.open('rb') as f: size, sha = digest_stream(f)
                 result[rel] = ('file', size, sha, mode)
-            elif stat.S_ISDIR(st.st_mode):
+            elif is_dir:
                 result[rel] = ('dir', mode)
     if seen and seen % 1000 != 0: print(f'进度: 已校验 {seen} 条目（{root.name}）', file=sys.stderr)
     return result
@@ -92,12 +133,15 @@ def main():
     p.add_argument('backup', type=Path)
     p.add_argument('--exclude', action='append', default=[], help='glob pattern to exclude (repeatable)')
     p.add_argument('--preset', action='append', choices=['proma-backup'], default=[], help='inherit a backup tool exclusion preset (repeatable)')
+    p.add_argument('--core-only', action='store_true', help='only verify Proma core state (configs, SQLite DB, memory, skills, web-remote) for fast app-only updates')
     args = p.parse_args()
     src = args.src.expanduser().resolve(); backup = args.backup.expanduser().resolve()
     if not src.is_dir(): p.error(f'SRC is not a directory: {src}')
     if not backup.exists(): p.error(f'BACKUP does not exist: {backup}')
-    expected = source_entries(src, args.exclude, args.preset)
-    actual = zip_entries(backup, args.exclude, args.preset) if zipfile.is_zipfile(backup) else source_entries(backup, args.exclude, args.preset)
+    if args.core_only and zipfile.is_zipfile(backup):
+        p.error('--core-only only applies to directory backups')
+    expected = source_entries(src, args.exclude, args.preset, core_only=args.core_only)
+    actual = zip_entries(backup, args.exclude, args.preset) if zipfile.is_zipfile(backup) else source_entries(backup, args.exclude, args.preset, core_only=args.core_only)
     missing = sorted(expected.keys() - actual.keys()); extra = sorted(actual.keys() - expected.keys())
     mismatches = []
     for name in sorted(expected.keys() & actual.keys()):

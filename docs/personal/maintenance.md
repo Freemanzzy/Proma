@@ -54,7 +54,7 @@ Claude Code 接手安装时只做必要复核：包内 marker commit 等于 `per
 ## 4. 硬性规则（双方共用）
 
 - **数据**：绝不删除、覆盖 `~/.proma` 或任何备份；需要替换时先 `mv` 改名保留。任何恢复数据、写入 `~/.proma`（交接单目录除外）的操作先向用户说明影响并取得同意。
-  - 唯一例外（用户 2026-09-27 同意）：`install-update.sh` 在安装成功后，可将本机较早的更新前备份（`~/.proma-switch-backups/20*`，保留最新 `--keep-local` 份）用 `ditto` 转存到外置硬盘 `proma 备份/switch-backups/`，经 `verify-backup.py --preset proma-backup` 逐文件校验通过后删除本机副本；未挂载、目标已存在、复制或校验失败时一律保留本机副本。其他任何删除备份的操作仍须用户逐次同意。
+  - 唯一例外（用户 2026-09-27 同意，2026-12-27 轻量化升级）：`install-update.sh` 备份 `~/.proma` 时优先使用 macOS APFS 零空间克隆（`cp -cR -p`，不支持时自动回退 `cp -a`），常规应用代码升级默认使用 `verify-backup.py --core-only` 校验核心配置/SQLite/memory/skills/web-remote（涉及数据格式迁移时传 `--full-verify` 做全量逐文件 SHA-256），健康观察窗口默认 15 秒（`--health-seconds` 可调）。安装成功后默认不再向外置硬盘复制全量副本，仅在本机 `~/.proma-switch-backups/20*` 保留最新 `--keep-local`（默认 `2`）份克隆备份，并将更早的超额本机旧备份**移入废纸篓**（`$HOME/.Trash`，不直接永久删除，用户可自行清空或恢复）；如需将旧备份归档至外置硬盘，可显式传入 `--archive-dir <目录>`（仍要求 `ditto` + `verify-backup.py --preset proma-backup` 校验通过后才删本机副本）。定期存储体检/瘦身使用 `scripts/personal/prune-proma-storage.sh`（默认只读预览，用户确认后加 `--apply` 按白名单清理超额旧备份、失败应用包、旧 dev-fixture 与超期会话工作台缓存/`wt-*`，绝不触碰 `workspace-files/`、聊天记录、`attachments/`、`plan/`、`memory/`、`skills/` 与核心配置）。其他任何删除备份的操作仍须用户逐次同意。
 - **版本**：`apps/electron/package.json` 的 `version` 必须等于所跟随的官方 tag，不得自行递增。只同步官方正式 tag，不追 `upstream/main` 零散提交。
 - **官方安装包**：不要下载或安装官方 Proma（同名同 ID，会覆盖个人版）。个人版必须保持官方自动更新关闭。
 - **同 bundle ID 的旧副本**：任何位置（外置硬盘、备份目录）存放的旧 Proma `.app`（官方版或旧个人版）一律改名为 `.app.disabled` 或只保留 zip；`/Applications/Proma.app` 与 `~/.proma-switch-backups/previous/Proma.app` 之外不留可被 LaunchServices 登记的 `.app` 目录。原因：同一 `com.proma.app` 登记多个不同签名副本时，macOS TCC 解析到不同副本并反复改写授权记录，导致“想访问文稿文件夹”反复弹窗（2026-09-27 实测）。

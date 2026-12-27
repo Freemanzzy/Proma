@@ -787,7 +787,7 @@ def main():
         assert len(list(bad_apps.glob('Proma.failed-*.app')))==1
         print('INSTALL DRAFT SIMULATION PASS: backed draft cleanup accepted; unbacked non-draft removal rejected and app rolled back')
 
-        # 未指定归档目录时演练模式不归档：第二次安装后本机保留 2 份。
+        # 未指定归档目录时默认滚动保留最新 2 份：第二次安装后本机保留 2 份，第三次安装后仍只留最新 2 份。
         assert_run(common)
         backup_dirs=sorted(p for p in backups.iterdir() if p.is_dir() and p.name[0].isdigit())
         assert len(backup_dirs)==2
@@ -799,9 +799,16 @@ def main():
         assert len(trash_items)==1, trash_items
         assert (trash_items[0]/'Contents/Resources/old.txt').read_text()=='old'
         print('INSTALL PREVIOUS-TRASH PASS: pre-existing previous moved to previous/.trash/; new previous is the just-replaced package')
-        # 指定归档目录：第三次安装后本机只留最新 1 份，其余 2 份归档且校验一致。
+        # 第三次不传 --archive-dir：超额最旧的第 1 份移入演练废纸篓（不直接永久删除），本机仅保留最新 2 份。
+        oldest_before_prune = backup_dirs[0].name
+        assert_run(common)
+        backup_dirs_after_prune=sorted(p for p in backups.iterdir() if p.is_dir() and p.name[0].isdigit())
+        assert len(backup_dirs_after_prune)==2 and oldest_before_prune not in {p.name for p in backup_dirs_after_prune}
+        assert (previous_dir/'.trash'/f'proma-switch-backup-{oldest_before_prune}'/'proma').is_dir()
+        print('INSTALL LOCAL ROLLING-TRASH PASS: default keep-local=2 moves excess local backup to trash without permanent deletion')
+        # 显式指定 --archive-dir 与 --keep-local 1：第四次安装后本机只留最新 1 份，其余 2 份归档且校验一致。
         archive=root/'archive'
-        assert_run(common+['--archive-dir',str(archive)])
+        assert_run(common+['--archive-dir',str(archive),'--keep-local','1','--full-verify'])
         local=sorted(p for p in backups.iterdir() if p.is_dir() and p.name[0].isdigit())
         archived=sorted(p for p in archive.iterdir() if p.is_dir())
         assert len(local)==1 and len(archived)==2, (local, archived)
@@ -811,7 +818,73 @@ def main():
             assert_run(['python3',str(SCRIPTS/'verify-backup.py'),str(data),str(a/'proma')])
         # 归档目录不在 /tmp 时演练模式拒绝。
         assert_run(common+['--archive-dir','/Volumes/not-allowed'],expected=2)
-        print('INSTALL BACKUP ARCHIVE PASS: newest kept locally; older backups archived and verified')
+        print('INSTALL BACKUP ARCHIVE PASS: explicit archive-dir archives excess backups and verifies full copy')
+
+        # 测试 verify-backup.py --core-only：跳过会话工作台 node_modules，但对核心 JSON 与 memory/ 改动仍严格报错。
+        core_src=root/'core-src'; core_dst=root/'core-dst'
+        (core_src/'agent-workspaces'/'ws1'/'memory').mkdir(parents=True)
+        (core_src/'agent-workspaces'/'ws1'/'sess-1'/'node_modules').mkdir(parents=True)
+        (core_src/'settings.json').write_text('{"ok":true}')
+        (core_src/'agent-workspaces'/'ws1'/'memory'/'MEMORY.md').write_text('# mem\n')
+        (core_src/'agent-workspaces'/'ws1'/'sess-1'/'node_modules'/'pkg.js').write_text('v1')
+        shutil.copytree(core_src, core_dst)
+        # 改动 node_modules：--core-only 仍通过，全量校验报错
+        (core_dst/'agent-workspaces'/'ws1'/'sess-1'/'node_modules'/'pkg.js').write_text('v2')
+        assert_run(['python3',str(SCRIPTS/'verify-backup.py'),'--core-only',str(core_src),str(core_dst)])
+        assert_run(['python3',str(SCRIPTS/'verify-backup.py'),str(core_src),str(core_dst)],expected=1)
+        # 改动核心 memory：--core-only 必须报错
+        (core_dst/'agent-workspaces'/'ws1'/'memory'/'MEMORY.md').write_text('# tampered\n')
+        assert_run(['python3',str(SCRIPTS/'verify-backup.py'),'--core-only',str(core_src),str(core_dst)],expected=1)
+        print('VERIFY-BACKUP CORE-ONLY PASS: skips workbench node_modules while strictly verifying core config & memory')
+
+        # 测试 prune-proma-storage.sh：dry-run 不动磁盘；--apply 移入废纸篓（不永久删除备份），仅删干净 Git wt-* 与缓存，跳过非 Git wt-* 与受保护子树。
+        prune_root=root/'prune-case'
+        p_data=prune_root/'data'; p_backups=prune_root/'backups'; p_apps=prune_root/'apps'; p_arch=prune_root/'arch'; p_trash=prune_root/'trash'
+        (p_data/'agent-workspaces'/'ws1'/'workspace-files'/'node_modules').mkdir(parents=True)
+        (p_data/'agent-workspaces'/'ws1'/'workspace-files'/'node_modules'/'keep.js').write_text('keep')
+        old_sess=p_data/'agent-workspaces'/'ws1'/'old-session'
+        (old_sess/'attachments'/'node_modules').mkdir(parents=True); (old_sess/'attachments'/'node_modules'/'keep.txt').write_text('keep')
+        (old_sess/'attachments'/'shot.png').write_bytes(b'img')
+        (old_sess/'plan'/'node_modules').mkdir(parents=True); (old_sess/'plan'/'node_modules'/'keep.txt').write_text('keep')
+        (old_sess/'node_modules').mkdir(parents=True); (old_sess/'node_modules'/'junk.js').write_text('junk')
+        os.utime(old_sess/'node_modules', (1, 1))
+        # 非 Git 的 wt-user-dir（含其内部同名目录）必须整棵保留；干净且超期的 Git wt-clean-git 才移入废纸篓
+        (old_sess/'wt-user-dir'/'node_modules').mkdir(parents=True); (old_sess/'wt-user-dir'/'node_modules'/'keep.txt').write_text('user-file')
+        os.utime(old_sess/'wt-user-dir'/'node_modules', (1, 1))
+        wt_git=old_sess/'wt-clean-git'; wt_git.mkdir(parents=True)
+        git_env={k:v for k,v in os.environ.items() if not k.startswith('GIT_CONFIG_')}
+        subprocess.run(['git','-C',str(wt_git),'init','-q'],check=True,env=git_env)
+        subprocess.run(['git','-C',str(wt_git),'config','user.email','test@example.com'],check=True,env=git_env)
+        subprocess.run(['git','-C',str(wt_git),'config','user.name','Test'],check=True,env=git_env)
+        (wt_git/'a.txt').write_text('wt')
+        subprocess.run(['git','-C',str(wt_git),'add','a.txt'],check=True,env=git_env)
+        subprocess.run(['git','-C',str(wt_git),'commit','-q','-m','init'],check=True,env=git_env)
+        os.utime(wt_git, (1, 1))
+        os.utime(old_sess, (1, 1))
+        for bname in ('20261201-010000-1','20261202-010000-2','20261203-010000-3'):
+            (p_backups/bname).mkdir(parents=True); (p_backups/bname/'f').write_text('b')
+        for aname in ('20261201-010000-1','20261202-010000-2','20261203-010000-3','20261204-010000-4'):
+            (p_arch/aname).mkdir(parents=True); (p_arch/aname/'f').write_text('a')
+        (p_apps/'Proma.failed-20261201-010000-1.app').mkdir(parents=True)
+        prune_cmd=['bash',str(SCRIPTS/'prune-proma-storage.sh'),'--data-dir',str(p_data),'--backup-root',str(p_backups),'--apps-dir',str(p_apps),'--archive-dir',str(p_arch),'--trash-dir',str(p_trash),'--keep-local','2','--keep-archive','3','--min-age-days','7']
+        assert_run(prune_cmd)  # dry-run
+        assert (old_sess/'node_modules').is_dir() and (p_backups/'20261201-010000-1').is_dir() and not p_trash.exists()
+        assert_run(prune_cmd+['--apply'])
+        assert not (old_sess/'node_modules').exists() and not wt_git.exists()
+        assert (old_sess/'wt-user-dir'/'node_modules'/'keep.txt').is_file()
+        assert (old_sess/'attachments'/'shot.png').is_file()
+        assert (old_sess/'attachments'/'node_modules'/'keep.txt').is_file()
+        assert (old_sess/'plan'/'node_modules'/'keep.txt').is_file()
+        assert (p_data/'agent-workspaces'/'ws1'/'workspace-files'/'node_modules'/'keep.js').is_file()
+        assert not (p_backups/'20261201-010000-1').exists() and (p_backups/'20261203-010000-3').is_dir()
+        assert not (p_arch/'20261201-010000-1').exists() and (p_arch/'20261204-010000-4').is_dir()
+        assert not (p_apps/'Proma.failed-20261201-010000-1.app').exists()
+        # 确认备份、失败包与干净 Git wt-* 均移入废纸篓而非永久删除
+        assert (p_trash/'proma-pruned-local-old-backup-20261201-010000-1'/'f').is_file()
+        assert (p_trash/'proma-pruned-archive-old-backup-20261201-010000-1'/'f').is_file()
+        assert (p_trash/'proma-pruned-failed-app-bundle-Proma.failed-20261201-010000-1.app').is_dir()
+        assert (p_trash/'proma-pruned-session-wt-worktree-wt-clean-git'/'a.txt').is_file()
+        print('PRUNE-PROMA-STORAGE PASS: backups moved to trash, non-git wt-* preserved, protected subtrees untouched')
 
         # 兼容旧布局：$APPS_DIR/Proma.previous.app（旧版脚本的位置）在安装开始前会被迁移到新的
         # previous 位置；随后本次安装把当前 app 顶替进 previous 位置时，迁移进来的旧内容按常规规则
