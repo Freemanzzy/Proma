@@ -85,6 +85,8 @@ import { initShortcutRegistry, updateShortcutOverrides } from './lib/shortcut-re
 import { triggerLegacyScratchPadMigration } from './lib/legacy-scratch-pad-migration'
 import { initializePerformanceMonitor } from './lib/performance-monitor'
 import { usePersonalThemePalette } from './lib/personal-theme-palette'
+import { installPersonalRendererErrorHandlers } from './lib/personal-renderer-diagnostics'
+import { PersonalAppErrorBoundary } from './components/personal/PersonalErrorBoundary'
 import { createUpdateReminderScheduler, type UpdateReminderScheduler } from './lib/update-reminder-scheduler'
 import './styles/globals.css'
 import './styles/personal-palettes.css'
@@ -99,6 +101,7 @@ const isAgentStatusHoverWindow = new URLSearchParams(window.location.search).get
 const isMainWindow = !isQuickTaskWindow && !isVoiceDictationIndicatorWindow && !isDetachedPreviewWindow && !isWorkspaceMemoryWindow && !isAgentStatusHoverWindow
 
 initializePerformanceMonitor()
+installPersonalRendererErrorHandlers()
 
 // 主窗口与记忆窗口均由内部面板管理滚动，避免页面本身出现第二层滚动。
 if (isMainWindow || isWorkspaceMemoryWindow) {
@@ -1076,27 +1079,29 @@ if (isQuickTaskWindow) {
   // ===== 主窗口：完整渲染 =====
   ReactDOM.createRoot(document.getElementById('root')!).render(
     <React.StrictMode>
-      <ThemeInitializer />
-      <AgentSettingsInitializer />
-      <NotificationsInitializer />
-      <DockBadgeInitializer />
-      <UiPreferencesInitializer />
-      <MarkdownFontSizeInitializer />
-      <ChatListenersInitializer />
-      <AgentListenersInitializer />
-      <ChatToolInitializer />
-      <UpdaterInitializer />
-      <AutomationInitializer />
-      <PlanningInitializer />
-      <FeishuInitializer />
-      <SlackInitializer />
-      <DingTalkInitializer />
-      <TabStatePersistenceInitializer />
-      <LegacyScratchPadMigrationInitializer />
-      <VoiceDictationApp embedded />
-      <GlobalShortcuts />
-      <TabSwitcher />
-      <App />
+      <PersonalAppErrorBoundary>
+        <ThemeInitializer />
+        <AgentSettingsInitializer />
+        <NotificationsInitializer />
+        <DockBadgeInitializer />
+        <UiPreferencesInitializer />
+        <MarkdownFontSizeInitializer />
+        <ChatListenersInitializer />
+        <AgentListenersInitializer />
+        <ChatToolInitializer />
+        <UpdaterInitializer />
+        <AutomationInitializer />
+        <PlanningInitializer />
+        <FeishuInitializer />
+        <SlackInitializer />
+        <DingTalkInitializer />
+        <TabStatePersistenceInitializer />
+        <LegacyScratchPadMigrationInitializer />
+        <VoiceDictationApp embedded />
+        <GlobalShortcuts />
+        <TabSwitcher />
+        <App />
+      </PersonalAppErrorBoundary>
     </React.StrictMode>
   )
 }

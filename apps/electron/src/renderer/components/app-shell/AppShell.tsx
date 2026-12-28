@@ -28,6 +28,7 @@ import { detectIsWindows } from '@/lib/platform'
 import { getWindowTitlebarContentInsetClass } from '@/lib/window-titlebar-layout'
 import { cn } from '@/lib/utils'
 import { Toaster } from '@/components/ui/sonner'
+import { PersonalPanelErrorBoundary } from '@/components/personal/PersonalErrorBoundary'
 
 const MIN_RIGHT_PANEL_WIDTH = 300
 // 浏览器、预览、终端等工作区在窄视图中优先允许连续阅读和基础操作；需要更多空间时可继续向左拖拽并折叠左栏。
@@ -367,7 +368,9 @@ export function AppShell(): React.ReactElement {
         >
             {/* 左侧边栏：可折叠，可拖拽调整宽度 */}
             <div data-web-remote-sidebar="left" className="relative z-[60] crt-sidebar">
-              <LeftSidebar width={clampedLeftSidebarWidth} noTransition={isDraggingLeftSidebar} />
+              <PersonalPanelErrorBoundary boundary="left-sidebar" label="侧边栏">
+                <LeftSidebar width={clampedLeftSidebarWidth} noTransition={isDraggingLeftSidebar} />
+              </PersonalPanelErrorBoundary>
               {/* 侧边栏展开时显示拖拽手柄，折叠态隐藏 */}
               {!sidebarCollapsed && (
                 <div
@@ -404,7 +407,13 @@ export function AppShell(): React.ReactElement {
                     onMouseDown={handleMouseDown}
                   />
                 )}
-                <RightSidePanel width={displayedRightPanelWidth} />
+                <PersonalPanelErrorBoundary
+                  boundary="right-panel"
+                  label="右侧面板"
+                  resetKey={currentSessionId ?? ''}
+                >
+                  <RightSidePanel width={displayedRightPanelWidth} />
+                </PersonalPanelErrorBoundary>
               </div>
             )}
         </div>

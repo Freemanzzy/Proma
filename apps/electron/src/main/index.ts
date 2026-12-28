@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, protocol, screen, shell } from 'electron'
 import { initializePersonalMainLog, recordPersonalMainFatal } from './lib/personal-main-log'
 import { recordPersonalInfo } from './lib/personal-log-writer'
+import { attachPersonalRendererDiagnostics } from './lib/personal-renderer-diagnostics'
 import { join } from 'path'
 
 // Personal packaged builds keep a bounded, secret-free main-process health log under app.getPath('logs').
@@ -503,6 +504,7 @@ function createWindow(): void {
     ...titleBarOptions,
   })
   setStoredMainWindow(mainWindow)
+  attachPersonalRendererDiagnostics(mainWindow)
   installWindowsZoomInFallback(mainWindow)
 
   // Load the renderer

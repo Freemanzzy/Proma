@@ -6,6 +6,7 @@ import { PERSONAL_COMPUTER_USE_CHANNELS, type PersonalComputerUseSettings } from
 import { readPersonalCompactionSettings, savePersonalCompactionSettings } from './lib/personal-compaction-settings'
 import { PERSONAL_COMPACTION_CHANNELS, type PersonalCompactionSettings } from '../types/personal-compaction'
 import { PERSONAL_GLOBAL_AGENTS_CHANNELS } from '../types/personal-global-agents'
+import { registerPersonalRendererDiagnosticsIpc } from './lib/personal-renderer-diagnostics'
 /**
  * IPC 处理器模块
  *
@@ -1411,6 +1412,7 @@ let stopSessionMetadataChangeSubscription: (() => void) | null = null
 
 export function registerIpcHandlers(): void {
   registerPersonalWorkspaceRoutingIpc(ipcMain, isAgentSessionBusy)
+  registerPersonalRendererDiagnosticsIpc(ipcMain)
   ipcMain.handle(PERSONAL_COMPACTION_CHANNELS.get, () => readPersonalCompactionSettings())
   ipcMain.handle(PERSONAL_COMPACTION_CHANNELS.update, (_event, updates: Partial<PersonalCompactionSettings>) => {
     const settings = savePersonalCompactionSettings(updates)

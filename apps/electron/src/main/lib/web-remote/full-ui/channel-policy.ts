@@ -5,6 +5,7 @@ import { PERSONAL_ROUTING_CHANNELS } from '../../../../types/personal-workspace-
 import { PERSONAL_COMPUTER_USE_CHANNELS } from '../../../../types/personal-computer-use'
 import { PERSONAL_COMPACTION_CHANNELS } from '../../../../types/personal-compaction'
 import { PERSONAL_GLOBAL_AGENTS_CHANNELS } from '../../../../types/personal-global-agents'
+import { PERSONAL_RENDERER_DIAGNOSTICS_CHANNELS } from '../../../../types/personal-renderer-diagnostics'
 import { UPDATER_IPC_CHANNELS } from '../../updater/updater-types'
 
 export type WebRemoteChannelLevel = 'read' | 'session' | 'workspace' | 'write' | 'confirm' | 'denied'
@@ -26,6 +27,7 @@ const EXPORTED_CHANNELS = new Set<string>([
   ...channelValues(PERSONAL_COMPACTION_CHANNELS),
   ...channelValues(PERSONAL_COMPUTER_USE_CHANNELS),
   ...channelValues(PERSONAL_GLOBAL_AGENTS_CHANNELS),
+  ...channelValues(PERSONAL_RENDERER_DIAGNOSTICS_CHANNELS),
 ])
 
 const RUNTIME_LITERAL_CHANNELS = new Set(['agent:open-terminal', 'file:exists-batch', 'file:office-to-html', 'file:prepare-pdf-preview', 'file:read-binary-base64', 'file:resolve-and-read', 'file:resolve-html-preview-path', 'file:resolve-markdown-media', 'file:resolve-path', 'file:write-text', 'migration:open-data-folder', 'web-remote:admin-get', 'web-remote:admin-save', 'web-remote:admin-pair', 'web-remote:admin-revoke', 'web-remote:admin-push-test', 'web-remote:admin-push-delete', 'web-remote:list-session-terminals', 'web-remote:terminal-resync', 'web-remote:get-history-media', 'web-remote:get-session-entry-bindings'])
@@ -33,6 +35,7 @@ const RUNTIME_LITERAL_CHANNELS = new Set(['agent:open-terminal', 'file:exists-ba
 /** Explicit reviewed table. Do not replace this with runtime regex inference. */
 export const WEB_REMOTE_CHANNEL_POLICY: Readonly<Record<string, WebRemoteChannelPolicyEntry>> = Object.freeze({
   "agent:personal-t3-stop-feedback": { level: "denied", scope: "none", rationale: "只读 Stop 结果仅发起操作的桌面窗口可见；不向手机广播其他窗口的提示。" },
+  "personal-renderer-diagnostics:report-error": { level: "denied", scope: "none", rationale: "桌面渲染进程异常诊断仅允许本机桌面窗口写入 main.log，手机端禁止。" },
   "personal-computer-use:get": { level: "denied", scope: "none", rationale: "桌面自动化状态仅供本机设置页查看，手机端禁止。" },
   "personal-computer-use:update": { level: "denied", scope: "none", rationale: "桌面自动化开关只能在本机设置，手机端禁止修改。" },
   "personal-computer-use:changed": { level: "denied", scope: "none", rationale: "桌面自动化状态变更仅发送给本机窗口，手机端禁止订阅。" },
