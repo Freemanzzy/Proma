@@ -69,6 +69,7 @@ import { getSettings, updateSettings } from './lib/settings-service'
 import { handlePromaFileRequest } from './lib/local-file-protocol'
 import { cleanupSimulatorPreviewOnQuit } from './lib/simulator-preview-service'
 import { cleanupUnusedDraftSessions } from './lib/personal-draft-cleanup'
+import { flushAgentSessionsIndex } from './lib/agent-session-manager'
 
 // 处理 EPIPE 错误：当 stdout/stderr 管道被关闭时（如 electronmon 重启），忽略写入错误
 // 这在开发环境热重载时经常发生，不影响应用功能
@@ -1004,6 +1005,7 @@ app.on('before-quit', () => {
 
   // 中止所有活跃的 Agent 和 Chat 子进程
   stopAllAgents()
+  try { flushAgentSessionsIndex() } catch (error) { console.error('[退出] 刷新会话索引失败:', error) }
   void stopAllTerminals()
   stopAllGenerations()
   // 清理更新器定时器
@@ -1067,6 +1069,7 @@ app.on('will-quit', (event) => {
     return
   }
   disposePersonalCodexComputerUse()
+  try { flushAgentSessionsIndex() } catch (error) { console.error('[退出] will-quit 刷新会话索引失败:', error) }
   cancelPersonalQuitWatchdog?.()
   cancelPersonalQuitWatchdog = undefined
   const startedAt = Date.now()

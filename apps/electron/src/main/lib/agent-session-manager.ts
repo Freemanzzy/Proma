@@ -12,6 +12,7 @@ import { readRegularFileSync as readFileSync, createRegularFileReadStream } from
 import { appendFileSync, existsSync, mkdirSync, unlinkSync, readdirSync, createWriteStream, statSync, type WriteStream } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { writeJsonFileAtomic, writeTextFileAtomic, readJsonFileSafe } from './safe-file'
+import { createPersonalCoalescedWriter } from './personal-session-index-writer'
 import { randomUUID } from 'node:crypto'
 import { rmSyncWithRetry, renameWithRetry } from './fs-retry'
 import { isAbsolute, join } from 'node:path'
@@ -274,16 +275,65 @@ function migrateRetiredClaudeRuntime(index: AgentSessionsIndex): boolean {
  * IPC 转发到 renderer，因此表现为“renderer 内无长任务但输入延迟尖尖”。
  * 用 mtime+size 校验缓存：既避免重复解析，也允许测试与外部直接改写索引文件后被正确感知。
  */
-let indexCache: { data: AgentSessionsIndex; mtimeMs: number; size: number } | null = null
+let indexCache: { data: AgentSessionsIndex; mtimeMs: number; size: number; path: string } | null = null
+let pendingDeferredIndex: {
+  path: string
+  data: AgentSessionsIndex
+  baseMtimeMs: number | null
+  baseSize: number | null
+} | null = null
+
+const SESSION_INDEX_WRITE_OPTIONS = { compact: true, backupMinIntervalMs: 5 * 60 * 1000 } as const
+
+function statIndexFile(indexPath: string): { mtimeMs: number; size: number } | null {
+  try {
+    const stat = statSync(indexPath)
+    return { mtimeMs: stat.mtimeMs, size: stat.size }
+  } catch {
+    return null
+  }
+}
+
+function isPendingIndexValidForDisk(pending: NonNullable<typeof pendingDeferredIndex>): boolean {
+  const current = statIndexFile(pending.path)
+  if (!current) return pending.baseMtimeMs === null && pending.baseSize === null
+  return pending.baseMtimeMs === current.mtimeMs && pending.baseSize === current.size
+}
+
+function persistIndexToDisk(indexPath: string, index: AgentSessionsIndex): void {
+  writeJsonFileAtomic(indexPath, index, false, SESSION_INDEX_WRITE_OPTIONS)
+  cacheIndex(index, indexPath)
+}
+
+const deferredIndexWriter = createPersonalCoalescedWriter({
+  debounceMs: 2_500,
+  maxWaitMs: 10_000,
+  onFlush: () => {
+    const pending = pendingDeferredIndex
+    if (!pending) return
+    // 若外部（或测试夹具）在延迟窗口内改写了磁盘索引文件，放弃覆盖，保留磁盘外部更新。
+    if (!isPendingIndexValidForDisk(pending)) {
+      pendingDeferredIndex = null
+      indexCache = null
+      return
+    }
+    persistIndexToDisk(pending.path, pending.data)
+    pendingDeferredIndex = null
+  },
+  onError: (error) => {
+    console.error('[Agent 会话] 延迟写入索引文件失败:', error)
+  },
+})
+
+/** 立即将内存中已合并的会话索引同步落盘（退出/测试/高危操作前调用）。 */
+export function flushAgentSessionsIndex(): void {
+  deferredIndexWriter.flushNow()
+}
 
 /** 按当前索引文件状态记录缓存；stat 失败时丢弃缓存而不是保留可疑数据。 */
-function cacheIndex(data: AgentSessionsIndex): void {
-  try {
-    const stat = statSync(getAgentSessionsIndexPath())
-    indexCache = { data, mtimeMs: stat.mtimeMs, size: stat.size }
-  } catch {
-    indexCache = null
-  }
+function cacheIndex(data: AgentSessionsIndex, indexPath = getAgentSessionsIndexPath()): void {
+  const stat = statIndexFile(indexPath)
+  indexCache = stat ? { data, mtimeMs: stat.mtimeMs, size: stat.size, path: indexPath } : null
   persistedSessionMetadataSnapshot = new Map(data.sessions.map((session) => [session.id, sessionMetadataProjection(session)]))
 }
 
@@ -293,15 +343,28 @@ function cacheIndex(data: AgentSessionsIndex): void {
 function readIndex(): AgentSessionsIndex {
   const indexPath = getAgentSessionsIndexPath()
 
-  if (indexCache) {
-    try {
-      const stat = statSync(indexPath)
-      if (indexCache.mtimeMs === stat.mtimeMs && indexCache.size === stat.size) {
-        return indexCache.data
-      }
-    } catch {
-      indexCache = null
+  // 若存在同路径待落盘脏数据，且磁盘文件自基线起未被外部改写，直接返回内存最新状态；
+  // 若测试或外部工具直接覆盖/删除了磁盘索引文件，立即感知并放弃旧延迟脏数据。
+  if (pendingDeferredIndex && pendingDeferredIndex.path === indexPath) {
+    if (isPendingIndexValidForDisk(pendingDeferredIndex)) {
+      return pendingDeferredIndex.data
     }
+    deferredIndexWriter.markClean()
+    pendingDeferredIndex = null
+    indexCache = null
+  } else if (pendingDeferredIndex && pendingDeferredIndex.path !== indexPath) {
+    deferredIndexWriter.markClean()
+    pendingDeferredIndex = null
+  }
+
+  if (indexCache && indexCache.path === indexPath) {
+    const stat = statIndexFile(indexPath)
+    if (stat && indexCache.mtimeMs === stat.mtimeMs && indexCache.size === stat.size) {
+      return indexCache.data
+    }
+    indexCache = null
+  } else if (indexCache && indexCache.path !== indexPath) {
+    indexCache = null
   }
 
   const data = readJsonFileSafe<AgentSessionsIndex>(indexPath)
@@ -340,8 +403,11 @@ function readIndex(): AgentSessionsIndex {
 
 /**
  * 写入会话索引文件
+ *
+ * @param defer 为 true 时将高频元数据变更合并后延迟落盘（最长 10s，退出前自动同步 flush），
+ *              事件发布与内存态保持即时一致，减少大索引全量重写的磁盘放大。
  */
-function writeIndex(index: AgentSessionsIndex): void {
+function writeIndex(index: AgentSessionsIndex, options?: { defer?: boolean }): void {
   const indexPath = getAgentSessionsIndexPath()
   const nextSnapshot = new Map(index.sessions.map((session) => [session.id, sessionMetadataProjection(session)]))
   const previousSnapshot = persistedSessionMetadataSnapshot ?? new Map<string, AgentSessionMetadataProjection>()
@@ -360,9 +426,32 @@ function writeIndex(index: AgentSessionsIndex): void {
     }
   }
 
+  if (options?.defer) {
+    const baseStat =
+      pendingDeferredIndex && pendingDeferredIndex.path === indexPath
+        ? { mtimeMs: pendingDeferredIndex.baseMtimeMs, size: pendingDeferredIndex.baseSize }
+        : indexCache && indexCache.path === indexPath
+          ? { mtimeMs: indexCache.mtimeMs, size: indexCache.size }
+          : (() => {
+              const s = statIndexFile(indexPath)
+              return s ? { mtimeMs: s.mtimeMs, size: s.size } : { mtimeMs: null, size: null }
+            })()
+    pendingDeferredIndex = {
+      path: indexPath,
+      data: index,
+      baseMtimeMs: baseStat.mtimeMs,
+      baseSize: baseStat.size,
+    }
+    persistedSessionMetadataSnapshot = nextSnapshot
+    deferredIndexWriter.schedule()
+    for (const change of changes) publishSessionMetadataChange(change.action, change.session, change.previousWorkspaceId, change.clearedFields)
+    return
+  }
+
   try {
-    writeJsonFileAtomic(indexPath, index)
-    cacheIndex(index)
+    deferredIndexWriter.markClean()
+    pendingDeferredIndex = null
+    persistIndexToDisk(indexPath, index)
     for (const change of changes) publishSessionMetadataChange(change.action, change.session, change.previousWorkspaceId, change.clearedFields)
   } catch (error) {
     console.error('[Agent 会话] 写入索引文件失败:', error)
@@ -589,7 +678,7 @@ export function appendAgentMessage(id: string, message: AgentMessage): void {
       const session = index.sessions[idx]!
       session.updatedAt = Date.now()
       if (session.archived) session.archived = false
-      writeIndex(index)
+      writeIndex(index, { defer: true })
     }
   } catch (error) {
     console.error(`[Agent 会话] 追加消息失败 (${id}):`, error)
@@ -778,7 +867,9 @@ export function updateAgentSessionMeta(
   }
 
   index.sessions[idx] = updated
-  writeIndex(index)
+  // 涉及工作区/隔离边界或归属关系变更时立即同步落盘，其余高频元数据（如 piEntryBindings/updatedAt/sdkSessionId）合并延迟写入。
+  const requiresImmediatePersist = 'workspaceId' in updates || 'confinedOrigin' in updates
+  writeIndex(index, { defer: !requiresImmediatePersist })
 
   console.log(`[Agent 会话] 已更新会话: ${updated.title} (${updated.id})`)
   return updated
