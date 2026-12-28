@@ -3498,4 +3498,19 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 - 安装版 marker、签名、启动标记与 Web Remote 监听正常；本次启动后 `[FATAL]`/`[ERROR]` 均为 0。LaunchAgent 扫描只报告常驻作业，没有暂停/恢复动作。
 - 待用户手动验收会话切换、紧凑 JSON 落盘与长时间写入量变化。
 
+## 2026-12-28: `piEntryBindings` 单会话外置存储与桌面列表 IPC 瘦身
+
+- **背景与实测诊断**：在 `40692d15` 落地紧凑 JSON + APFS CoW `.bak` 节流 + 合并写盘后，`~/.proma/agent-sessions.json` 仍达 7.88 MB（2,776 条会话），其中 `piEntryBindings` 单字段占 4.93 MB（62.6%，98,970 条映射）且每轮 Pi 回复都会高频更新，`delegationGoal` 占 1.44 MB（18.2%）；同时桌面端 `LIST_SESSIONS` / `LIST_ACTIVE_SESSIONS` / `LIST_ARCHIVED_SESSIONS` 未像 Web Remote 一样剥离这些仅主进程使用的重字段，导致渲染进程每次刷新列表都克隆整包大对象。在用户明确决定长期使用 Proma 个人版不再回切官方版的前提下，实施冷热分离与 IPC 瘦身。
+- **改动摘要**（核心收口到独立个人版模块）：
+  - 新增 `apps/electron/src/main/lib/personal-pi-bindings-store.ts` 及单测 `personal-pi-bindings-store.test.ts`：单会话 sidecar `~/.proma/agent-sessions/<sessionId>.pi-bindings.json`（紧凑原子 JSON、路径安全校验），提供读写/合并/删除、启动首次读取一次性迁移（`migrateInlinePiBindingsToSidecar`）以及渲染层瘦身投影（`slimSessionMetaForRenderer` / `slimSessionListForRenderer`）。
+  - `agent-session-manager.ts`：启动 `readIndex()` 时自动迁出存量内联 `piEntryBindings` 到单会话 sidecar；新增 `getAgentSessionPiEntryBindings()` 与 `mergeAgentSessionPiEntryBindings()`；`updateAgentSessionMeta` 仅改 `piEntryBindings` 时直接写单会话 sidecar 不触碰 `agent-sessions.json`；删除会话与工作区迁移（索引落盘成功后）同步清理 sidecar。
+  - `agent-orchestrator.ts`：`onPiEntryBindings` 改为调用 `mergeAgentSessionPiEntryBindings()`，常规 Pi 对话不再触发总索引重写；`personal-workspace-reorg.ts` 同步清理迁移会话的 sidecar；`web-remote-ipc.ts` 改用 `getAgentSessionPiEntryBindings()`。
+  - 桌面端列表 IPC 与按需查询：`apps/electron/src/main/ipc.ts` 在 `LIST_SESSIONS` / `LIST_ACTIVE_SESSIONS` / `LIST_ARCHIVED_SESSIONS` / `FORK_SESSION` 返回前剥离 `piEntryBindings` / `delegationGoal` / `piSessionFile`；新增 `AGENT_IPC_CHANNELS.HAS_PI_ENTRY_BINDING`（`agent:has-pi-entry-binding`，返回布尔值，`channel-policy.ts` 显式分级 `denied`），`preload/index.ts` 暴露 `hasAgentSessionPiEntryBinding`，`AgentHistorySelectionLayer.tsx` 点击探索分支时按需查询。
+- **真实数据影子验证、测试与 Codex 独立审查**：
+  - 使用本机真实 `agent-sessions.json` 副本在 `/tmp` 影子实测：迁移 1,331 条会话（1,322 份非空 sidecar，**98,970 条映射 100% 精确一致**）仅耗时 **201ms**；索引体积从 **8.27 MB → 3.30 MB（-60.1%）**，传给桌面渲染进程的列表体积从 **8.27 MB → 1.62 MB（-80.5%）**。
+  - 全仓 `bun run typecheck` **6/6 全绿**；全量 `bun test` **1811 pass / 0 fail**（206 files）；Electron 四端构建全部通过。
+  - Codex 独立审查（CLI `0.180.0-alpha.5.1`，`--base personal --rules docs/personal/review-rules.md`，报告 `code-review-sidecar/20261228-181715-base-personal.md`）：发现 **1 条 P2 / 0 条 P0**——`moveSessionToWorkspace` 在 `writeIndex(index)` 之前删除 sidecar，若索引写盘失败会丢失原会话映射。**采纳**：调整为 `writeIndex(index)` 成功后再调用 `deletePersonalPiBindings(current.id)`。
+  - 同步更新 `PERSONAL.md` 与 `docs/personal/changelog.md`；未改应用版本号（保持 `0.19.58`）。
+
+
 

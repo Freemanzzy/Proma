@@ -1108,9 +1108,9 @@ export function moveSessionToWorkspace(sessionId: string, targetWorkspaceId: str
       updatedAt: now,
     }
     delete updated.piEntryBindings
-    deletePersonalPiBindings(current.id)
     index.sessions[i] = updated
     writeIndex(index)
+    deletePersonalPiBindings(current.id)
     movedCount++
     if (current.id === sessionId) {
       updatedRoot = updated
