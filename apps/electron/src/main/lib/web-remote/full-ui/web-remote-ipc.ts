@@ -144,8 +144,8 @@ export function installWebRemoteIpcCapture(ipcMain: IpcMainCaptureTarget, config
     bridge.registerInvoke('web-remote:get-session-entry-bindings', async (_event, input) => {
       const request = input as { sessionId?: unknown } | undefined
       if (!request || typeof request.sessionId !== 'string' || !request.sessionId) throw new Error('会话参数无效')
-      const { getAgentSessionMeta } = await import('../../agent-session-manager')
-      const bindings = getAgentSessionMeta(request.sessionId)?.piEntryBindings
+      const { getAgentSessionPiEntryBindings } = await import('../../agent-session-manager')
+      const bindings = getAgentSessionPiEntryBindings(request.sessionId)
       return bindings && typeof bindings === 'object'
         ? Object.fromEntries(Object.keys(bindings).map((messageId) => [messageId, true]))
         : {}

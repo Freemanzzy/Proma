@@ -13,6 +13,13 @@ import { appendFileSync, existsSync, mkdirSync, unlinkSync, readdirSync, createW
 import { createInterface } from 'node:readline'
 import { writeJsonFileAtomic, writeTextFileAtomic, readJsonFileSafe } from './safe-file'
 import { createPersonalCoalescedWriter } from './personal-session-index-writer'
+import {
+  deletePersonalPiBindings,
+  mergePersonalPiBindings,
+  migrateInlinePiBindingsToSidecar,
+  readPersonalPiBindings,
+  writePersonalPiBindings,
+} from './personal-pi-bindings-store'
 import { randomUUID } from 'node:crypto'
 import { rmSyncWithRetry, renameWithRetry } from './fs-retry'
 import { isAbsolute, join } from 'node:path'
@@ -375,7 +382,8 @@ function readIndex(): AgentSessionsIndex {
     const permissionModeMigrated = migrateLegacyPermissionMode(data)
     const thinkingDefaultMigrated = migrateLegacyOpenAIThinkingDefault(data)
     const retiredClaudeRuntimeMigrated = migrateRetiredClaudeRuntime(data)
-    if (permissionModeMigrated || thinkingDefaultMigrated || retiredClaudeRuntimeMigrated || data.version < INDEX_VERSION) {
+    const piBindingsMigrated = migrateInlinePiBindingsToSidecar(data.sessions)
+    if (permissionModeMigrated || thinkingDefaultMigrated || retiredClaudeRuntimeMigrated || piBindingsMigrated > 0 || data.version < INDEX_VERSION) {
       data.version = INDEX_VERSION
       // writeIndex 会按写入后的文件状态刷新缓存。
       writeIndex(data)
@@ -387,6 +395,9 @@ function readIndex(): AgentSessionsIndex {
       }
       if (retiredClaudeRuntimeMigrated) {
         console.log('[Agent 会话] 已将历史 Claude 会话迁移为 Pi transcript-only 会话')
+      }
+      if (piBindingsMigrated > 0) {
+        console.log(`[Agent 会话] 已将 ${piBindingsMigrated} 个会话的 Pi entry bindings 迁出至单会话 sidecar 文件`)
       }
     } else {
       cacheIndex(data)
@@ -508,12 +519,38 @@ export function countArchivedAgentSessions(): number {
 }
 
 /**
+ * 读取单个会话的 Pi entry bindings（优先从单会话 sidecar 读取，兼容旧内联字段）。
+ */
+export function getAgentSessionPiEntryBindings(id: string): Record<string, string> | undefined {
+  const index = readIndex()
+  const session = index.sessions.find((s) => s.id === id)
+  if (!session) return undefined
+  return readPersonalPiBindings(id) ?? session.piEntryBindings
+}
+
+/**
+ * 增量合并单个会话的 Pi entry bindings 到单会话 sidecar 文件（不重写全局 agent-sessions.json）。
+ */
+export function mergeAgentSessionPiEntryBindings(
+  id: string,
+  incoming: Record<string, string>,
+): Record<string, string> | undefined {
+  const index = readIndex()
+  const session = index.sessions.find((s) => s.id === id)
+  if (!session) return undefined
+  return mergePersonalPiBindings(id, incoming, session.piEntryBindings)
+}
+
+/**
  * 获取单个会话的元数据
  */
 export function getAgentSessionMeta(id: string): AgentSessionMeta | undefined {
   const index = readIndex()
   const session = index.sessions.find((s) => s.id === id)
-  return session ? effectiveConfinedOrigin(index, session) : undefined
+  if (!session) return undefined
+  const resolved = effectiveConfinedOrigin(index, session)
+  const bindings = readPersonalPiBindings(id)
+  return bindings ? { ...resolved, piEntryBindings: bindings } : resolved
 }
 
 /** 缺少标记的存量会话必须保持升级前的私有 workbench cwd。 */
@@ -846,18 +883,32 @@ export function updateAgentSessionMeta(
   }
 
   const existing = index.sessions[idx]!
-  const updateKeys = Object.keys(updates)
+  const hasPiBindingsUpdate = Object.prototype.hasOwnProperty.call(updates, 'piEntryBindings')
+  const { piEntryBindings: incomingPiBindings, ...indexUpdates } = updates
+  const persistedPiBindings = hasPiBindingsUpdate
+    ? writePersonalPiBindings(id, incomingPiBindings)
+    : readPersonalPiBindings(id)
+
+  const indexUpdateKeys = Object.keys(indexUpdates)
+  // 若仅更新 piEntryBindings，已独立写入单会话 sidecar，无需重写全局 agent-sessions.json。
+  if (hasPiBindingsUpdate && indexUpdateKeys.length === 0) {
+    const resolved = effectiveConfinedOrigin(index, existing)
+    return persistedPiBindings ? { ...resolved, piEntryBindings: persistedPiBindings } : resolved
+  }
+
+  const updateKeys = indexUpdateKeys
   // 星标只是侧栏的视觉标记，不应改变会话的新鲜度或归档状态。
-  const isStarredOnly = updateKeys.every((key) => key === 'starred')
+  const isStarredOnly = updateKeys.length > 0 && updateKeys.every((key) => key === 'starred')
   // 非手动归档操作时，若会话已归档则自动恢复为活跃（仅更新 stoppedByUser 或 starred 不触发解归档）
-  const isStoppedByUserOnly = updateKeys.every((key) => key === 'stoppedByUser')
-  const autoUnarchive = existing.archived && !('archived' in updates) && !isStoppedByUserOnly && !isStarredOnly
+  const isStoppedByUserOnly = updateKeys.length > 0 && updateKeys.every((key) => key === 'stoppedByUser')
+  const autoUnarchive = existing.archived && !('archived' in indexUpdates) && !isStoppedByUserOnly && !isStarredOnly
   const updated: AgentSessionMeta = {
     ...existing,
-    ...updates,
+    ...indexUpdates,
     ...(autoUnarchive ? { archived: false } : {}),
     updatedAt: isStarredOnly ? existing.updatedAt : Date.now(),
   }
+  delete updated.piEntryBindings
 
   if (updated.parentSessionId) {
     const parent = index.sessions.find(s => s.id === updated.parentSessionId)
@@ -867,12 +918,12 @@ export function updateAgentSessionMeta(
   }
 
   index.sessions[idx] = updated
-  // 涉及工作区/隔离边界或归属关系变更时立即同步落盘，其余高频元数据（如 piEntryBindings/updatedAt/sdkSessionId）合并延迟写入。
-  const requiresImmediatePersist = 'workspaceId' in updates || 'confinedOrigin' in updates
+  // 涉及工作区/隔离边界或归属关系变更时立即同步落盘，其余高频元数据合并延迟写入。
+  const requiresImmediatePersist = 'workspaceId' in indexUpdates || 'confinedOrigin' in indexUpdates
   writeIndex(index, { defer: !requiresImmediatePersist })
 
   console.log(`[Agent 会话] 已更新会话: ${updated.title} (${updated.id})`)
-  return updated
+  return persistedPiBindings ? { ...updated, piEntryBindings: persistedPiBindings } : updated
 }
 
 /** Revoke before any ordinary context can be read or appended. */
@@ -911,7 +962,7 @@ export function deleteAgentSession(id: string): void {
   const removed = index.sessions.splice(idx, 1)[0]!
   writeIndex(index)
 
-  // 删除消息文件
+  // 删除消息文件及单会话 Pi bindings sidecar
   const filePath = getAgentSessionMessagesPath(id)
   if (existsSync(filePath)) {
     try {
@@ -920,6 +971,7 @@ export function deleteAgentSession(id: string): void {
       console.warn(`[Agent 会话] 删除消息文件失败 (${id}):`, error)
     }
   }
+  deletePersonalPiBindings(id)
 
   // 清理 session 工作目录
   if (removed.workspaceId) {
@@ -1051,13 +1103,14 @@ export function moveSessionToWorkspace(sessionId: string, targetWorkspaceId: str
       // Pi artifact 与 entry bindings 都以原 cwd 为根；跨工作区复用会造成错误 resume/fork/rewind。
       sdkSessionId: undefined,
       piSessionFile: undefined,
-      piEntryBindings: undefined,
       // 已切换到另一项目，不能沿用旧项目授权下选择的 worktree。
       activeWorktree: undefined,
       updatedAt: now,
     }
+    delete updated.piEntryBindings
     index.sessions[i] = updated
     writeIndex(index)
+    deletePersonalPiBindings(current.id)
     movedCount++
     if (current.id === sessionId) {
       updatedRoot = updated

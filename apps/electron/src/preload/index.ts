@@ -610,6 +610,8 @@ export interface ElectronAPI {
 
   /** 获取 Agent 会话 SDKMessage（Phase 4 新格式） */
   getAgentSessionPersonalUsage: (id: string) => Promise<import('@proma/shared').PersonalSessionUsageSummary>
+  /** 按需检查指定会话的某条 assistant 消息是否存在可用 Pi 分叉节点（不拉取全量 bindings）。 */
+  hasAgentSessionPiEntryBinding: (sessionId: string, messageId: string) => Promise<boolean>
   getAgentSessionSDKMessages: (id: string) => Promise<SDKMessage[]>
   /** 桌面端按完整轮次加载消息历史窗口。 */
   getAgentSessionSDKMessagesWindow: (id: string, options?: { endIndex?: number; startIndex?: number; budgetBytes?: number }) => Promise<AgentSessionSDKMessagesWindow>
@@ -1927,6 +1929,9 @@ const electronAPI = {
   },
 
   getAgentSessionPersonalUsage: (id: string) => ipcRenderer.invoke(AGENT_IPC_CHANNELS.GET_PERSONAL_SESSION_USAGE, id),
+
+  hasAgentSessionPiEntryBinding: (sessionId: string, messageId: string) =>
+    ipcRenderer.invoke(AGENT_IPC_CHANNELS.HAS_PI_ENTRY_BINDING, sessionId, messageId),
 
   getAgentSessionSDKMessages: (id: string) => {
     return ipcRenderer.invoke(AGENT_IPC_CHANNELS.GET_SDK_MESSAGES, id)

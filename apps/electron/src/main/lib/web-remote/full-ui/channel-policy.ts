@@ -118,6 +118,7 @@ export const WEB_REMOTE_CHANNEL_POLICY: Readonly<Record<string, WebRemoteChannel
   "agent:get-queued-messages": { level: "read", scope: "session", rationale: "只读结果或状态事件；列表和设置结果在返回前按允许范围/敏感字段过滤。" },
   "agent:get-queued-messages-batch": { level: "read", scope: "none", rationale: "批量读取的每个 sessionId 单独校验远程工作区范围，仅返回已授权会话的队列快照；最多 200 个。" },
   "agent:get-personal-session-usage": { level: "session", scope: "session", rationale: "只返回指定允许会话的 token/cache 聚合统计，不含消息正文或路径。" },
+  "agent:has-pi-entry-binding": { level: "denied", scope: "none", rationale: "桌面端按需检查单条消息是否可 Pi 分叉的只读布尔接口；手机端继续使用既有 web-remote:get-session-entry-bindings。" },
   "agent:get-sdk-messages": { level: "read", scope: "session", rationale: "只读结果或状态事件；列表和设置结果在返回前按允许范围/敏感字段过滤。" },
   "agent:get-sdk-messages-window": { level: "denied", scope: "none", rationale: "桌面端历史窗口接口；手机继续使用既有全历史窗口 shim，不开放新通道。" },
   "agent:log-history-load-timing": { level: "denied", scope: "none", rationale: "桌面端匿名性能计时遥测，不向 Web Remote renderer 开放。" },
