@@ -3489,6 +3489,15 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
   - Codex 独立审查（CLI `0.180.0-alpha.5.1`，`--base personal --rules docs/personal/review-rules.md`，报告 `code-review-task2/20261228-163246-base-personal.md`）：发现 **1 条 P2 / 0 条 P0**——备份临时文件名 `${destPath}.tmp.${process.pid}` 可预测，目录并发篡改时可能跟随预置符号链接。**采纳**：改为 `randomBytes(12)` 不可预测独占临时名 + `COPYFILE_EXCL`（克隆与回退路径均独占创建），并补齐符号链接陷阱回归测试。
   - 同步更新 `PERSONAL.md` 与 `docs/personal/changelog.md`；未改应用版本号（保持 `0.19.58`）。
 
+## 2026-12-28: 安装 36bf9c19（Pi entry bindings 单会话 sidecar）
+
+- 结果单：`handoff/install-result-2026-12-28-2.md`。安装前 `personal` HEAD、`origin/personal` 与包 marker 一致；严格签名验证通过，Authority 为 `Proma Personal Code Signing`，包内无 `app-update.yml`。
+- 打包测试 1811 pass / 0 fail / 0 error；`app.asar` 含 sidecar 迁移、按需查询实现与 Web Remote deny 分级。
+- 用户确认无阻塞会话/写入并同意退出后安装。使用 APFS CoW 备份与 `--full-verify`；266,705 个全量校验条目缺失/多余/不匹配均为 0，`BACKUP VERIFY PASS`。
+- 安装前后与备份快照一致（sessions 2776、channels 7、automations 54，errors 0）；安装脚本退出码 0，15 秒健康观察通过。
+- 首次迁移后索引为 3,296,763 字节，生成 1,322 个 `*.pi-bindings.json`，索引内联 `piEntryBindings` 数为 0。正式版签名、marker、启动标记和 Web Remote 监听正常，本次启动后 `[FATAL]`/`[ERROR]` 均为 0。
+- 待用户手动验收历史节点分叉、Pi 对话和紧凑索引落盘。
+
 ## 2026-12-28: 安装 40692d15（渲染诊断与会话索引写盘优化）
 
 - 结果单：`handoff/install-result-2026-12-28.md`。安装前 `personal` HEAD、`origin/personal` 与包 marker 一致；严格签名验证通过，Authority 为 `Proma Personal Code Signing`，包内无 `app-update.yml`。
