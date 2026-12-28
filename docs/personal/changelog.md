@@ -3463,3 +3463,17 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
   - `python3 scripts/personal/test-personal-scripts.py` 全部通过；真实 `~/.proma` 上 `--core-only` 自检 `0.65s` PASS，`prune-proma-storage.sh` 预览 0 项待清理。
   - 4 轮 Codex 独立代码审查（CLI `0.180.0-alpha.5.1`）：前 3 轮逐条采纳修复超额备份改为移入废纸篓（P0）、`prune` 剪除 `attachments/`/`plan/` 子树（P1）、`prune` 备份与干净 Git `wt-*` 统一移入废纸篓且跳过非 Git `wt-*` 整棵子树（P0/P1/P2）、校验缓存目录自身 mtime（P2）及补齐 `channels/`/`automations/`/`bridges/`/`GLOBAL_AGENTS.md` 到 `--core-only` 白名单（P2）；复跑全套脚本测试通过。
   - 同步完成本机与外置硬盘全套清理（经用户授权）：MacBook 释放 **142 GiB**（可用空间 `59 GiB -> 201 GiB`，`~/.proma` 从 `43 GB / 950,622 entries` 降至 `24 GB / 267,775 entries`），外置硬盘释放 **~900 GiB**（可用空间 `260 GiB -> 1.2 TiB`，使用率 `87% -> 38%`）。
+
+## 2026-12-28: 渲染进程错误诊断落盘与顶层 ErrorBoundary 防白屏
+
+- **背景与核查结论**：针对 2026-12-28 16:04 切回 Proma 时出现内容区全白（红绿灯可见）的事件，交叉核查 `main.log`、macOS Unified Log 与系统 `DiagnosticReports` 确认主进程/GPU/Renderer 进程均未崩溃（无 `render-process-gone` / `child-process-gone` / crash dump），但暴露出两处结构性缺口：① 渲染进程异常零落盘（未监听 `console-message` / `unresponsive` / `window.onerror` / `unhandledrejection`，`TabErrorBoundary` 也只写控制台）；② `main.tsx` 根节点与 `AppShell` 侧栏/右栏缺少 React `ErrorBoundary`，`TabContent` 之外任一渲染异常会直接卸载 `#root` 导致整窗纯白。
+- **改动摘要**（核心逻辑放独立个人版模块，最小化上游接入）：
+  - 新增 `apps/electron/src/types/personal-renderer-diagnostics.ts`、`apps/electron/src/main/lib/personal-renderer-diagnostics.ts`、`apps/electron/src/renderer/lib/personal-renderer-diagnostics.ts`、`apps/electron/src/renderer/components/personal/PersonalErrorBoundary.tsx` 及对应 3 份单测。
+  - 主进程 `apps/electron/src/main/index.ts`（+2 行）挂载 `attachPersonalRendererDiagnostics(mainWindow)`，监听 Electron 43 `console-message` error 级消息与窗口 `unresponsive`/`responsive` 时长并脱敏写入 `main.log`（跳过内部诊断前缀防重复）。
+  - `apps/electron/src/main/ipc.ts`（+2 行）与 `apps/electron/src/preload/index.ts`（+6 行）接入桌面专用通道 `personal-renderer-diagnostics:report-error`，校验解析后的 URL 协议/源（仅 `file:` 本机与 `http://127.0.0.1:5173`），并在 `channel-policy.ts` 中显式登记为 `denied`。
+  - `apps/electron/src/renderer/main.tsx` 安装全局 `error` / `unhandledrejection` 去重上报并用 `PersonalAppErrorBoundary` 包裹主窗口根渲染树；`AppShell.tsx` 用 `PersonalPanelErrorBoundary` 隔离 `LeftSidebar` 与 `RightSidePanel`（右栏按 `currentSessionId` 自动重置）；`TabErrorBoundary.tsx` 同步上报脱敏摘要与组件名链路。
+- **验证与 Codex 独立审查**：
+  - 定向单测 + `full-ui-security.test.ts` **62 pass / 0 fail**，全量 `bun test` **1799 pass / 0 fail**（204 files），全仓 `bun run typecheck` **6/6 通过**，`build:main` / `build:preload` / `build:renderer` / `build:web-preload` 全部通过。
+  - Codex 独立审查（CLI `0.180.0-alpha.5.1`，`--base personal --rules docs/personal/review-rules.md`，报告 `code-review-task1/20261228-162345-base-personal.md`）：发现 **1 条 P2 / 0 条 P0**——`isTrustedDesktopRendererUrl` 用字符串前缀判断 `http://127.0.0.1:5173` 可能被 `http://127.0.0.1:5173.attacker.example/` 绕过。**采纳**：改为 `new URL(url)` 精确匹配 `parsed.origin === 'http://127.0.0.1:5173'` 与本机 `file:` 协议并补齐回归单测。
+  - 同步更新 `PERSONAL.md` 与 `docs/personal/changelog.md`；不修改 `apps/electron/package.json` 版本号（保持 `0.19.58`）。
+

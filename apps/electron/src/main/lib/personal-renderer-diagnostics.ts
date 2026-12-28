@@ -21,7 +21,14 @@ const INTERNAL_CONSOLE_SKIP_PREFIXES = [
 ]
 
 export function isTrustedDesktopRendererUrl(url: string): boolean {
-  return url.startsWith('file:') || url.startsWith('http://127.0.0.1:5173')
+  if (!url) return false
+  try {
+    const parsed = new URL(url)
+    if (parsed.protocol === 'file:') return parsed.host === '' || parsed.host === 'localhost'
+    return parsed.origin === 'http://127.0.0.1:5173'
+  } catch {
+    return false
+  }
 }
 
 export function extractSafeSourceTag(sourceId?: string, lineNumber?: number): string {

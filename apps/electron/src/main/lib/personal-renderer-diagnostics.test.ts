@@ -16,6 +16,8 @@ describe('personal-renderer-diagnostics (main)', () => {
   test('only trusts desktop file: and local dev vite URLs', () => {
     expect(isTrustedDesktopRendererUrl('file:///Applications/Proma.app/Contents/Resources/app.asar/dist/renderer/index.html')).toBe(true)
     expect(isTrustedDesktopRendererUrl('http://127.0.0.1:5173/')).toBe(true)
+    expect(isTrustedDesktopRendererUrl('http://127.0.0.1:5173.attacker.example/')).toBe(false)
+    expect(isTrustedDesktopRendererUrl('file://evil.example/index.html')).toBe(false)
     expect(isTrustedDesktopRendererUrl('https://remote.example/app/')).toBe(false)
     expect(isTrustedDesktopRendererUrl('http://127.0.0.1:17888/app/')).toBe(false)
     expect(isTrustedDesktopRendererUrl('')).toBe(false)
