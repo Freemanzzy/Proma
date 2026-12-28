@@ -6,32 +6,24 @@
  * - 读取：主文件 → .tmp 残留 → .bak 回退，多层容错
  */
 
-import { closeSync, copyFileSync, existsSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { basename, dirname, join } from 'node:path'
+import { writePersonalJsonFileAtomic, type PersonalSafeFileWriteOptions } from './personal-safe-file-write'
+
+export type { PersonalSafeFileWriteOptions }
 
 /**
  * 原子写入 JSON 文件：write-to-temp → rename
- * 写入前自动保留 .bak 备份
+ * 写入前自动保留 .bak 备份（macOS APFS 上优先使用零写入 CoW clone）
  */
-export function writeJsonFileAtomic(filePath: string, data: object, skipBackup = false): void {
-  const tmpPath = filePath + '.tmp'
-  const bakPath = filePath + '.bak'
-
-  // 备份当前文件（如果存在且可读）
-  if (!skipBackup && existsSync(filePath)) {
-    try {
-      copyFileSync(filePath, bakPath)
-    } catch {
-      // 备份失败不阻塞写入
-    }
-  }
-
-  // 写入临时文件
-  writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf-8')
-
-  // 原子重命名（POSIX rename 是原子操作）
-  renameSync(tmpPath, filePath)
+export function writeJsonFileAtomic(
+  filePath: string,
+  data: object,
+  skipBackup = false,
+  options?: PersonalSafeFileWriteOptions,
+): void {
+  writePersonalJsonFileAtomic(filePath, data, skipBackup, options)
 }
 
 /**
