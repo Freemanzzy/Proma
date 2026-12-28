@@ -1,4 +1,6 @@
+import { randomBytes } from 'node:crypto'
 import { constants as fsConstants, copyFileSync, existsSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 
 export interface PersonalSafeFileWriteOptions {
   /** Compact JSON (`JSON.stringify(data)`) instead of 2-space pretty printing. */
@@ -14,18 +16,25 @@ export interface PersonalSafeFileWriteOptions {
 
 const lastBackupRefreshAt = new Map<string, number>()
 
+function randomSiblingTempPath(destPath: string): string {
+  const parent = dirname(destPath)
+  const stem = basename(destPath)
+  return join(parent, `.${stem}.proma-${randomBytes(12).toString('hex')}.tmp`)
+}
+
 /**
  * Copy `srcPath` to `destPath` atomically, preferring APFS/CoW clone (`COPYFILE_FICLONE`)
- * via a fresh sibling temp path + `renameSync` so existing `.bak` files are replaced
- * without physical data duplication on APFS and never left half-written.
+ * into an unpredictable exclusive sibling temp path (`COPYFILE_EXCL`) + `renameSync` so
+ * existing `.bak` files are replaced without physical data duplication on APFS, never left
+ * half-written, and never follow pre-created symlinks.
  *
- * Falls back to a normal copy when the filesystem/platform does not support cloning.
+ * Falls back to an exclusive regular copy (`COPYFILE_EXCL`) when the filesystem/platform
+ * does not support cloning.
  */
 export function cloneOrCopyFileAtomic(srcPath: string, destPath: string): void {
-  const cloneTmpPath = `${destPath}.tmp.${process.pid}`
+  const cloneTmpPath = randomSiblingTempPath(destPath)
   try {
-    rmSync(cloneTmpPath, { force: true })
-    copyFileSync(srcPath, cloneTmpPath, fsConstants.COPYFILE_FICLONE)
+    copyFileSync(srcPath, cloneTmpPath, fsConstants.COPYFILE_FICLONE | fsConstants.COPYFILE_EXCL)
     renameSync(cloneTmpPath, destPath)
     return
   } catch {
@@ -36,14 +45,15 @@ export function cloneOrCopyFileAtomic(srcPath: string, destPath: string): void {
     }
   }
 
-  copyFileSync(srcPath, cloneTmpPath)
+  const copyTmpPath = randomSiblingTempPath(destPath)
   try {
-    renameSync(cloneTmpPath, destPath)
+    copyFileSync(srcPath, copyTmpPath, fsConstants.COPYFILE_EXCL)
+    renameSync(copyTmpPath, destPath)
   } catch (error) {
     try {
-      rmSync(cloneTmpPath, { force: true })
+      rmSync(copyTmpPath, { force: true })
     } catch {
-      // Ignore cleanup failure after rename error.
+      // Ignore cleanup failure after copy/rename error.
     }
     throw error
   }

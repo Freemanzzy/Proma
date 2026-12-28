@@ -3477,3 +3477,16 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
   - Codex 独立审查（CLI `0.180.0-alpha.5.1`，`--base personal --rules docs/personal/review-rules.md`，报告 `code-review-task1/20261228-162345-base-personal.md`）：发现 **1 条 P2 / 0 条 P0**——`isTrustedDesktopRendererUrl` 用字符串前缀判断 `http://127.0.0.1:5173` 可能被 `http://127.0.0.1:5173.attacker.example/` 绕过。**采纳**：改为 `new URL(url)` 精确匹配 `parsed.origin === 'http://127.0.0.1:5173'` 与本机 `file:` 协议并补齐回归单测。
   - 同步更新 `PERSONAL.md` 与 `docs/personal/changelog.md`；不修改 `apps/electron/package.json` 版本号（保持 `0.19.58`）。
 
+## 2026-12-28: 会话索引写盘放大治理（APFS CoW 备份 + 合并写盘 + 紧凑 JSON）
+
+- **问题证据（系统 `DiagnosticReports` 实证）**：排查白屏时从 `/Library/Logs/DiagnosticReports/Proma_2026-12-28-153445_Jos-Macbook-Pro.diag` 发现主进程在 22.1 小时内发生 34.36 GB 磁盘写入（均速 431.62 KB/s），其中 99.5% 采样栈（1,081 / 1,086）集中在 `writeJsonFileAtomic` 的 `copyFileSync`（57.9%）与 `writeFileSync`（41.6%）。根因是 `~/.proma/agent-sessions.json` 在 2,772 条会话下已达 ~9.2 MB，而每条消息追加与高频 `updateAgentSessionMeta` 都同步执行「全量物理拷贝 `.bak` + 全量 `JSON.stringify(data, null, 2)` 重写」。
+- **改动摘要**（保持 `~/.proma/agent-sessions.json` 上游数据格式 100% 兼容）：
+  - 新增 `apps/electron/src/main/lib/personal-safe-file-write.ts`、`apps/electron/src/main/lib/personal-session-index-writer.ts` 与单测 `personal-safe-file-write.test.ts`。
+  - `safe-file.ts` 委托 `writePersonalJsonFileAtomic`：`.bak` 备份使用随机独占临时路径（`COPYFILE_FICLONE | COPYFILE_EXCL` 优先 APFS 零物理写入克隆，跨卷或不支持时回退 `COPYFILE_EXCL` 常规拷贝）再原子 `renameSync`，并向后兼容新增可选参数 `{ compact, backupMinIntervalMs }`（小配置文件仍保持默认缩进和每次备份）。
+  - `agent-session-manager.ts`：会话索引启用紧凑 JSON 序列化（同数据体积立减 ~15.6%）、5 分钟 `.bak` 刷新节流，以及对高频元数据更新（`appendAgentMessage` 与非工作区/非隔离边界的 `updateAgentSessionMeta`）采用 2.5s 防抖 / 10s 最长等待合并写盘；创建、删除、迁移、`workspaceId`/`confinedOrigin` 变更与 schema 迁移维持即时同步写盘；以磁盘 `mtimeMs + size` 基线感知外部/测试直接改写；导出 `flushAgentSessionsIndex()` 并在 `apps/electron/src/main/index.ts` 的 `before-quit` 与 `will-quit` 强制同步落盘。
+- **验证与 Codex 独立审查**：
+  - 定向 2 文件 **44 pass / 0 fail**，全量 `bun test` **1807 pass / 0 fail**（205 files），全仓 `bun run typecheck` **6/6 通过**，Electron 四端构建全部通过。
+  - Codex 独立审查（CLI `0.180.0-alpha.5.1`，`--base personal --rules docs/personal/review-rules.md`，报告 `code-review-task2/20261228-163246-base-personal.md`）：发现 **1 条 P2 / 0 条 P0**——备份临时文件名 `${destPath}.tmp.${process.pid}` 可预测，目录并发篡改时可能跟随预置符号链接。**采纳**：改为 `randomBytes(12)` 不可预测独占临时名 + `COPYFILE_EXCL`（克隆与回退路径均独占创建），并补齐符号链接陷阱回归测试。
+  - 同步更新 `PERSONAL.md` 与 `docs/personal/changelog.md`；未改应用版本号（保持 `0.19.58`）。
+
+

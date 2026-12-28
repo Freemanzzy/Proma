@@ -41,6 +41,23 @@ describe('personal-safe-file-write', () => {
     expect(statSync(src).ino).not.toBe(statSync(bak).ino)
   })
 
+  test('cloneOrCopyFileAtomic uses unpredictable exclusive temp names and ignores predictable symlink traps', () => {
+    const { readdirSync, symlinkSync } = require('node:fs') as typeof import('node:fs')
+    const dir = makeTempDir()
+    const src = join(dir, 'index.json')
+    const bak = join(dir, 'index.json.bak')
+    const decoy = join(dir, 'decoy.txt')
+    writeFileSync(src, JSON.stringify({ ok: true }), 'utf-8')
+    writeFileSync(decoy, 'untouched', 'utf-8')
+    symlinkSync(decoy, `${bak}.tmp.${process.pid}`)
+
+    cloneOrCopyFileAtomic(src, bak)
+
+    expect(readFileSync(decoy, 'utf-8')).toBe('untouched')
+    expect(JSON.parse(readFileSync(bak, 'utf-8'))).toEqual({ ok: true })
+    expect(readdirSync(dir).filter((name) => name.includes('.proma-'))).toEqual([])
+  })
+
   test('writeJsonFileAtomic supports compact serialization while remaining compatible with readJsonFileSafe', () => {
     const dir = makeTempDir()
     const target = join(dir, 'agent-sessions.json')
