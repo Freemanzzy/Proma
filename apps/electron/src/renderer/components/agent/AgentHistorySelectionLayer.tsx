@@ -424,6 +424,13 @@ export function AgentHistorySelectionLayer({
         toast.warning('无法读取此回复的探索节点，请刷新后重试')
         return
       }
+    } else if (!hasPiEntry && typeof window.electronAPI.hasAgentSessionPiEntryBinding === 'function') {
+      try {
+        hasPiEntry = await window.electronAPI.hasAgentSessionPiEntryBinding(sessionId, candidate.messageId)
+      } catch {
+        toast.warning('无法读取此回复的探索节点，请刷新后重试')
+        return
+      }
     }
     if (!hasPiEntry) {
       toast.warning('这个回复没有可用的 Pi 分叉节点，暂时无法从这里探索')

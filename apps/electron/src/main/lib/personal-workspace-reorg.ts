@@ -11,6 +11,7 @@ import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { AgentSessionMeta, AgentWorkspace, Automation } from '@proma/shared'
 import { writeJsonFileAtomic } from './safe-file'
+import { deletePersonalPiBindings } from './personal-pi-bindings-store'
 import { isPersonalSharedSkillsMode } from './personal-shared-skills'
 import { isRetiredDefaultSkill } from './config-paths'
 
@@ -586,6 +587,7 @@ export function runWorkspaceReorg(input: unknown, options: WorkspaceReorgOptions
       sessionUpdateTime ??= now()
       sessionIndex.sessions[position] = reorgSessionMetadata(session, target.id, sessionUpdateTime)
       writeIndex('agent-sessions.json', sessionIndex)
+      deletePersonalPiBindings(session.id, safePath(config, 'agent-sessions'))
     })
   }
   for (const [id, target] of automationAssignments) {

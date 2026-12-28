@@ -1873,6 +1873,8 @@ export const AGENT_IPC_CHANNELS = {
   GET_QUEUED_MESSAGES_BATCH: 'agent:get-queued-messages-batch',
   /** 读取指定会话的 token/cache 汇总，不返回消息内容。 */
   GET_PERSONAL_SESSION_USAGE: 'agent:get-personal-session-usage',
+  /** 检查指定会话中某条 assistant 消息是否存在可用的 Pi 分叉节点（桌面端按需查询，不暴露原始 entry ID）。 */
+  HAS_PI_ENTRY_BINDING: 'agent:has-pi-entry-binding',
   /** 获取会话 SDKMessage（Phase 4 新格式） */
   GET_SDK_MESSAGES: 'agent:get-sdk-messages',
   /** 桌面端按完整轮次读取 SDKMessage 历史窗口；Web Remote 策略默认拒绝。 */

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import * as os from 'node:os'
 import { join } from 'node:path'
 import type { AgentSessionMetadataChange, SDKMessage } from '@proma/shared'
@@ -790,13 +790,14 @@ describe('超大工具截图存储', () => {
 })
 
 describe('会话索引写盘合并与紧凑序列化', () => {
-  test('Given 高频 updateAgentSessionMeta When 合并写入并显式 flush Then 内存即时可读且落盘为紧凑 JSON', () => {
+  test('Given 高频 updateAgentSessionMeta When 合并写入并显式 flush Then 索引落盘为紧凑 JSON 且 piEntryBindings 独立存于 sidecar', () => {
     const indexPath = join(tempHome, '.proma', 'agent-sessions.json')
     const session = manager.createAgentSession('高频更新测试', undefined, 'workspace-a')
 
     manager.updateAgentSessionMeta(session.id, { title: '更新一', piEntryBindings: { a1: 'e1' } })
     manager.updateAgentSessionMeta(session.id, { title: '更新二', piEntryBindings: { a1: 'e1', a2: 'e2' } })
     expect(manager.getAgentSessionMeta(session.id)?.title).toBe('更新二')
+    expect(manager.getAgentSessionMeta(session.id)?.piEntryBindings).toEqual({ a1: 'e1', a2: 'e2' })
 
     manager.flushAgentSessionsIndex()
     const raw = readFileSync(indexPath, 'utf-8')
@@ -804,6 +805,21 @@ describe('会话索引写盘合并与紧凑序列化', () => {
     const persisted = JSON.parse(raw) as { sessions: Array<{ id: string; title: string; piEntryBindings?: Record<string, string> }> }
     const saved = persisted.sessions.find((item) => item.id === session.id)
     expect(saved?.title).toBe('更新二')
-    expect(saved?.piEntryBindings).toEqual({ a1: 'e1', a2: 'e2' })
+    // piEntryBindings 已外置到单会话 sidecar，不再写入全局 agent-sessions.json
+    expect(saved?.piEntryBindings).toBeUndefined()
+    expect(manager.getAgentSessionPiEntryBindings(session.id)).toEqual({ a1: 'e1', a2: 'e2' })
+    const sidecarPath = join(tempHome, '.proma', 'agent-sessions', `${session.id}.pi-bindings.json`)
+    expect(JSON.parse(readFileSync(sidecarPath, 'utf-8'))).toEqual({ a1: 'e1', a2: 'e2' })
+
+    // 仅合并 piEntryBindings 时直接更新 sidecar，不触发 agent-sessions.json 重写
+    const beforeMtime = statSync(indexPath).mtimeMs
+    manager.mergeAgentSessionPiEntryBindings(session.id, { a3: 'e3' })
+    expect(manager.getAgentSessionPiEntryBindings(session.id)).toEqual({ a1: 'e1', a2: 'e2', a3: 'e3' })
+    manager.flushAgentSessionsIndex()
+    expect(statSync(indexPath).mtimeMs).toBe(beforeMtime)
+
+    // 删除会话时同步清理 sidecar
+    manager.deleteAgentSession(session.id)
+    expect(existsSync(sidecarPath)).toBe(false)
   })
 })

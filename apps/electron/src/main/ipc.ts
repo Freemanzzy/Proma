@@ -7,6 +7,7 @@ import { readPersonalCompactionSettings, savePersonalCompactionSettings } from '
 import { PERSONAL_COMPACTION_CHANNELS, type PersonalCompactionSettings } from '../types/personal-compaction'
 import { PERSONAL_GLOBAL_AGENTS_CHANNELS } from '../types/personal-global-agents'
 import { registerPersonalRendererDiagnosticsIpc } from './lib/personal-renderer-diagnostics'
+import { slimSessionListForRenderer, slimSessionMetaForRenderer } from './lib/personal-pi-bindings-store'
 /**
  * IPC 处理器模块
  *
@@ -295,6 +296,7 @@ import {
   countArchivedAgentSessions,
   createAgentSession,
   getAgentSessionMeta,
+  getAgentSessionPiEntryBindings,
   getAgentSessionSDKMessages,
   getAgentSessionSDKMessagesWindow,
   updateAgentSessionMeta,
@@ -2555,16 +2557,16 @@ export function registerIpcHandlers(): void {
 
   // ===== Agent 会话管理相关 =====
 
-  // 获取 Agent 会话列表
+  // 获取 Agent 会话列表（剥离 piEntryBindings / delegationGoal / piSessionFile 减轻 IPC 与渲染内存）
   ipcMain.handle(
     AGENT_IPC_CHANNELS.LIST_SESSIONS,
-    async (): Promise<AgentSessionMeta[]> => listAgentSessions()
+    async (): Promise<AgentSessionMeta[]> => slimSessionListForRenderer(listAgentSessions())
   )
 
   // 获取未归档会话列表（侧栏 active 视图）
   ipcMain.handle(
     AGENT_IPC_CHANNELS.LIST_ACTIVE_SESSIONS,
-    async (): Promise<AgentSessionMeta[]> => listActiveAgentSessions(),
+    async (): Promise<AgentSessionMeta[]> => slimSessionListForRenderer(listActiveAgentSessions()),
   )
 
   // 获取当前主进程仍在执行的 Agent 会话快照，供 renderer 重载后恢复运行态
@@ -2576,13 +2578,23 @@ export function registerIpcHandlers(): void {
   // 获取归档会话列表（进入归档视图时按需加载）
   ipcMain.handle(
     AGENT_IPC_CHANNELS.LIST_ARCHIVED_SESSIONS,
-    async (): Promise<AgentSessionMeta[]> => listArchivedAgentSessions(),
+    async (): Promise<AgentSessionMeta[]> => slimSessionListForRenderer(listArchivedAgentSessions()),
   )
 
   // 获取归档会话数量（active 视图只展示计数）
   ipcMain.handle(
     AGENT_IPC_CHANNELS.COUNT_ARCHIVED_SESSIONS,
     async (): Promise<number> => countArchivedAgentSessions(),
+  )
+
+  // 按需检查指定会话的某条 assistant 消息是否存在可用 Pi 分叉节点
+  ipcMain.handle(
+    AGENT_IPC_CHANNELS.HAS_PI_ENTRY_BINDING,
+    async (_event, sessionId: unknown, messageId: unknown): Promise<boolean> => {
+      if (typeof sessionId !== 'string' || !sessionId || typeof messageId !== 'string' || !messageId) return false
+      const bindings = getAgentSessionPiEntryBindings(sessionId)
+      return Boolean(bindings?.[messageId])
+    },
   )
 
   // 创建 Agent 会话
@@ -2842,7 +2854,7 @@ export function registerIpcHandlers(): void {
       feishuBridgeManager.ensureSessionMirror(session).catch((error) => {
         console.error('[飞书 Session 镜像] 分叉会话建群失败:', error)
       })
-      return session
+      return slimSessionMetaForRenderer(session)
     }
   )
 

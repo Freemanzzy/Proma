@@ -50,7 +50,7 @@ import { getAdapter, fetchTitle } from '@proma/core'
 import pkg from '../../../package.json' with { type: 'json' }
 import { getFetchFn } from './proxy-fetch'
 import { getEffectiveProxyUrl } from './proxy-settings-service'
-import { appendSDKMessages, revokeConfinedOriginForOrdinaryContext, updateAgentSessionMeta, getAgentSessionMeta, getAgentSessionMessages, removeSDKErrorMessage, updateSDKUserMessageSkillActivations, rewindPiAgentSession, resolveAgentCwd, getActiveWorktreePath, getAgentCwdMode, getSessionWorkbenchLayout, resolveSessionWorkbenchContextDir, isAgentSessionDeleting, DEFAULT_AGENT_SESSION_TITLE } from './agent-session-manager'
+import { appendSDKMessages, revokeConfinedOriginForOrdinaryContext, updateAgentSessionMeta, mergeAgentSessionPiEntryBindings, getAgentSessionMeta, getAgentSessionMessages, removeSDKErrorMessage, updateSDKUserMessageSkillActivations, rewindPiAgentSession, resolveAgentCwd, getActiveWorktreePath, getAgentCwdMode, getSessionWorkbenchLayout, resolveSessionWorkbenchContextDir, isAgentSessionDeleting, DEFAULT_AGENT_SESSION_TITLE } from './agent-session-manager'
 import { getAgentWorkspace, getProjectFilesPath, getWorkspaceMcpConfig, getWorkspaceAttachedDirectories, getWorkspaceAttachedFiles, getWorkspaceAgentsMdPath, readWorkspaceAgentsMd, getWorkspaceMemoryGuidance, isWorkspaceProjectKnowledgeMaintenanceApproved } from './agent-workspace-manager'
 import { getLocalProjectRootStatus } from './project-root-health'
 import { getMcpApiKeyEnvironment, getMcpOAuthHeaders } from './mcp-oauth-service'
@@ -1660,9 +1660,7 @@ export class AgentOrchestrator {
           const latest = getAgentSessionMeta(sessionId)
           // 运行中切到其他内核后，保留旧 turn 展示但不再写入 Pi 专用恢复 artifact。
           if (latest?.legacyTranscript?.continuationRequired) return
-          updateAgentSessionMeta(sessionId, {
-            piEntryBindings: { ...(latest?.piEntryBindings ?? {}), ...bindings },
-          })
+          mergeAgentSessionPiEntryBindings(sessionId, bindings)
         },
         onModelResolved: handleModelResolved,
         onContextWindow: handleContextWindow,
