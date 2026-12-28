@@ -1,5 +1,6 @@
 import * as React from 'react'
 import { AlertTriangle, RotateCw } from 'lucide-react'
+import { normalizeRendererError, reportPersonalRendererError } from '@/lib/personal-renderer-diagnostics'
 
 interface TabErrorBoundaryProps {
   sessionId: string
@@ -27,6 +28,14 @@ export class TabErrorBoundary extends React.Component<
 
   override componentDidCatch(error: unknown, info: React.ErrorInfo): void {
     console.error('[TabErrorBoundary] 渲染异常:', error, info.componentStack)
+    const normalized = normalizeRendererError(error)
+    reportPersonalRendererError({
+      kind: 'error-boundary',
+      boundary: 'tab',
+      name: normalized.name,
+      message: normalized.message,
+      componentStack: info.componentStack ?? undefined,
+    })
   }
 
   private handleReset = (): void => {

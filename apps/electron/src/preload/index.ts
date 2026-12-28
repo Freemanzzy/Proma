@@ -3,6 +3,7 @@ import { PERSONAL_ROUTING_CHANNELS, type WorkspaceMoveBanner } from '../types/pe
 import { PERSONAL_COMPUTER_USE_CHANNELS, type PersonalComputerUseSettings, type PersonalComputerUseStatus } from '../types/personal-computer-use'
 import { PERSONAL_COMPACTION_CHANNELS, type PersonalCompactionSettings } from '../types/personal-compaction'
 import { PERSONAL_GLOBAL_AGENTS_CHANNELS } from '../types/personal-global-agents'
+import { PERSONAL_RENDERER_DIAGNOSTICS_CHANNELS, type PersonalRendererErrorReport } from '../types/personal-renderer-diagnostics'
 /**
  * Preload 脚本
  *
@@ -672,6 +673,7 @@ export interface ElectronAPI {
   getPersonalCompactionSettings: () => Promise<PersonalCompactionSettings>
   updatePersonalCompactionSettings: (updates: Partial<PersonalCompactionSettings>) => Promise<PersonalCompactionSettings>
   onPersonalCompactionSettingsChanged: (callback: (settings: PersonalCompactionSettings) => void) => () => void
+  reportPersonalRendererError: (report: PersonalRendererErrorReport) => Promise<void>
   moveAgentSessionToWorkspace: (input: MoveSessionToWorkspaceInput) => Promise<AgentSessionMeta>
 
   /** 分叉 Agent 会话 */
@@ -2023,6 +2025,8 @@ const electronAPI = {
     ipcRenderer.on(PERSONAL_COMPACTION_CHANNELS.changed, listener)
     return () => ipcRenderer.removeListener(PERSONAL_COMPACTION_CHANNELS.changed, listener)
   },
+  reportPersonalRendererError: (report: PersonalRendererErrorReport) =>
+    ipcRenderer.invoke(PERSONAL_RENDERER_DIAGNOSTICS_CHANNELS.reportError, report),
   moveAgentSessionToWorkspace: (input: MoveSessionToWorkspaceInput) => {
     return ipcRenderer.invoke(AGENT_IPC_CHANNELS.MOVE_SESSION_TO_WORKSPACE, input)
   },
