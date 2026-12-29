@@ -18,6 +18,19 @@ export interface ThrottledLatest<T> {
   cancel: () => void
 }
 
+/**
+ * 默认全局时钟：所有宿主定时器函数均经闭包调用，确保在 Chromium / WebIDL 环境下
+ * `setTimeout` / `clearTimeout` 的 receiver 始终是 `globalThis`，避免 `clock.clearTimer(timer)`
+ * 因 `this` 指向 `clock` 对象而抛出 `TypeError: Illegal invocation`。
+ */
+export function createGlobalThrottleClock(): ThrottleClock<ReturnType<typeof setTimeout>> {
+  return {
+    now: () => Date.now(),
+    setTimer: (callback, delayMs) => globalThis.setTimeout(callback, delayMs),
+    clearTimer: (timer) => { globalThis.clearTimeout(timer) },
+  }
+}
+
 export function createThrottledLatest<T, TTimer = ReturnType<typeof setTimeout>>(
   throttleMs: number,
   apply: (value: T) => void,
@@ -46,8 +59,9 @@ export function createThrottledLatest<T, TTimer = ReturnType<typeof setTimeout>>
     },
     cancel() {
       if (timer !== null) {
-        clock.clearTimer(timer)
+        const activeTimer = timer
         timer = null
+        clock.clearTimer(activeTimer)
       }
     },
   }

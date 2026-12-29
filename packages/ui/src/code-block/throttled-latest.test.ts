@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { createThrottledLatest, type ThrottleClock } from './throttled-latest'
+import { createGlobalThrottleClock, createThrottledLatest, type ThrottleClock } from './throttled-latest'
 
 /** 手动推进的假时钟。 */
 function fakeClock(start = 1_000) {
@@ -92,5 +92,45 @@ describe('createThrottledLatest', () => {
     expect(applied).toEqual([])
     scheduler.push('b')
     expect(applied).toEqual(['b'])
+  })
+
+  test('createGlobalThrottleClock 在严格校验 WebIDL this 接收者的浏览器环境下不抛 Illegal invocation（回归）', () => {
+    const origSetTimeout = globalThis.setTimeout
+    const origClearTimeout = globalThis.clearTimeout
+    const scheduled = new Set<number>()
+    let nextId = 1
+
+    const strictSetTimeout = function (this: unknown, _cb: () => void, _ms?: number): number {
+      if (this !== globalThis) throw new TypeError('Illegal invocation')
+      const id = nextId++
+      scheduled.add(id)
+      return id
+    }
+    const strictClearTimeout = function (this: unknown, id?: number): void {
+      if (this !== globalThis) throw new TypeError('Illegal invocation')
+      if (typeof id === 'number') scheduled.delete(id)
+    }
+
+    ;(globalThis as unknown as Record<string, unknown>).setTimeout = strictSetTimeout
+    ;(globalThis as unknown as Record<string, unknown>).clearTimeout = strictClearTimeout
+    try {
+      // 反证：直接把原生 clearTimeout 挂在 clock 对象上会在 cancel() 时抛 Illegal invocation
+      const broken = createThrottledLatest<string, number>(80, () => {}, {
+        now: () => 1_000,
+        setTimer: (cb, ms) => globalThis.setTimeout(cb, ms) as unknown as number,
+        clearTimer: strictClearTimeout as unknown as (timer: number) => void,
+      })
+      broken.push('streaming-chunk')
+      expect(() => broken.cancel()).toThrow(TypeError)
+
+      // 正证：createGlobalThrottleClock 通过闭包以 globalThis 调用，cancel() 正常清理且不抛错
+      const safe = createThrottledLatest(80, () => {}, createGlobalThrottleClock())
+      safe.push('streaming-chunk')
+      expect(() => safe.cancel()).not.toThrow()
+      expect(scheduled.size).toBe(1) // 仅剩上面 broken 泄漏的那一条，safe 已清理干净
+    } finally {
+      globalThis.setTimeout = origSetTimeout
+      globalThis.clearTimeout = origClearTimeout
+    }
   })
 })
