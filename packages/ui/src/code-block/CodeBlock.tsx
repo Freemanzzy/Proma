@@ -24,7 +24,7 @@ import { getDisplayName, highlightToTokens, isHighlighterReady, onHighlighterRea
 import type { HighlightToken, HighlightTokensResult } from '@proma/core'
 import { usePersonalCodeTheme } from './personal-code-theme'
 import type { PersonalCodeTheme } from './personal-code-theme'
-import { createThrottledLatest } from './throttled-latest'
+import { createGlobalThrottleClock, createThrottledLatest } from './throttled-latest'
 import type { ThrottledLatest } from './throttled-latest'
 
 /** react-markdown 传入的 <code> 元素 props */
@@ -166,7 +166,7 @@ export function CodeBlock({ children, onCopy }: CodeBlockProps): React.ReactElem
         const result = highlightToTokens(request)
         if (result) setTokenResult(result)
       },
-      { now: Date.now, setTimer: (callback, delayMs) => setTimeout(callback, delayMs), clearTimer: clearTimeout },
+      createGlobalThrottleClock(),
     )
   }
 
