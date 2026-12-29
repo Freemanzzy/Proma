@@ -3521,5 +3521,18 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
   - Codex 独立审查（CLI `0.180.0-alpha.5.1`，`--base personal --rules docs/personal/review-rules.md`，报告 `code-review-sidecar/20261228-181715-base-personal.md`）：发现 **1 条 P2 / 0 条 P0**——`moveSessionToWorkspace` 在 `writeIndex(index)` 之前删除 sidecar，若索引写盘失败会丢失原会话映射。**采纳**：调整为 `writeIndex(index)` 成功后再调用 `deletePersonalPiBindings(current.id)`。
   - 同步更新 `PERSONAL.md` 与 `docs/personal/changelog.md`；未改应用版本号（保持 `0.19.58`）。
 
+## 2026-12-30: 修复 `CodeBlock` 流式节流卸载触发 `TypeError: Illegal invocation`（白屏真凶）
+
+- **根因定位（`74028b03` 渲染诊断实证捕获）**：`36bf9c19` 连续运行 30 小时期间，新增的 `[渲染诊断]` 捕获到 4 次同类前端渲染异常 `TypeError: Illegal invocation`（其中 12-29 15:30 一次触发顶层 `PersonalAppErrorBoundary` `boundary=app`，验证此前 12-28 16:04 神秘整窗白屏的直接根因）。反查打包符号 `UO` 确认源头为 2026-12-13 个人版提交 `2e0f0dc4` 在 `packages/ui/src/code-block/CodeBlock.tsx:169` 传入 `{ now: Date.now, setTimer: (cb, ms) => setTimeout(cb, ms), clearTimer: clearTimeout }`：当带代码块的流式消息在 80ms 节流窗口内卸载时，`createThrottledLatest.cancel()` 以 `clock.clearTimer(timer)` 形式调用原生未绑定的 `clearTimeout`，导致 Chromium WebIDL 校验 `this !== window` 直接抛出 `TypeError: Illegal invocation`（全仓扫描确认无第二处同类隐患）。
+- **最小根因修复**：
+  - `packages/ui/src/code-block/throttled-latest.ts`：新增 `createGlobalThrottleClock()` 经闭包间接调用 `Date.now()`、`globalThis.setTimeout` 与 `globalThis.clearTimeout`；`cancel()` 先将 `timer` 置空再清理，避免异常残留脏句柄。
+  - `packages/ui/src/code-block/CodeBlock.tsx`：改用 `createGlobalThrottleClock()`。
+  - `packages/ui/src/code-block/throttled-latest.test.ts`：新增严格模拟 WebIDL `this === globalThis` 接收者校验的正反证回归单测。
+- **验证与 Codex 独立审查**：
+  - 定向单测 **6 pass / 0 fail**；全量 `bun test` **1812 pass / 0 fail**（206 files）；全仓 `bun run typecheck` **6/6 全绿**；Electron 四端构建全部通过。
+  - Codex 独立审查（CLI `0.180.0-alpha.5.1`，`--base personal --rules docs/personal/review-rules.md`，报告 `code-review-codeblock/20261230-004240-base-personal.md`）：**0 findings / 0 P0**，审查通过。
+  - 同步更新 `PERSONAL.md` 与 `docs/personal/changelog.md`；未改应用版本号（保持 `0.19.58`）。
+
+
 
 
