@@ -3536,3 +3536,12 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 
 
 
+
+## 2026-12-30: 安装 da25409e（CodeBlock 流式卸载计时器修复）
+
+- 结果单：`handoff/install-result-2026-12-30.md`。安装前 `personal` HEAD、`origin/personal` 与包 marker 一致；严格签名验证通过，Authority 为 `Proma Personal Code Signing`，包内无 `app-update.yml`。
+- 打包测试 1812 pass / 0 fail / 0 error；`app.asar` 不含旧 `clearTimer:clearTimeout`，含闭包调用 `globalThis.clearTimeout`。
+- 用户确认无阻塞会话/写入并同意退出后安装。默认使用 APFS CoW 备份与 core-only 校验；3415 个条目缺失/多余/不匹配均为 0，`BACKUP VERIFY PASS`。
+- 安装前后与备份快照一致（sessions 2802、channels 7、automations 55，errors 0）；安装脚本退出码 0，15 秒健康观察通过。
+- 安装版 marker、签名、启动标记与 Web Remote 监听正常；本次启动后 `[FATAL]`/`[ERROR]` 与 `TypeError: Illegal invocation` 均为 0。LaunchAgent 扫描未发现需暂停的已加载写入作业，因此没有暂停/恢复动作。
+- 待用户手动验收活跃流式回复含多个代码块时快速切换标签页/会话，并继续观察日志。
