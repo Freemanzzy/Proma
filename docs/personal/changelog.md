@@ -3550,3 +3550,4 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 
 - `fix/desktop-message-table-scroll-20261231`：右侧面板打开后，消息栏变窄，原生表格的最小宽度可能超过正文并被外层裁切。`message.tsx` 在桌面端为每张 Markdown 表格单独包裹滚动区域，`globals.css` 限制单元格最小宽度并在溢出时显示可拖动滑块。Web Remote 仍保留原生表格及手机触摸规则。同步更新 `PERSONAL.md`。
 - 新增两项渲染回归，连同手机补丁测试共 19 通过；六个工作区 typecheck、renderer 构建通过。隔离 Electron 窗口载入 `MessageContent`、`MessageResponse` 生成的八列样例和构建 CSS：520px 正文修复前裁掉约 72px，修复后 783px 表格出现 10px 滚动条，模拟鼠标拖到 263.5px，最后一列完整可见，正文未移动。正文宽度切换至 1154px 时滚动条消失，缩至 320px 时恢复；两列短表始终无滚动条。未操作安装版或手机真机。
+- 全量 `bun test` 1814 pass / 0 fail（207 个测试文件）。Codex CLI `0.180.0-alpha.5.1` 只读审查 `personal...8792f505`（`20261231-133500-base-personal.md`）无具体缺陷、无 P0；审查未独立复跑测试。已在 `backlog.md` 登记本地待合入分支，未打包或安装。
