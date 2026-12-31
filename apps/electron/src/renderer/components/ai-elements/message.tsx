@@ -18,7 +18,7 @@
  */
 
 import * as React from 'react'
-import Markdown, { defaultUrlTransform } from 'react-markdown'
+import Markdown, { defaultUrlTransform, type ExtraProps } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import rehypeKatex from 'rehype-katex'
@@ -792,6 +792,15 @@ const MarkdownInlineCode = React.memo(function MarkdownInlineCode({
   return fallbackCode
 })
 
+function MarkdownTable({ node: _node, ...props }: React.ComponentPropsWithoutRef<'table'> & ExtraProps): React.ReactElement {
+  const table = <table {...props} />
+  // Web Remote 手机端已由 mobile-css 让 table 自身响应触摸横滑，避免嵌套滚动。
+  if (typeof window !== 'undefined' && (window as Window & { __PROMA_WEB_REMOTE__?: boolean }).__PROMA_WEB_REMOTE__) {
+    return table
+  }
+  return <div className="message-table-scroll">{table}</div>
+}
+
 /** 使用 react-markdown 渲染 assistant 消息内容，代码块使用 Shiki 语法高亮 */
 export const MessageResponse = React.memo(
   function MessageResponse({ children, className, basePath, basePaths, remarkPlugins }: MessageResponseProps): React.ReactElement {
@@ -806,6 +815,7 @@ export const MessageResponse = React.memo(
       a: MarkdownLink,
       img: MarkdownImage,
       pre: MarkdownPre,
+      table: MarkdownTable,
       code: (props: React.HTMLAttributes<HTMLElement>) => (
         <MarkdownInlineCode {...props} basePath={basePath} basePaths={basePaths} />
       ),

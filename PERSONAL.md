@@ -10,6 +10,8 @@
 
 ## 与上游的差异
 
+- 桌面消息宽表格横向滚动（2026-12-31，功能分支）：`MessageResponse` 为每张表格提供独立的底部滚动条，Web Remote 沿用原有表格渲染。
+
 - 修复 `CodeBlock` 流式高亮卸载触发 `TypeError: Illegal invocation`（2026-12-30，功能分支）：`packages/ui/src/code-block/throttled-latest.ts` 新增 `createGlobalThrottleClock()` 以闭包包裹 `Date.now` / `globalThis.setTimeout` / `globalThis.clearTimeout` 并在 `cancel()` 先清空引用，替换 `CodeBlock.tsx` 此前直接传入未绑定 `clearTimer: clearTimeout` 的写法，根治代码块在 80ms 流式节流窗口内卸载时因 Chromium WebIDL receiver 校验失败触发组件/整窗异常的问题（由 `74028b03` 渲染诊断实证捕获 4 次，其中 1 次命中顶层 `PersonalAppErrorBoundary`）。详见 changelog 同日记录。
 
 - `piEntryBindings` 单会话外置存储与桌面列表 IPC 瘦身（2026-12-28，功能分支）：独立模块 `personal-pi-bindings-store.ts` 将高频更新且体积占比 ~62.6% 的 `piEntryBindings` 从 `agent-sessions.json` 迁出到单会话 sidecar 文件（`~/.proma/agent-sessions/<sessionId>.pi-bindings.json`，紧凑原子 JSON，首次读取自动平滑迁移，删除与工作区迁移成功后同步清理），Pi 每轮更新通过 `mergeAgentSessionPiEntryBindings` 仅重写单会话小文件，不再触碰全局索引；同时桌面端 `LIST_SESSIONS` / `LIST_ACTIVE_SESSIONS` / `LIST_ARCHIVED_SESSIONS` / `FORK_SESSION` 与 Web Remote 同口径剥离 `piEntryBindings`、`delegationGoal`、`piSessionFile`，并新增桌面按需布尔查询通道 `agent:has-pi-entry-binding`（`channel-policy.ts` 显式分级 `denied`）供 `AgentHistorySelectionLayer` 点击探索分支时调用。详见 changelog 同日记录。
