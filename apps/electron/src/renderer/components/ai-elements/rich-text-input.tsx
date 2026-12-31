@@ -80,29 +80,6 @@ import {
 
 // ===== 行数计算 =====
 
-const SESSION_QUICK_SWITCH_KEYDOWN_EVENT = 'proma:session-quick-switch-keydown'
-const SESSION_QUICK_SWITCH_KEYUP_EVENT = 'proma:session-quick-switch-keyup'
-
-function isMacPlatform(): boolean {
-  return typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || '')
-}
-
-function isPrimaryModifierEvent(event: KeyboardEvent, isMac: boolean): boolean {
-  if (isMac) {
-    return event.key === 'Meta' || event.key === 'OS' || event.code === 'MetaLeft' || event.code === 'MetaRight'
-  }
-  return event.key === 'Control' || event.code === 'ControlLeft' || event.code === 'ControlRight'
-}
-
-function shouldForwardSessionQuickSwitchEvent(event: KeyboardEvent, isMac: boolean): boolean {
-  if (isPrimaryModifierEvent(event, isMac)) return true
-  if (!/^[1-9]$/.test(event.key)) return false
-  if (isMac) {
-    return event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
-  }
-  return event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey
-}
-
 /** 计算编辑器内容的行数 */
 function countEditorLines(editor: ReturnType<typeof useEditor>): number {
   if (!editor) return 0
@@ -315,7 +292,6 @@ export const RichTextInput = forwardRef<RichTextInputHandle, RichTextInputProps>
   const richTextEnabled = useAtomValue(richTextRenderingEnabledAtom)
   const richTextEnabledRef = useRef(richTextEnabled)
   richTextEnabledRef.current = richTextEnabled
-  const isMac = useMemo(() => isMacPlatform(), [])
   const openPreview = useOpenPreview()
   const mentionPreviewBasePaths = useMemo(
     () => Array.from(new Set([workspacePath, ...attachedDirs, ...sessionAttachedDirs].filter(Boolean))) as string[],
@@ -364,15 +340,6 @@ export const RichTextInput = forwardRef<RichTextInputHandle, RichTextInputProps>
     if (event.key !== 'Enter' && event.key !== ' ') return false
     return handleAgentHistoryQuoteClick(event as unknown as MouseEvent)
   }, [handleAgentHistoryQuoteClick])
-
-  const forwardSessionQuickSwitchKeyEvent = useCallback((event: React.KeyboardEvent<HTMLDivElement>, type: 'keydown' | 'keyup'): void => {
-    const nativeEvent = event.nativeEvent
-    if (!shouldForwardSessionQuickSwitchEvent(nativeEvent, isMac)) return
-    window.dispatchEvent(new CustomEvent(
-      type === 'keydown' ? SESSION_QUICK_SWITCH_KEYDOWN_EVENT : SESSION_QUICK_SWITCH_KEYUP_EVENT,
-      { detail: { event: nativeEvent } },
-    ))
-  }, [isMac])
 
   const fileMentionSuggestion = useMemo(
     () => createFileMentionSuggestion(
@@ -817,25 +784,6 @@ export const RichTextInput = forwardRef<RichTextInputHandle, RichTextInputProps>
         return false
       },
       handleKeyDown: (view, event) => {
-        // macOS 上 Cmd+B/S 被全局快捷键占用，用 Ctrl+B/S 作为格式化替代键
-        // 纯文本模式下跳过，避免无效操作且不吃事件
-        if (richTextEnabledRef.current) {
-          const isMacOS = navigator.platform.startsWith('Mac')
-          if (isMacOS && event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
-            const key = event.key.toLowerCase()
-            if (key === 'b') {
-              event.preventDefault()
-              editorRef.current?.chain().focus().toggleBold().run()
-              return true
-            }
-            if (key === 's') {
-              event.preventDefault()
-              editorRef.current?.chain().focus().toggleStrike().run()
-              return true
-            }
-          }
-        }
-
         // 发送/换行逻辑：根据 sendWithCmdEnter 模式决定行为
         if (event.key === 'Enter') {
           const cmdEnterMode = sendWithCmdEnterRef.current
@@ -1273,8 +1221,6 @@ export const RichTextInput = forwardRef<RichTextInputHandle, RichTextInputProps>
 
   return (
     <div
-      onKeyDownCapture={(event) => forwardSessionQuickSwitchKeyEvent(event, 'keydown')}
-      onKeyUpCapture={(event) => forwardSessionQuickSwitchKeyEvent(event, 'keyup')}
       className={cn(
         'rich-text-input relative w-full overflow-y-auto overscroll-contain scrollbar-thin transition-[max-height] duration-200 ease-in-out',
         isManuallyCollapsed

@@ -1266,10 +1266,6 @@ export interface ElectronAPI {
   submitQuickTask: (input: QuickTaskSubmitInput) => Promise<void>
   /** 隐藏快速任务窗口 */
   hideQuickTask: () => Promise<void>
-  /** 重新注册全局快捷键（设置变更后） */
-  reregisterGlobalShortcuts: () => Promise<Record<string, boolean>>
-  /** 获取全局快捷键当前是否已被系统成功注册 */
-  getGlobalShortcutRegistrationStatus: () => Promise<Record<string, boolean>>
   /** 订阅快速任务窗口聚焦事件 */
   onQuickTaskFocus: (callback: () => void) => () => void
   /** 订阅快速任务打开会话事件（主窗口接收，由渲染进程负责创建会话） */
@@ -2936,14 +2932,6 @@ const electronAPI = {
 
   hideQuickTask: () => {
     return ipcRenderer.invoke(QUICK_TASK_IPC_CHANNELS.HIDE)
-  },
-
-  reregisterGlobalShortcuts: () => {
-    return ipcRenderer.invoke(QUICK_TASK_IPC_CHANNELS.REREGISTER_GLOBAL_SHORTCUTS)
-  },
-
-  getGlobalShortcutRegistrationStatus: () => {
-    return ipcRenderer.invoke(QUICK_TASK_IPC_CHANNELS.GET_GLOBAL_SHORTCUT_REGISTRATION_STATUS)
   },
 
   onQuickTaskFocus: (callback: () => void) => {

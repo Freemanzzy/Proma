@@ -115,12 +115,8 @@ import { MoveSessionDialog } from '@/components/agent/MoveSessionDialog'
 import {
   SessionMiniMapPopover,
   useSessionMiniMapHover,
-  type SessionMiniMapType,
 } from '@/components/session-preview/SessionMiniMapPopover'
 import { detectIsMac } from '@/lib/platform'
-import { ShortcutKeycaps } from '@/components/shortcuts/ShortcutKeycaps'
-import { getActiveAccelerator, getAcceleratorDisplay } from '@/lib/shortcut-registry'
-import { rememberStopGenerationTarget } from '@/lib/stop-generation-target'
 import { markSessionCompletionViewed } from '@/lib/agent-completion-presence'
 import {
   buildAgentSessionTrees,
@@ -349,10 +345,6 @@ const PROJECT_SESSION_PREVIEW_LIMIT = 5
 const PROJECT_SESSION_RECENT_WINDOW_MS = 3 * 86_400_000
 /** 点击"显示更多"时每次额外展开的会话数量 */
 const PROJECT_SESSION_EXPAND_STEP = 10
-const SESSION_QUICK_SWITCH_HINT_DELAY_MS = 1000
-const SESSION_QUICK_SWITCH_LIMIT = 9
-const SESSION_QUICK_SWITCH_KEYDOWN_EVENT = 'proma:session-quick-switch-keydown'
-const SESSION_QUICK_SWITCH_KEYUP_EVENT = 'proma:session-quick-switch-keyup'
 
 const ACTIVE_SESSION_STATUSES: ReadonlySet<SessionIndicatorStatus> = new Set([
   'blocked',
@@ -416,66 +408,6 @@ const SIDEBAR_DRAG_STRIP_HEIGHT = {
   collapsed: 8,
   expanded: 4,
 } as const
-
-interface QuickSwitchTarget {
-  id: string
-  title: string
-  type: SessionMiniMapType
-}
-
-function getPrimaryModifierLabel(isMac: boolean): string {
-  return isMac ? '⌘' : 'Ctrl'
-}
-
-function isPrimaryModifierKey(event: KeyboardEvent, isMac: boolean): boolean {
-  if (isMac) {
-    return event.key === 'Meta' || event.key === 'OS' || event.code === 'MetaLeft' || event.code === 'MetaRight'
-  }
-  return event.key === 'Control' || event.code === 'ControlLeft' || event.code === 'ControlRight'
-}
-
-function hasOnlyPrimaryModifier(event: KeyboardEvent, isMac: boolean): boolean {
-  if (isMac) {
-    return event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
-  }
-  return event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey
-}
-
-function getQuickSwitchNumber(event: KeyboardEvent): number | null {
-  if (!/^[1-9]$/.test(event.key)) return null
-  return Number(event.key)
-}
-
-function rectsIntersect(a: DOMRect, b: DOMRect): boolean {
-  return a.bottom > b.top && a.top < b.bottom && a.right > b.left && a.left < b.right
-}
-
-function isQuickSwitchRowVisible(row: HTMLElement, root: HTMLElement): boolean {
-  const rowRect = row.getBoundingClientRect()
-  if (rowRect.width <= 0 || rowRect.height <= 0) return false
-  if (!rectsIntersect(rowRect, root.getBoundingClientRect())) return false
-
-  let parent = row.parentElement
-  while (parent && parent !== root) {
-    const style = window.getComputedStyle(parent)
-    if (/(auto|scroll|hidden|clip)/.test(`${style.overflow}${style.overflowY}${style.overflowX}`)) {
-      const parentRect = parent.getBoundingClientRect()
-      if (!rectsIntersect(rowRect, parentRect)) return false
-    }
-    parent = parent.parentElement
-  }
-
-  return true
-}
-
-function SessionQuickSwitchKeycap(): React.ReactElement {
-  return (
-    <span className="session-quick-switch-keycap" aria-hidden="true">
-      <span className="session-quick-switch-modifier" />
-      <span className="session-quick-switch-number" />
-    </span>
-  )
-}
 
 function getRailInitial(title: string): string {
   return title.trim().slice(0, 1).toUpperCase() || '·'
@@ -614,7 +546,6 @@ export function LeftSidebar({ width, noTransition }: LeftSidebarProps): React.Re
   const automations = useAtomValue(automationsAtom)
   const setAutomations = useSetAtom(automationsAtom)
   const automationCount = automations.length
-  const settingsOpen = useAtomValue(settingsOpenAtom)
   const setSettingsOpen = useSetAtom(settingsOpenAtom)
   const setSettingsTab = useSetAtom(settingsTabAtom)
   const [conversations, setConversations] = useAtom(conversationsAtom)
@@ -717,20 +648,10 @@ export function LeftSidebar({ width, noTransition }: LeftSidebarProps): React.Re
   const openSession = useOpenSession()
   const syncActiveTabSideEffects = useSyncActiveTabSideEffects()
   const store = useStore()
-  const sidebarRootRef = React.useRef<HTMLDivElement>(null)
-  const quickSwitchTargetsRef = React.useRef<QuickSwitchTarget[]>([])
-  // 快捷切换只会标注前 9 行；保留它们避免滚动时全量清理/重写所有列表行。
-  const quickSwitchHintRowsRef = React.useRef<HTMLElement[]>([])
-  const quickSwitchRefreshFrameRef = React.useRef<number | null>(null)
-  const quickSwitchHintTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
-  const processedQuickSwitchEventsRef = React.useRef<WeakSet<KeyboardEvent>>(new WeakSet())
-  const [quickSwitchHintsVisible, setQuickSwitchHintsVisible] = React.useState(false)
 
   // 归档 & 搜索状态
   const [viewMode, setViewMode] = useAtom(sidebarViewModeAtom)
-  const searchDialogOpen = useAtomValue(searchDialogOpenAtom)
   const setSearchDialogOpen = useSetAtom(searchDialogOpenAtom)
-  const newChatShortcutLabel = getAcceleratorDisplay(getActiveAccelerator('new-session'))
 
   const sessionMetadataCursor = React.useRef({ epoch: null as string | null, sequence: 0, retiredEpochs: new Set<string>() })
   const sessionMetadataRefreshInFlight = React.useRef(false)
@@ -1799,7 +1720,6 @@ export function LeftSidebar({ width, noTransition }: LeftSidebarProps): React.Re
               selectDelegatedSession(previous, parentSession.id, selectedSession.id)
             ))
             store.set(agentSidePanelOpenAtomFamily(parentSession.id), true)
-            rememberStopGenerationTarget({ kind: 'agent', sessionId: selectedSession.id })
             setUnviewedDelegatedCompleted((prev) => (
               markSessionCompletionViewed(prev, selectedSession.id)
             ))
@@ -1834,208 +1754,6 @@ export function LeftSidebar({ width, noTransition }: LeftSidebarProps): React.Re
       },
     })
   }, [agentSessions, openSession, setActiveView, setUnviewedCompleted, setUnviewedDelegatedCompleted, store])
-
-  const clearQuickSwitchHints = React.useCallback((): void => {
-    for (const row of quickSwitchHintRowsRef.current) {
-      delete row.dataset.quickSwitchLabel
-      delete row.dataset.quickSwitchIndex
-      row.querySelector<HTMLElement>('.session-quick-switch-modifier')?.replaceChildren()
-      row.querySelector<HTMLElement>('.session-quick-switch-number')?.replaceChildren()
-    }
-    quickSwitchHintRowsRef.current = []
-    quickSwitchTargetsRef.current = []
-  }, [])
-
-  const refreshQuickSwitchTargets = React.useCallback((): QuickSwitchTarget[] => {
-    const root = sidebarRootRef.current
-    if (!root) {
-      clearQuickSwitchHints()
-      return []
-    }
-
-    // 先完成所有布局读取，再只写入上次/本次涉及的最多 9 行，避免 write→read
-    // 交错造成的 forced reflow。
-    const rows = Array.from(root.querySelectorAll<HTMLElement>('.session-quick-switch-row'))
-    const selectedRows: HTMLElement[] = []
-    const targets: QuickSwitchTarget[] = []
-    for (const row of rows) {
-      if (targets.length >= SESSION_QUICK_SWITCH_LIMIT) break
-      if (!isQuickSwitchRowVisible(row, root)) continue
-
-      const { sessionSwitchId, sessionSwitchTitle, sessionSwitchType } = row.dataset
-      if (
-        !sessionSwitchId
-        || !sessionSwitchTitle
-        || (sessionSwitchType !== 'chat' && sessionSwitchType !== 'agent')
-      ) continue
-
-      selectedRows.push(row)
-      targets.push({ id: sessionSwitchId, title: sessionSwitchTitle, type: sessionSwitchType })
-    }
-
-    const modifierLabel = getPrimaryModifierLabel(isMac)
-    const nextRows = new Set(selectedRows)
-    for (const row of quickSwitchHintRowsRef.current) {
-      if (nextRows.has(row)) continue
-      delete row.dataset.quickSwitchLabel
-      delete row.dataset.quickSwitchIndex
-      row.querySelector<HTMLElement>('.session-quick-switch-modifier')?.replaceChildren()
-      row.querySelector<HTMLElement>('.session-quick-switch-number')?.replaceChildren()
-    }
-    selectedRows.forEach((row, index) => {
-      const position = String(index + 1)
-      if (row.dataset.quickSwitchIndex === position) return
-      row.dataset.quickSwitchIndex = position
-      row.dataset.quickSwitchLabel = `${modifierLabel}${position}`
-      const modifier = row.querySelector<HTMLElement>('.session-quick-switch-modifier')
-      const number = row.querySelector<HTMLElement>('.session-quick-switch-number')
-      if (modifier) modifier.textContent = modifierLabel
-      if (number) number.textContent = position
-    })
-
-    quickSwitchHintRowsRef.current = selectedRows
-    quickSwitchTargetsRef.current = targets
-    return targets
-  }, [clearQuickSwitchHints, isMac])
-
-  React.useEffect(() => {
-    const root = sidebarRootRef.current
-    if (!root) return
-
-    if (!quickSwitchHintsVisible) {
-      if (quickSwitchRefreshFrameRef.current !== null) {
-        cancelAnimationFrame(quickSwitchRefreshFrameRef.current)
-        quickSwitchRefreshFrameRef.current = null
-      }
-      clearQuickSwitchHints()
-      return
-    }
-
-    const refresh = (): void => {
-      if (quickSwitchRefreshFrameRef.current !== null) return
-      quickSwitchRefreshFrameRef.current = requestAnimationFrame(() => {
-        quickSwitchRefreshFrameRef.current = null
-        refreshQuickSwitchTargets()
-      })
-    }
-    refresh()
-    root.addEventListener('scroll', refresh, true)
-    window.addEventListener('resize', refresh)
-    return () => {
-      if (quickSwitchRefreshFrameRef.current !== null) {
-        cancelAnimationFrame(quickSwitchRefreshFrameRef.current)
-        quickSwitchRefreshFrameRef.current = null
-      }
-      root.removeEventListener('scroll', refresh, true)
-      window.removeEventListener('resize', refresh)
-    }
-  }, [
-    quickSwitchHintsVisible,
-    clearQuickSwitchHints,
-    refreshQuickSwitchTargets,
-    sidebarCollapsed,
-    mode,
-    viewMode,
-    conversations,
-    agentSessions,
-    pinnedConversations,
-    pinnedAgentSessions,
-    conversationGroups,
-    expandedExtraCountMap,
-    collapsedWorkspaceIds,
-    expandedArchivedProjectIds,
-    expandedDelegationParentIds,
-    collapsedDelegationParentIds,
-    activeSessionId,
-  ])
-
-  React.useEffect(() => {
-    const clearHintTimer = (): void => {
-      if (quickSwitchHintTimerRef.current !== null) {
-        clearTimeout(quickSwitchHintTimerRef.current)
-        quickSwitchHintTimerRef.current = null
-      }
-    }
-
-    const hideHints = (): void => {
-      clearHintTimer()
-      setQuickSwitchHintsVisible(false)
-    }
-
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (processedQuickSwitchEventsRef.current.has(event)) return
-      processedQuickSwitchEventsRef.current.add(event)
-      if (event.isComposing) return
-      if (settingsOpen || searchDialogOpen) return
-
-      const number = getQuickSwitchNumber(event)
-      if (number !== null && hasOnlyPrimaryModifier(event, isMac)) {
-        const targets = refreshQuickSwitchTargets()
-        const target = targets[number - 1]
-        if (!target) return
-
-        event.preventDefault()
-        event.stopPropagation()
-        if (target.type === 'agent') {
-          handleSelectAgentSession(target.id, target.title)
-        } else {
-          handleSelectConversation(target.id, target.title)
-        }
-        return
-      }
-
-      if (!isPrimaryModifierKey(event, isMac) || event.repeat) return
-      clearHintTimer()
-      quickSwitchHintTimerRef.current = setTimeout(() => {
-        quickSwitchHintTimerRef.current = null
-        if (refreshQuickSwitchTargets().length === 0) return
-        setQuickSwitchHintsVisible(true)
-      }, SESSION_QUICK_SWITCH_HINT_DELAY_MS)
-    }
-
-    const handleKeyUp = (event: KeyboardEvent): void => {
-      if (processedQuickSwitchEventsRef.current.has(event)) return
-      processedQuickSwitchEventsRef.current.add(event)
-      if (isPrimaryModifierKey(event, isMac)) {
-        hideHints()
-      }
-    }
-
-    const handleForwardedKeyDown = (event: Event): void => {
-      const forwarded = event as CustomEvent<{ event?: KeyboardEvent }>
-      const originalEvent = forwarded.detail?.event
-      if (originalEvent) handleKeyDown(originalEvent)
-    }
-
-    const handleForwardedKeyUp = (event: Event): void => {
-      const forwarded = event as CustomEvent<{ event?: KeyboardEvent }>
-      const originalEvent = forwarded.detail?.event
-      if (originalEvent) handleKeyUp(originalEvent)
-    }
-
-    window.addEventListener('keydown', handleKeyDown, true)
-    window.addEventListener('keyup', handleKeyUp, true)
-    window.addEventListener(SESSION_QUICK_SWITCH_KEYDOWN_EVENT, handleForwardedKeyDown)
-    window.addEventListener(SESSION_QUICK_SWITCH_KEYUP_EVENT, handleForwardedKeyUp)
-    window.addEventListener('blur', hideHints)
-    document.addEventListener('visibilitychange', hideHints)
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown, true)
-      window.removeEventListener('keyup', handleKeyUp, true)
-      window.removeEventListener(SESSION_QUICK_SWITCH_KEYDOWN_EVENT, handleForwardedKeyDown)
-      window.removeEventListener(SESSION_QUICK_SWITCH_KEYUP_EVENT, handleForwardedKeyUp)
-      window.removeEventListener('blur', hideHints)
-      document.removeEventListener('visibilitychange', hideHints)
-      clearHintTimer()
-    }
-  }, [
-    isMac,
-    settingsOpen,
-    searchDialogOpen,
-    handleSelectAgentSession,
-    handleSelectConversation,
-    refreshQuickSwitchTargets,
-  ])
 
   /** 重命名工作区（项目）名称 */
   const handleWorkspaceRename = React.useCallback(async (workspaceId: string, newName: string): Promise<void> => {
@@ -2661,7 +2379,7 @@ export function LeftSidebar({ width, noTransition }: LeftSidebarProps): React.Re
               </button>
             </TooltipTrigger>
             <TooltipContent side="top">
-              {`新建对话${newChatShortcutLabel ? ` (${newChatShortcutLabel})` : ''}`}
+              新建对话
             </TooltipContent>
           </Tooltip>
         </div>
@@ -2698,7 +2416,7 @@ export function LeftSidebar({ width, noTransition }: LeftSidebarProps): React.Re
       }
     }
     return rows
-  }, [activeSessionId, conversationGroups, createChat, handleRename, handleRequestDelete, handleSelectConversation, handleToggleArchive, handleTogglePin, newChatShortcutLabel, pinnedConversations, relativeTimeNow, streamingIds])
+  }, [activeSessionId, conversationGroups, createChat, handleRename, handleRequestDelete, handleSelectConversation, handleToggleArchive, handleTogglePin, pinnedConversations, relativeTimeNow, streamingIds])
 
   const chatArchivedVirtualRows = React.useMemo<VirtualSidebarRow[]>(() => {
     const rows: VirtualSidebarRow[] = []
@@ -3275,8 +2993,6 @@ export function LeftSidebar({ width, noTransition }: LeftSidebarProps): React.Re
 
     return (
       <div
-        ref={sidebarRootRef}
-        data-session-switch-hints={quickSwitchHintsVisible ? "true" : undefined}
         className={cn(
           "relative h-full flex flex-col items-center px-2",
           !noTransition && "transition-[width] duration-300",
@@ -3318,11 +3034,6 @@ export function LeftSidebar({ width, noTransition }: LeftSidebarProps): React.Re
             <TooltipContent side="right">
               <span className="flex items-center gap-2">
                 <span>展开侧边栏</span>
-                <ShortcutKeycaps
-                  shortcutId="toggle-sidebar"
-                  keycapClassName="h-5 min-w-5 px-1 text-[11px]"
-                  separatorClassName="text-[10px]"
-                />
               </span>
             </TooltipContent>
           </Tooltip>
@@ -3397,11 +3108,6 @@ export function LeftSidebar({ width, noTransition }: LeftSidebarProps): React.Re
             <TooltipContent side="right">
               <span className="flex items-center gap-2">
                 <span>{mode === "agent" ? "新会话" : "新对话"}</span>
-                <ShortcutKeycaps
-                  shortcutId="new-session"
-                  keycapClassName="h-5 min-w-5 px-1 text-[11px]"
-                  separatorClassName="text-[10px]"
-                />
               </span>
             </TooltipContent>
           </Tooltip>
@@ -3505,8 +3211,6 @@ export function LeftSidebar({ width, noTransition }: LeftSidebarProps): React.Re
   // ===== 展开状态：完整侧边栏 =====
   return (
     <div
-      ref={sidebarRootRef}
-      data-session-switch-hints={quickSwitchHintsVisible ? 'true' : undefined}
       className={cn(
         'relative h-full flex flex-col',
         !noTransition && 'transition-[width] duration-300',
@@ -3541,11 +3245,6 @@ export function LeftSidebar({ width, noTransition }: LeftSidebarProps): React.Re
           <TooltipContent side="right">
             <span className="flex items-center gap-2">
               <span>收起侧边栏</span>
-              <ShortcutKeycaps
-                shortcutId="toggle-sidebar"
-                keycapClassName="h-5 min-w-5 px-1 text-[11px]"
-                separatorClassName="text-[10px]"
-              />
             </span>
           </TooltipContent>
         </Tooltip>
@@ -3563,19 +3262,11 @@ export function LeftSidebar({ width, noTransition }: LeftSidebarProps): React.Re
             >
               <CirclePlus size={16} className="shrink-0" />
               <span>{mode === 'agent' ? '新建任务' : '新建对话'}</span>
-              <span className="ml-auto flex shrink-0 items-center opacity-70 group-hover:opacity-100">
-                <ShortcutKeycaps
-                  shortcutId="new-session"
-                  keycapClassName="h-5 min-w-5 px-1 text-[11px]"
-                  separatorClassName="text-[10px]"
-                />
-              </span>
             </button>
           </TooltipTrigger>
           <TooltipContent side="bottom">
             <span className="flex items-center gap-2">
               <span>{mode === 'agent' ? '新建任务' : '新建对话'}</span>
-              <ShortcutKeycaps shortcutId="new-session" keycapClassName="h-5 min-w-5 px-1 text-[11px]" separatorClassName="text-[10px]" />
             </span>
           </TooltipContent>
         </Tooltip>
@@ -3593,11 +3284,6 @@ export function LeftSidebar({ width, noTransition }: LeftSidebarProps): React.Re
           <TooltipContent side="bottom">
             <span className="flex items-center gap-2">
               <span>搜索</span>
-              <ShortcutKeycaps
-                shortcutId="global-search"
-                keycapClassName="h-5 min-w-5 px-1 text-[11px]"
-                separatorClassName="text-[10px]"
-              />
             </span>
           </TooltipContent>
         </Tooltip>
@@ -4132,7 +3818,7 @@ const ConversationItem = React.memo(function ConversationItem({
             startEdit()
           }}
           className={cn(
-            'session-quick-switch-row group relative w-full flex items-center gap-1.5 rounded-md py-1.5 pl-2.5 pr-1.5 transition-colors duration-100 titlebar-no-drag text-left',
+            'group relative w-full flex items-center gap-1.5 rounded-md py-1.5 pl-2.5 pr-1.5 transition-colors duration-100 titlebar-no-drag text-left',
             active && 'session-item-selected',
             streaming
               ? 'text-foreground font-medium hover:bg-foreground/[0.03]'
@@ -4183,7 +3869,6 @@ const ConversationItem = React.memo(function ConversationItem({
               menuItems={menuItems}
             />
           )}
-          <SessionQuickSwitchKeycap />
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent className="w-40 z-[9999] min-w-0 p-0.5">
@@ -4457,7 +4142,7 @@ const AgentSessionItem = React.memo(function AgentSessionItem({
             containIntrinsicSize: 'auto 30px',
           }}
           className={cn(
-            'session-quick-switch-row group relative w-full flex items-center gap-1.5 rounded-md py-1.5 pl-2.5 pr-1.5 transition-colors duration-100 titlebar-no-drag text-left',
+            'group relative w-full flex items-center gap-1.5 rounded-md py-1.5 pl-2.5 pr-1.5 transition-colors duration-100 titlebar-no-drag text-left',
             !editing && 'cursor-grab active:cursor-grabbing',
             active && 'agent-session-item-active',
             leftAccent
@@ -4598,7 +4283,6 @@ const AgentSessionItem = React.memo(function AgentSessionItem({
                 onMenuOpenChange={setMenuOpen}
                 menuItems={menuItems}
               />
-              <SessionQuickSwitchKeycap />
             </>
           )}
         </div>
@@ -4986,7 +4670,6 @@ const AgentProjectGroupItem = React.memo(function AgentProjectGroupItem({
           <TooltipContent side="top">
             <span className="flex items-center gap-2">
               <span>新建会话</span>
-              <ShortcutKeycaps shortcutId="new-session" keycapClassName="h-5 min-w-5 px-1 text-[11px]" separatorClassName="text-[10px]" />
             </span>
           </TooltipContent>
         </Tooltip>

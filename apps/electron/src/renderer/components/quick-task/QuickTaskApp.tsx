@@ -127,20 +127,6 @@ export function QuickTaskApp(): React.ReactElement {
         window.electronAPI.hideQuickTask()
         return
       }
-
-      const isMac = navigator.userAgent.includes('Mac')
-      const mod = isMac ? e.metaKey : e.ctrlKey
-
-      if (mod && e.key === '1') {
-        e.preventDefault()
-        setMode('chat')
-        return
-      }
-      if (mod && e.key === '2') {
-        e.preventDefault()
-        setMode('agent')
-        return
-      }
     }
 
     window.addEventListener('keydown', handleKeyDown)
@@ -330,13 +316,6 @@ export function QuickTaskApp(): React.ReactElement {
                 {modelInfo.channelName} / {modelInfo.modelId}
               </span>
             )}
-          </div>
-
-          {/* 快捷键提示 */}
-          <div className="flex items-center gap-2 text-[10px] text-muted-foreground/40">
-            <span>⌘1 Chat</span>
-            <span>⌘2 Agent</span>
-            <span>Esc 关闭</span>
           </div>
         </div>
 

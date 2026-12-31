@@ -6,7 +6,7 @@
  * 思路：每个可接收语音输入的编辑器在获得焦点时注册自己的 ID，主进程派发 CustomEvent 时，
  * 由各编辑器自行判断"上次聚焦的目标 ID 是否是自己"，是则消费事件并 preventDefault。
  *
- * 为什么不用 document.activeElement：用户点击语音按钮 / 触发快捷键时编辑器会失焦，
+ * 为什么不用 document.activeElement：用户点击语音按钮时编辑器会失焦，
  * 等识别完成回填时已经不再聚焦在编辑器上。
  */
 

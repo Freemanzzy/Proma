@@ -4,8 +4,8 @@
  * 标签页切换/关闭时，需要把 appMode、currentConversationId、
  * currentAgentSessionId、currentAgentWorkspaceId、unviewedCompletedSessionIds
  * 等全局状态同步到新激活的标签。该逻辑原本在 TabBar.handleClose 和
- * GlobalShortcuts.handleCloseTab 中各写一份，此 hook 统一封装，避免
- * 两处出现细节漂移（历史上 GlobalShortcuts 曾漏掉清除 unviewedCompleted
+ * DesktopEvents.handleCloseTab 中各写一份，此 hook 统一封装，避免
+ * 两处出现细节漂移（历史上 DesktopEvents 曾漏掉清除 unviewedCompleted
  * 与该条分支对齐）。
  */
 

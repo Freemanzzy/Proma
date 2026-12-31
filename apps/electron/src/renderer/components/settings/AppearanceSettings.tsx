@@ -81,12 +81,6 @@ const ICON_VARIANTS: readonly IconVariant[] = [
   { id: 'futuristic', name: '未来质感', src: promaFuturisticLogo, previewBg: 'bg-[#4a4a4a]' },
 ] as const
 
-/** 根据平台返回缩放快捷键提示 */
-const isMac = navigator.userAgent.includes('Mac')
-const ZOOM_HINT = isMac
-  ? '使用 ⌘+ 放大、⌘- 缩小、⌘0 恢复默认大小'
-  : '使用 Ctrl++ 放大、Ctrl+- 缩小、Ctrl+0 恢复默认大小'
-
 export function AppearanceSettings(): React.ReactElement {
   const [themeMode, setThemeMode] = useAtom(themeModeAtom)
   const systemIsDark = useAtomValue(systemIsDarkAtom)
@@ -128,7 +122,7 @@ export function AppearanceSettings(): React.ReactElement {
 
           <SettingsRow
             label="界面缩放"
-            description={ZOOM_HINT}
+            description="可通过视图菜单放大、缩小或重置界面"
           />
 
           <SettingsSegmentedControl

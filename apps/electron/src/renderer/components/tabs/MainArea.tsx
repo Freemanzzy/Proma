@@ -6,7 +6,7 @@
  */
 
 import * as React from 'react'
-import { useAtom, useAtomValue, useSetAtom } from 'jotai'
+import { useAtomValue, useSetAtom } from 'jotai'
 import {
   tabsAtom,
   activeTabIdAtom,
@@ -23,10 +23,6 @@ import { AgentSkillsView } from '@/components/agent-skills/AgentSkillsView'
 import { VaultView } from '@/components/vault/VaultView'
 import { automationFormAtom } from '@/atoms/automation-atoms'
 import { activeViewAtom } from '@/atoms/active-view'
-import { registerShortcut } from '@/lib/shortcut-registry'
-import {
-  currentSessionSidePanelOpenAtom,
-} from '@/atoms/agent-atoms'
 
 export function MainArea(): React.ReactElement {
   useTrackSessionView()
@@ -43,15 +39,6 @@ export function MainArea(): React.ReactElement {
   const contentTabId = activeTab?.type === 'agent' ? activeTabId : deferredActiveTabId
   // Agent 会话从左侧历史列表切换，中心区不再重复展示同一组顶部 Tab。
   const showCenterTabBar = activeTab?.type !== 'agent'
-  const [isRightPanelOpen, setRightPanelOpen] = useAtom(currentSessionSidePanelOpenAtom)
-  const toggleRightPanel = React.useCallback(() => {
-    if (activeTab?.type !== 'agent') return
-    setRightPanelOpen(!isRightPanelOpen)
-  }, [activeTab?.type, isRightPanelOpen, setRightPanelOpen])
-
-  // 不能依赖 TabBar 注册：Agent 会话已不渲染中心 TabBar，快捷键需要在常驻主内容区监听。
-  React.useEffect(() => registerShortcut('toggle-right-panel', toggleRightPanel), [toggleRightPanel])
-
   React.useEffect(() => {
     if (tabs.length > 0 && !activeTabId) setActiveTabId(tabs[0]!.id)
   }, [tabs, activeTabId, setActiveTabId])

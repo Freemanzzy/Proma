@@ -735,7 +735,7 @@ export function VoiceDictationApp({ embedded = false }: { embedded?: boolean }):
           <div className="overflow-hidden rounded-lg bg-muted/45">
             <div ref={hintBarRef} className="flex min-h-8 shrink-0 items-center justify-between gap-3 px-3 py-1.5 text-xs leading-4 text-muted-foreground">
               <span className="truncate">
-                Ctrl+～ 停止 · 外部写入光标 · Proma 激活时写入 Chat / Agent
+                再次点击麦克风停止语音输入
               </span>
               {commitResult && (
                 <span className="flex shrink-0 items-center gap-1.5">
@@ -757,7 +757,7 @@ export function VoiceDictationApp({ embedded = false }: { embedded?: boolean }):
                 {transcript || (
                   <span className="text-muted-foreground/60">
                     {status === 'idle'
-                      ? '等待 Ctrl+～ 唤起'
+                      ? '等待语音输入'
                       : status === 'connecting'
                         ? '准备麦克风...'
                         : '请开始说话'}

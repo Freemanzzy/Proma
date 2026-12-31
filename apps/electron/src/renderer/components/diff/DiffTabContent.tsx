@@ -6,7 +6,7 @@
  */
 
 import * as React from 'react'
-import { ChevronRight, Code2, Copy, Check, Eye, FolderOpen, List, Pencil, RotateCw, Save, WrapText, X } from 'lucide-react'
+import { ChevronRight, Code2, Copy, Check, Eye, FolderOpen, List, Pencil, RotateCw, Save, Search, WrapText, X } from 'lucide-react'
 import { atom, useAtom, useAtomValue, useSetAtom } from 'jotai'
 import DOMPurify from 'dompurify'
 import { File as PierreFile } from '@pierre/diffs/react'
@@ -37,8 +37,6 @@ import {
 } from '@/atoms/chat-atoms'
 import { markdownTocOpenAtom } from '@/atoms/markdown-toc'
 import { useFocusAgentSessionInput } from '@/hooks/useFocusAgentSessionInput'
-import { useShortcut } from '@/hooks/useShortcut'
-import { initShortcutRegistry } from '@/lib/shortcut-registry'
 import { DiffView } from './DiffView'
 import { LiveMarkdownEditor, type LiveMarkdownEditorHandle, type LiveMarkdownTextSelection } from '@/components/markdown/LiveMarkdownEditor'
 import { createLiveMarkdownImageResolver } from '@/components/markdown/live-markdown-media'
@@ -99,7 +97,6 @@ function getPreviewTargetPath(filePath: string, dirPath: string): string {
   return isAbsoluteFilePath(filePath) ? filePath : `${dirPath.replace(/[\\/]+$/, '')}/${filePath}`
 }
 
-const FILE_FIND_SHORTCUT_OPTIONS = { exclusive: true }
 
 /**
  * 预览内容按 session、路径、version 与解析范围做 LRU 缓存。
@@ -383,17 +380,6 @@ export function DiffTabContent({ filePath, dirPath, sessionId, gitRoot, previewO
   const previewWrapLabel = codeWrap
     ? '当前为自动换行，点击改为横向滚动'
     : '当前为横向滚动，点击改为自动换行'
-
-  React.useEffect(() => {
-    initShortcutRegistry()
-  }, [])
-
-  useShortcut(
-    'file-find',
-    React.useCallback(() => setFindOpen(true), []),
-    true,
-    FILE_FIND_SHORTCUT_OPTIONS,
-  )
 
   const findContentKey = React.useMemo(() => JSON.stringify({
     filePath,
@@ -1838,6 +1824,18 @@ export function DiffTabContent({ filePath, dirPath, sessionId, gitRoot, previewO
           <WebRemoteFileDownloadButton filePath={filePath} fileAccess={fileAccess} disabled={loading} />
         )}
 
+        {!isPdf && !isImage && (
+          <button
+            type="button"
+            className="p-1 rounded hover:bg-foreground/[0.06] text-foreground/50 hover:text-foreground shrink-0"
+            aria-label="文件内查找"
+            title="文件内查找"
+            aria-expanded={findOpen}
+            onClick={() => setFindOpen(!findOpen)}
+          >
+            <Search className="size-3.5" />
+          </button>
+        )}
         {toolbarActions}
       </div>
 

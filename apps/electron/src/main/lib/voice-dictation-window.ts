@@ -36,15 +36,6 @@ interface VoiceDictationToggleOptions {
   sourceInputId?: string
 }
 
-/**
- * 保留原导出以兼容启动流程；Proma 内部听写不再创建独立窗口。
- */
-export function createVoiceDictationWindow(): void {
-  const mainWindow = getMainWindow()
-  if (!mainWindow || mainWindow.isDestroyed()) return
-  installVoiceDictationMediaPermissions(mainWindow)
-}
-
 export function toggleVoiceDictationWindow(options: VoiceDictationToggleOptions = {}): void {
   if (!isVoiceDictationEnabled()) {
     console.log('[语音输入] 功能未启用，忽略唤起请求')
@@ -222,7 +213,7 @@ function sendIndicatorState(): void {
   })
 }
 
-function installVoiceDictationMediaPermissions(win: BrowserWindow): void {
+export function installVoiceDictationMediaPermissions(win: BrowserWindow): void {
   const voiceSession = win.webContents.session
 
   voiceSession.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {

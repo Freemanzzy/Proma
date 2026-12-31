@@ -77,11 +77,9 @@ import { ArrowUpRight } from 'lucide-react'
 import { diffCapabilities } from '@proma/shared'
 import type { WorkspaceCapabilities } from '@proma/shared'
 import { showCapabilityChangeToasts } from './lib/capabilities-toast'
-import { GlobalShortcuts } from './components/shortcuts/GlobalShortcuts'
+import { DesktopEvents } from './components/DesktopEvents'
 import { VoiceDictationApp } from './components/voice-dictation/VoiceDictationApp'
-import { TabSwitcher } from './components/tabs/TabSwitcher'
 import { PromaLogo } from './lib/model-logo'
-import { initShortcutRegistry, updateShortcutOverrides } from './lib/shortcut-registry'
 import { triggerLegacyScratchPadMigration } from './lib/legacy-scratch-pad-migration'
 import { initializePerformanceMonitor } from './lib/performance-monitor'
 import { usePersonalThemePalette } from './lib/personal-theme-palette'
@@ -464,23 +462,6 @@ function UpdaterInitializer(): null {
     if (scheduledToastIdRef.current !== null) toast.dismiss(scheduledToastIdRef.current)
   }, [])
 
-  return null
-}
-
-/**
- * 定时任务初始化组件
- *
- * 加载全部定时任务，并订阅主进程的变更事件（运行完成/状态变化）刷新列表。
- */
-function PlanningShortcutInitializer(): null {
-  useEffect(() => {
-    initShortcutRegistry()
-    void window.electronAPI.getSettings().then((settings) => {
-      updateShortcutOverrides(settings.shortcutOverrides ?? {})
-    }).catch((error) => {
-      console.error('[任务/日程] 加载快捷键设置失败:', error)
-    })
-  }, [])
   return null
 }
 
@@ -1098,8 +1079,7 @@ if (isQuickTaskWindow) {
         <TabStatePersistenceInitializer />
         <LegacyScratchPadMigrationInitializer />
         <VoiceDictationApp embedded />
-        <GlobalShortcuts />
-        <TabSwitcher />
+        <DesktopEvents />
         <App />
       </PersonalAppErrorBoundary>
     </React.StrictMode>

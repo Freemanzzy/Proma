@@ -101,7 +101,6 @@ import {
 import { getPlanModeChangeFromToolName, updatePlanModeSessionSet } from '@/lib/agent-plan-mode'
 import { detectIsWindows } from '@/lib/platform'
 import { arePathsEqual, getInactiveSessionFileChangePaths, getSessionFileChangeKind, getOwnedSessionWatcherPaths, removeSessionFileChange, upsertSessionFileChange, type SessionFileChange } from '@/lib/session-file-changes'
-import { rememberStopGenerationTarget } from '@/lib/stop-generation-target'
 import { doesWorkspaceChangeAffectPreview } from '@/components/diff/preview-open-path'
 import { openPreviewInStore } from '@/components/diff/preview-opener'
 import { removeQueuedMessage, createQueuedAgentStreamState, createAgentQueuedMessage, selectQueuedMessageRecoverySessionIds } from '@/lib/agent-message-queue'
@@ -789,9 +788,6 @@ export function useGlobalAgentListeners(): void {
             next.set(upserted.parentSessionId!, getDelegationSidePanelTab())
             return next
           })
-          // The UI has actively replaced the right observation slot with this child. Keep the
-          // global stop shortcut aligned even though no AgentView pointer event has fired yet.
-          rememberStopGenerationTarget({ kind: 'agent', sessionId: upserted.id })
         }
       }
 

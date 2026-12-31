@@ -1,7 +1,7 @@
 /**
  * useCloseTab — 统一的当前会话入口关闭逻辑
  *
- * 被 TabBar（×按钮/中键）和 GlobalShortcuts（Cmd+W）共用，
+ * 被 TabBar（×按钮/中键）和 DesktopEvents（文件菜单）共用，
  *
  * 关键行为：
  * - 关闭当前会话入口只回到 Scratch Pad，不停止后台 Agent

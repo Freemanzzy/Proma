@@ -8,6 +8,8 @@
 import * as React from 'react'
 import { PersonalComputerUseSettingsToggle } from './personal-computer-use-settings'
 import { useAtom } from 'jotai'
+import { sendWithCmdEnterAtom } from '@/atoms/send-mode'
+import { toast } from 'sonner'
 import { Camera, Check, ExternalLink, ImagePlus, Play, Volume2 } from 'lucide-react'
 import Picker from '@emoji-mart/react'
 import data from '@emoji-mart/data'
@@ -63,6 +65,21 @@ interface EmojiMartEmoji {
 }
 
 export function GeneralSettings(): React.ReactElement {
+  const [sendWithCmdEnter, setSendWithCmdEnter] = useAtom(sendWithCmdEnterAtom)
+  const [savingSendMode, setSavingSendMode] = React.useState(false)
+  const saveSendMode = async (checked: boolean): Promise<void> => {
+    if (savingSendMode) return
+    setSavingSendMode(true)
+    try {
+      await window.electronAPI.updateSettings({ sendWithCmdEnter: checked })
+      setSendWithCmdEnter(checked)
+    } catch {
+      toast.error('保存发送方式失败')
+    } finally {
+      setSavingSendMode(false)
+    }
+  }
+
   const [userProfile, setUserProfile] = useAtom(userProfileAtom)
   const [notificationsEnabled, setNotificationsEnabled] = useAtom(notificationsEnabledAtom)
   const [notificationSoundEnabled, setNotificationSoundEnabled] = useAtom(notificationSoundEnabledAtom)
@@ -304,6 +321,13 @@ export function GeneralSettings(): React.ReactElement {
           >
             <span className="text-[13px] text-foreground/40">简体中文</span>
           </SettingsRow>
+          <SettingsToggle
+            label="使用 ⌘ / Ctrl + Enter 发送消息"
+            description="开启后 Enter 换行；关闭后 Enter 发送，Shift + Enter 换行。"
+            checked={sendWithCmdEnter}
+            disabled={savingSendMode}
+            onCheckedChange={(checked) => { void saveSendMode(checked) }}
+          />
           <SettingsToggle
             label="Todo"
             description="显示 Todo 入口，并允许 Agent 使用 Todo 相关工具"

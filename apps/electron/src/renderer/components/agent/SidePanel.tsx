@@ -108,7 +108,6 @@ import {
 } from '@/lib/right-panel-tab-history'
 import { getDelegatedChildSessionStatus, getDelegationStatusIconClass } from '@/lib/agent-session-list'
 import { markSessionCompletionViewed } from '@/lib/agent-completion-presence'
-import { rememberStopGenerationTarget } from '@/lib/stop-generation-target'
 import { PersonalRemoteTerminal } from '@/components/personal/PersonalRemoteTerminal'
 import { isRemoteTerminalView } from '@/lib/personal-remote-terminal'
 import { TerminalTabContent } from '@/components/tabs/TerminalTabContent'
@@ -1052,22 +1051,12 @@ export function SidePanel({ sessionId, sessionPath, activeTab, onTabChange, widt
   }, [setUnviewedDelegatedCompleted])
 
   const handleCloseSidePanel = React.useCallback(() => {
-    // Closing the whole right workspace hides every auxiliary conversation.
-    rememberStopGenerationTarget({ kind: 'agent', sessionId })
     setIsOpen(false)
-  }, [sessionId, setIsOpen])
+  }, [setIsOpen])
 
   const handleWorkspaceTabChange = React.useCallback((tab: AgentSidePanelTab) => {
     if (tab === 'delegation' && sideDelegationSessionId) {
-      rememberStopGenerationTarget({ kind: 'agent', sessionId: sideDelegationSessionId })
       markDelegationSessionViewed(sideDelegationSessionId)
-    } else {
-      const explorationSessionId = getExplorationSessionIdFromSidePanelTab(tab)
-      if (explorationSessionId && sideTemporaryAgents.some((branch) => branch.sessionId === explorationSessionId)) {
-        rememberStopGenerationTarget({ kind: 'agent', sessionId: explorationSessionId })
-      } else if (tab === 'chat' && sideChatConversationId) {
-        rememberStopGenerationTarget({ kind: 'chat', sessionId: sideChatConversationId })
-      }
     }
 
     // 记忆编辑器采用防抖自动保存，并在组件卸载时 flush；切换组件不丢草稿。
@@ -1084,7 +1073,7 @@ export function SidePanel({ sessionId, sessionPath, activeTab, onTabChange, widt
     }
     if (split) updateSplit(selectRightWorkspaceSplitTab(split, tab))
     onTabChange(tab)
-  }, [markDelegationSessionViewed, onTabChange, previewFiles, sessionId, setPreviewFileMap, sideChatConversationId, sideDelegationSessionId, sideTemporaryAgents, split, updateSplit])
+  }, [markDelegationSessionViewed, onTabChange, previewFiles, sessionId, setPreviewFileMap, sideDelegationSessionId, split, updateSplit])
 
   // 外部事件仍只更新兼容 activeTab；分屏时把新目标落到当前焦点 Pane。
   React.useEffect(() => {

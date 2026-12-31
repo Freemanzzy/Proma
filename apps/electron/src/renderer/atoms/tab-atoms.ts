@@ -77,9 +77,6 @@ export const tabsAtom = atom<TabItem[]>([])
 /** 当前激活的标签 ID */
 export const activeTabIdAtom = atom<string | null>(null)
 
-/** 标签页 MRU（最近使用）顺序，最近使用的 ID 排在前面 */
-export const tabMruAtom = atom<string[]>([])
-
 /**
  * 每会话视图状态 Map（仅运行期内存态，不持久化）。
  * key = sessionId，value = { previewTabOpen, lastView }。
@@ -114,7 +111,7 @@ export const activeTabAtom = atom<TabItem | null>((get) => {
 
 /**
  * 当前活跃标签所属的会话 ID。
- * 预览 Tab 归一化为其 owner 会话的 sessionId，使"会话高亮"与"Ctrl+Tab 定位"
+ * 预览 Tab 归一化为其 owner 会话的 sessionId，使"会话高亮"与"会话定位"
  * 都把预览 Tab 视为所属会话的一部分（preview tab 的 id 自身不参与这些判定）。
  */
 export const activeSessionIdAtom = atom<string | null>((get) => {
@@ -266,7 +263,7 @@ export function openTab(
 /**
  * 从视图状态与预览文件 Map 构造 openTab 的 restore 提示。
  * 仅当该会话预览 Tab 处于打开状态且确实有预览文件时才返回提示，否则返回 undefined。
- * 供 useOpenSession / TabSwitcher 等切换入口在调用 openTab 前读取 atom 后传入。
+ * 供 useOpenSession 等切换入口在调用 openTab 前读取 atom 后传入。
  */
 export function buildOpenTabRestore(
   sessionId: string,

@@ -17,7 +17,6 @@ import { Input } from '@/components/ui/input'
 import { UserAvatar } from '@/components/chat/UserAvatar'
 import { getModelLogo, resolveModelProvider } from '@/lib/model-logo'
 import { channelsAtom } from '@/atoms/chat-atoms'
-import { useShortcut } from '@/hooks/useShortcut'
 import { cn } from '@/lib/utils'
 import { MAX_SEARCH_QUERY_SOURCE_LENGTH } from '@proma/shared'
 import type { SessionMessageSearchResponse, SessionMessageSearchResult } from '@proma/shared'
@@ -311,18 +310,6 @@ export function ScrollMinimap({ items, searchMessages, onRevealSearchResult }: S
   React.useEffect(() => {
     if (!hovered) setSearchQuery('')
   }, [hovered])
-
-  // ── Cmd+F / Ctrl+F 快捷键：打开面板并聚焦搜索 ──
-
-  const handleShortcutOpen = React.useCallback(() => {
-    if (closeTimerRef.current) clearTimeout(closeTimerRef.current)
-    if (fadeTimerRef.current) clearTimeout(fadeTimerRef.current)
-    if (openTimerRef.current) { clearTimeout(openTimerRef.current); openTimerRef.current = undefined }
-    setIsLeaving(false)
-    setHovered(true)
-  }, [])
-
-  useShortcut('file-find', handleShortcutOpen, items.length >= MIN_ITEMS)
 
   // ── 鼠标进出控制（仅迷你地图区域） ──
 
