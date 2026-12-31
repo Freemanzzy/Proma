@@ -1524,6 +1524,41 @@ body {
   stroke: hsl(var(--ring) / 0.7);
 }
 
+/* 消息栏可能比窗口窄很多：只有表格横滚，正文和整条消息不随之移动。 */
+.message-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  margin-block: 1.5em;
+  scrollbar-color: auto;
+}
+
+.prose .message-table-scroll > table {
+  margin: 0;
+}
+
+.message-table-scroll :is(th, td) {
+  min-width: 5.5em;
+}
+
+/* 显式指定尺寸，让 macOS 的覆盖式滚动条在有溢出时也有可见拖柄。 */
+.message-table-scroll::-webkit-scrollbar {
+  height: 10px;
+}
+
+.message-table-scroll::-webkit-scrollbar-track {
+  background: hsl(var(--muted-foreground) / 0.09);
+  border-radius: 999px;
+}
+
+.message-table-scroll::-webkit-scrollbar-thumb {
+  background: hsl(var(--muted-foreground) / 0.5);
+  border-radius: 999px;
+}
+
+.message-table-scroll::-webkit-scrollbar-thumb:hover {
+  background: hsl(var(--muted-foreground) / 0.75);
+}
+
 /* ===== prose inline code：移除 Tailwind Typography 默认的前后反引号伪元素 ===== */
 .prose code::before,
 .prose code::after {
