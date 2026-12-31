@@ -10,7 +10,9 @@
 
 ## 与上游的差异
 
-- 桌面消息宽表格横向滚动（2026-12-31，功能分支）：`MessageResponse` 为每张表格提供独立的底部滚动条，Web Remote 沿用原有表格渲染。
+- 个人版不再注册自定义和系统级全局快捷键（2026-12-31，已合入）。发送方式移至通用设置，文件菜单按需创建快速任务，保留标准编辑、语音按钮和鼠标操作。旧快捷键设置不读取、不主动清理。
+
+- 桌面消息宽表格横向滚动（2026-12-31，已合入）：`MessageResponse` 为每张表格提供独立的底部滚动条，Web Remote 沿用原有表格渲染。
 
 - 修复 `CodeBlock` 流式高亮卸载触发 `TypeError: Illegal invocation`（2026-12-30，功能分支）：`packages/ui/src/code-block/throttled-latest.ts` 新增 `createGlobalThrottleClock()` 以闭包包裹 `Date.now` / `globalThis.setTimeout` / `globalThis.clearTimeout` 并在 `cancel()` 先清空引用，替换 `CodeBlock.tsx` 此前直接传入未绑定 `clearTimer: clearTimeout` 的写法，根治代码块在 80ms 流式节流窗口内卸载时因 Chromium WebIDL receiver 校验失败触发组件/整窗异常的问题（由 `74028b03` 渲染诊断实证捕获 4 次，其中 1 次命中顶层 `PersonalAppErrorBoundary`）。详见 changelog 同日记录。
 

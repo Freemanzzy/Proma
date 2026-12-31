@@ -64,15 +64,8 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { cn } from '@/lib/utils'
-import { getActiveAccelerator, getAcceleratorDisplay } from '@/lib/shortcut-registry'
-import { registerShortcut } from '@/lib/shortcut-registry'
 import { supportsChannelPlanQuota } from '@/lib/channel-plan-quota'
-import {
-  clearStopGenerationTarget,
-  getStopGenerationTarget,
-  rememberStopGenerationTarget,
-} from '@/lib/stop-generation-target'
-import { previewFileMapAtom, previewPanelOpenMapAtom, quotedSelectionMapAtom, currentQuotedSelectionAtom } from '@/atoms/preview-atoms'
+import { quotedSelectionMapAtom, currentQuotedSelectionAtom } from '@/atoms/preview-atoms'
 import type { QuotedSelection } from '@/atoms/preview-atoms'
 import {
   agentStreamingStatesAtom,
@@ -128,7 +121,7 @@ import { todoPlanningGroupsAtom } from '@/atoms/planning-atoms'
 import { useOpenSession } from '@/hooks/useOpenSession'
 import { draftSessionIdsAtom } from '@/atoms/draft-session-atoms'
 import { upsertAgentSession } from '@/lib/agent-session-list'
-import { sendWithCmdEnterAtom } from '@/atoms/shortcut-atoms'
+import { sendWithCmdEnterAtom } from '@/atoms/send-mode'
 import { useOpenPreview } from '@/components/diff/preview-opener'
 import type { AgentDeferredQueueMessageInput, AgentSendInput, AgentPendingFile, AgentThinkingLevel, FileDialogLargeFile, FileDialogResult, ModelOption, ReasoningCapability, SDKMessage, SDKUserMessage } from '@proma/shared'
 import { inferContextWindow, inferReasoningTransport, isCodexFastModeSupportedModel, MAX_ATTACHMENT_SIZE, normalizeReasoningCapabilityLevel, normalizeReasoningLevel, resolveReasoningCapability, resolveReasoningProfile } from '@proma/shared'
@@ -476,15 +469,6 @@ function isWebRemoteTouchDevice(): boolean {
 
 export function AgentView({ sessionId, embedded = false }: AgentViewProps): React.ReactElement {
   const store = useStore()
-  const stopShortcutTarget = React.useMemo(() => ({ kind: 'agent' as const, sessionId }), [sessionId])
-  const markStopShortcutTarget = React.useCallback(() => {
-    rememberStopGenerationTarget(stopShortcutTarget)
-  }, [stopShortcutTarget])
-
-  React.useEffect(() => {
-    return () => clearStopGenerationTarget(stopShortcutTarget)
-  }, [stopShortcutTarget])
-
   const initialCachedEntry = store.get(agentSDKMessagesCacheAtom).get(sessionId)
   const initialCachedMessages = initialCachedEntry?.messages
   const [persistedSDKMessages, setPersistedSDKMessages] = React.useState<SDKMessage[]>(
@@ -2764,17 +2748,7 @@ export function AgentView({ sessionId, embedded = false }: AgentViewProps): Reac
     }
   }, [rewindTargetUuid, sessionId, store])
 
-  // 仅处理全局快捷键明确指向本会话的停止事件；父/子会话可同时挂载。
-  React.useEffect(() => {
-    const handler = (event: Event): void => {
-      const target = getStopGenerationTarget(event)
-      if (target?.kind === 'agent' && target.sessionId === sessionId && streaming) handleStop()
-    }
-    window.addEventListener('proma:stop-generation', handler)
-    return () => window.removeEventListener('proma:stop-generation', handler)
-  }, [sessionId, streaming, handleStop])
-
-  // 监听快捷键系统分发的 focus-input 事件（Cmd+L）
+  // 处理会话切换和听写后的输入框聚焦
   React.useEffect(() => {
     const handler = (): void => {
       const proseMirror = document.querySelector('[data-input-mode="agent"] .ProseMirror') as HTMLElement | null
@@ -2909,33 +2883,6 @@ export function AgentView({ sessionId, embedded = false }: AgentViewProps): Reac
     setQueuedMessages((prev) => moveQueuedMessage(prev, sourceId, targetId, placement))
   }, [sessionId, setQueuedMessages])
 
-  // ===== 预览 Tab 快捷键 =====
-  const setPreviewOpenMap = useSetAtom(previewPanelOpenMapAtom)
-
-  const togglePreviewPanel = React.useCallback(() => {
-    const nextOpen = !(store.get(previewPanelOpenMapAtom).get(sessionId) ?? false)
-    const currentPreviewFile = store.get(previewFileMapAtom).get(sessionId) ?? null
-    if (nextOpen && currentPreviewFile) {
-      // 统一交给 opener：会复用/激活对应的动态预览 Tab，而非写入旧的 `preview` 状态。
-      openPreview(sessionId, currentPreviewFile)
-      return
-    }
-    setPreviewOpenMap((previous) => {
-      const next = new Map(previous)
-      next.set(sessionId, false)
-      return next
-    })
-    setSidePanelTabMap((tabs) => {
-      const nextTabs = new Map(tabs)
-      nextTabs.set(sessionId, 'files')
-      return nextTabs
-    })
-  }, [openPreview, sessionId, setPreviewOpenMap, setSidePanelTabMap, store])
-
-  React.useEffect(() => {
-    return registerShortcut('toggle-preview-panel', togglePreviewPanel)
-  }, [togglePreviewPanel])
-
   const [inputHasContent, setInputHasContent] = React.useState(
     () => (store.get(agentSessionDraftsAtom).get(sessionId) ?? '').trim().length > 0,
   )
@@ -3064,7 +3011,7 @@ export function AgentView({ sessionId, embedded = false }: AgentViewProps): Reac
         </Button>
       </TooltipTrigger>
       <TooltipContent side="top">
-        <p>{isStopping ? '停止未确认，再次发送中断请求' : `停止 Agent (${getAcceleratorDisplay(getActiveAccelerator('stop-generation'))})`}</p>
+        <p>{isStopping ? '停止未确认，再次发送中断请求' : '停止 Agent'}</p>
       </TooltipContent>
     </Tooltip>
   )
@@ -3141,8 +3088,6 @@ export function AgentView({ sessionId, embedded = false }: AgentViewProps): Reac
     <SkillMentionNamesProvider workspaceSlug={workspaceSlug}>
       <div
         className="flex h-full min-h-0 flex-1 min-w-0 flex-col overflow-hidden"
-        onFocusCapture={markStopShortcutTarget}
-        onPointerDownCapture={markStopShortcutTarget}
       >
         {/* 临时 Agent 已由右侧 Tab 表明归属，避免在窄面板重复渲染全局标题栏。 */}
         {!embedded && <AgentHeader sessionId={sessionId} />}

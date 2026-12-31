@@ -547,7 +547,7 @@ export function DiffPanelTabBar({
                 <PanelRight className="size-4" />
               </button>
             </TooltipTrigger>
-            <TooltipContent side="bottom">折叠右侧工作区 ({navigator.platform.includes('Mac') ? '⌘⇧B' : 'Ctrl+Shift+B'})</TooltipContent>
+            <TooltipContent side="bottom">折叠右侧工作区</TooltipContent>
           </Tooltip>
         )}
       </div>

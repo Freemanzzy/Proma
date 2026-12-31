@@ -1,14 +1,3 @@
-/**
- * GlobalShortcuts — 全局快捷键注册 + 初始化组件
- *
- * 在 main.tsx 顶层挂载（类似 AgentListenersInitializer），永不销毁。
- * 负责：
- * 1. 初始化快捷键注册表
- * 2. 从 settings 加载用户自定义配置
- * 3. 注册所有应用级快捷键的 handler
- * 4. 监听菜单 IPC 事件（Cmd+W 关闭标签）
- */
-
 import { useEffect, useCallback } from 'react'
 import { useAtomValue, useSetAtom, useAtom, useStore } from 'jotai'
 import { appModeAtom } from '@/atoms/app-mode'
@@ -18,11 +7,9 @@ import {
   tabsAtom,
   activeTabIdAtom,
   activeTabAtom,
-  sidebarCollapsedAtom,
   openTab,
 } from '@/atoms/tab-atoms'
-import { shortcutOverridesAtom, sendWithCmdEnterAtom } from '@/atoms/shortcut-atoms'
-import { shortcutGuideOpenAtom } from '@/atoms/shortcut-guide'
+import { sendWithCmdEnterAtom } from '@/atoms/send-mode'
 import {
   agentPendingPromptAtom,
   agentSessionDraftHtmlAtom,
@@ -36,8 +23,6 @@ import {
   agentWorkspacesAtom,
   agentAttachedFilesMapAtom,
   agentDiffPanelTabAtom,
-  agentSideDelegationMapAtom,
-  agentSidePanelSplitMapAtom,
   currentSessionSidePanelOpenAtom,
   isWorkspaceComponentTab,
 } from '@/atoms/agent-atoms'
@@ -51,15 +36,9 @@ import {
 } from '@/atoms/chat-atoms'
 import { activeViewAtom } from '@/atoms/active-view'
 import { useCreateSession } from '@/hooks/useCreateSession'
-import { useShortcut } from '@/hooks/useShortcut'
 import { useCloseTab } from '@/hooks/useCloseTab'
-import {
-  initShortcutRegistry,
-  updateShortcutOverrides,
-} from '@/lib/shortcut-registry'
 import { getFileParentPath } from '@/lib/file-utils'
-import { getAgentSessionMetadataRevision, isDelegationObservationVisible, mergeAgentSessionSnapshotWithChanges } from '@/lib/agent-session-list'
-import { getLastInteractedStopTarget, resolveStopGenerationTarget } from '@/lib/stop-generation-target'
+import { getAgentSessionMetadataRevision, mergeAgentSessionSnapshotWithChanges } from '@/lib/agent-session-list'
 import { CLOSE_ACTIVE_RIGHT_WORKSPACE_TAB_EVENT } from '@/lib/right-workspace-events'
 import {
   shouldFallbackVoiceDictationToActiveTab,
@@ -67,21 +46,12 @@ import {
   VOICE_DICTATION_PREVIEW_EVENT,
 } from '@/lib/voice-input-focus'
 
-/**
- * 快捷键初始化 + 全局 Handler 注册
- *
- * 挂载后从 settings 加载自定义配置，并注册所有应用级快捷键。
- */
-export function GlobalShortcuts(): null {
-  const [appMode, setAppMode] = useAtom(appModeAtom)
+/** 主窗口处理原生菜单、托盘、快速任务和语音输入事件。 */
+export function DesktopEvents(): null {
   const [settingsOpen, setSettingsOpen] = useAtom(settingsOpenAtom)
   const channelFormDirty = useAtomValue(channelFormDirtyAtom)
   const setSettingsCloseRequested = useSetAtom(settingsCloseRequestedAtom)
   const [searchOpen, setSearchOpen] = useAtom(searchDialogOpenAtom)
-  const [shortcutGuideOpen, setShortcutGuideOpen] = useAtom(shortcutGuideOpenAtom)
-  const [sidebarCollapsed, setSidebarCollapsed] = useAtom(sidebarCollapsedAtom)
-  const setShortcutOverrides = useSetAtom(shortcutOverridesAtom)
-  const shortcutOverrides = useAtomValue(shortcutOverridesAtom)
   const setSendWithCmdEnter = useSetAtom(sendWithCmdEnterAtom)
   const { createChat, createAgent } = useCreateSession()
 
@@ -89,42 +59,21 @@ export function GlobalShortcuts(): null {
   const activeTabId = useAtomValue(activeTabIdAtom)
   const activeTab = useAtomValue(activeTabAtom)
   const activeAgentSidePanelTab = useAtomValue(agentDiffPanelTabAtom).get(activeTab?.type === 'agent' ? activeTab.sessionId : '')
-  const activeAgentSessionId = activeTab?.type === 'agent' ? activeTab.sessionId : ''
-  const activeDelegationSessionId = useAtomValue(agentSideDelegationMapAtom).get(activeAgentSessionId) ?? null
-  const activeAgentSidePanelSplit = useAtomValue(agentSidePanelSplitMapAtom).get(activeAgentSessionId) ?? null
   const isActiveAgentSidePanelOpen = useAtomValue(currentSessionSidePanelOpenAtom)
-  const agentSessions = useAtomValue(agentSessionsAtom)
 
   // 统一关闭逻辑：与 TabBar.handleClose 共用
   // 含 Agent 子进程 stop + 流式中的确认对话框（修复 Issue #357）
   const { requestClose } = useCloseTab()
 
-  // 初始化：挂载注册表 + 加载用户配置
   useEffect(() => {
-    initShortcutRegistry()
-
     window.electronAPI.getSettings().then((settings) => {
-      if (settings.shortcutOverrides) {
-        setShortcutOverrides(settings.shortcutOverrides)
-        updateShortcutOverrides(settings.shortcutOverrides)
-      }
       setSendWithCmdEnter(settings.sendWithCmdEnter ?? false)
     }).catch(console.error)
-  }, [setShortcutOverrides, setSendWithCmdEnter])
-
-  // 配置变更时同步到注册表
-  useEffect(() => {
-    updateShortcutOverrides(shortcutOverrides)
-  }, [shortcutOverrides])
+  }, [setSendWithCmdEnter])
 
   // ===== 关闭标签页逻辑 =====
 
   const handleCloseTab = useCallback(() => {
-    // 浮窗优先：有浮窗打开时 Cmd+W 先关闭浮窗而非 tab
-    if (shortcutGuideOpen) {
-      setShortcutGuideOpen(false)
-      return
-    }
     if (settingsOpen) {
       // 渠道表单有未保存内容时，通知 SettingsPanel 弹出确认对话框
       if (channelFormDirty) {
@@ -155,105 +104,13 @@ export function GlobalShortcuts(): null {
 
     if (!activeTabId) return
     requestClose(activeTabId)
-  }, [shortcutGuideOpen, setShortcutGuideOpen, settingsOpen, setSettingsOpen, channelFormDirty, setSettingsCloseRequested, searchOpen, setSearchOpen, activeTab, activeAgentSidePanelTab, isActiveAgentSidePanelOpen, activeTabId, requestClose])
+  }, [settingsOpen, setSettingsOpen, channelFormDirty, setSettingsCloseRequested, searchOpen, setSearchOpen, activeTab, activeAgentSidePanelTab, isActiveAgentSidePanelOpen, activeTabId, requestClose])
 
-  // 监听菜单 IPC 事件（Cmd+W 被 Electron 菜单拦截后通过 IPC 转发）
+  // 监听文件菜单的关闭标签页命令
   useEffect(() => {
     const cleanup = window.electronAPI.onMenuCloseTab(handleCloseTab)
     return cleanup
   }, [handleCloseTab])
-
-  // 同时注册到快捷键系统（用于设置面板展示和自定义，实际触发走 IPC）
-  useShortcut('close-tab', handleCloseTab)
-
-  // ===== 快捷键 Handler =====
-
-  // Cmd+, → 打开设置
-  useShortcut(
-    'open-settings',
-    useCallback(() => setSettingsOpen(true), [setSettingsOpen]),
-  )
-
-  // Cmd+Shift+F / Ctrl+Shift+F → 全局搜索
-  useShortcut(
-    'global-search',
-    useCallback(() => setSearchOpen(true), [setSearchOpen]),
-  )
-
-  // Cmd+N → 新建对话/会话（根据当前模式）
-  useShortcut(
-    'new-session',
-    useCallback(() => {
-      if (appMode === 'agent') {
-        createAgent({ draft: true })
-      } else {
-        createChat({ draft: true })
-      }
-    }, [appMode, createAgent, createChat]),
-  )
-
-  // Cmd+B → 切换侧边栏
-  useShortcut(
-    'toggle-sidebar',
-    useCallback(
-      () => setSidebarCollapsed(!sidebarCollapsed),
-      [sidebarCollapsed, setSidebarCollapsed],
-    ),
-  )
-
-  // Cmd+Shift+M → 切换模式
-  useShortcut(
-    'toggle-mode',
-    useCallback(
-      () => setAppMode(appMode === 'chat' ? 'agent' : 'chat'),
-      [appMode, setAppMode],
-    ),
-  )
-
-  // Cmd+K → 清除上下文（通过 CustomEvent 分发到 ChatInput）
-  useShortcut(
-    'clear-context',
-    useCallback(() => {
-      window.dispatchEvent(new CustomEvent('proma:clear-context'))
-    }, []),
-  )
-
-  // Cmd+L → 聚焦输入框（通过 CustomEvent 分发到 ChatInput/AgentView）
-  useShortcut(
-    'focus-input',
-    useCallback(() => {
-      window.dispatchEvent(new CustomEvent('proma:focus-input'))
-    }, []),
-  )
-
-  // Cmd+Shift+Backspace → 停止最近交互的会话。只有 delegated child 需要额外校验，
-  // 因为右侧观察槽会保留挂载状态并替换内容；其他会话沿用原有交互目标语义。
-  useShortcut(
-    'stop-generation',
-    useCallback(() => {
-      const lastTarget = getLastInteractedStopTarget()
-      const lastTargetIsDelegated = lastTarget?.kind === 'agent'
-        && agentSessions.some((session) => session.id === lastTarget.sessionId && !!session.sourceDelegationId)
-      const delegatedTargetVisible = lastTargetIsDelegated
-        && lastTarget.sessionId === activeDelegationSessionId
-        && activeTab?.type === 'agent'
-        && isDelegationObservationVisible(
-          isActiveAgentSidePanelOpen,
-          activeAgentSidePanelTab,
-          activeAgentSidePanelSplit,
-        )
-      const target = lastTarget && (!lastTargetIsDelegated || delegatedTargetVisible)
-        ? lastTarget
-        : resolveStopGenerationTarget(
-            activeTab,
-            isActiveAgentSidePanelOpen ? activeAgentSidePanelTab : undefined,
-            activeDelegationSessionId ? { type: 'agent', sessionId: activeDelegationSessionId } : null,
-          )
-      if (target) {
-        window.dispatchEvent(new CustomEvent('proma:stop-generation', { detail: target }))
-      }
-    }, [activeAgentSidePanelSplit, activeAgentSidePanelTab, activeDelegationSessionId, activeTab, agentSessions, isActiveAgentSidePanelOpen]),
-  )
 
   // ===== 快速任务窗口 → 创建会话并自动发送 =====
 

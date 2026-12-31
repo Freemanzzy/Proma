@@ -10,7 +10,7 @@
 
 import * as React from 'react'
 import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
-import { HelpCircle, Keyboard, PanelRight } from 'lucide-react'
+import { HelpCircle, PanelRight } from 'lucide-react'
 import {
   tabsAtom,
   activeTabIdAtom,
@@ -37,7 +37,6 @@ import { TabBarItem } from './TabBarItem'
 import { getTabBarActionLayout } from './tab-bar-action-layout'
 import { useCloseTab } from '@/hooks/useCloseTab'
 import { cn } from '@/lib/utils'
-import { shortcutGuideOpenAtom } from '@/atoms/shortcut-guide'
 import { faqDialogOpenAtom } from '@/atoms/faq-dialog'
 
 export function TabBar(): React.ReactElement {
@@ -222,7 +221,6 @@ function TabBarInner({
   // 该按钮的 absolute 定位与 DiffPanelTabBar.PanelRightClose 的 mr-1 mb-[3px] 坐标耦合，
   // 若右侧关闭按钮样式变化，这里需同步调整。
   const [isPanelOpen, setSidePanelOpen] = useAtom(currentSessionSidePanelOpenAtom)
-  const setShortcutGuideOpen = useSetAtom(shortcutGuideOpenAtom)
   const setFaqDialogOpen = useSetAtom(faqDialogOpenAtom)
   const activeTab = React.useMemo(() => tabs.find((t) => t.id === activeTabId), [tabs, activeTabId])
   const agentSessions = useAtomValue(agentSessionsAtom)
@@ -234,9 +232,6 @@ function TabBarInner({
     setSidePanelOpen(!isPanelOpen)
   }, [activeTab, isPanelOpen, setSidePanelOpen])
 
-  const openShortcutGuide = React.useCallback(() => {
-    setShortcutGuideOpen(true)
-  }, [setShortcutGuideOpen])
 
   const openFaqDialog = React.useCallback(() => {
     setFaqDialogOpen(true)
@@ -412,9 +407,8 @@ function TabBarInner({
         ))}
       </div>
 
-      <ShortcutGuideButton
-        positionClassName={actionLayout.shortcutPositionClassName}
-        onOpen={openShortcutGuide}
+      <FaqButton
+        positionClassName={actionLayout.faqPositionClassName}
         onOpenFaq={openFaqDialog}
       />
 
@@ -427,13 +421,11 @@ function TabBarInner({
   )
 }
 
-function ShortcutGuideButton({
+function FaqButton({
   positionClassName,
-  onOpen,
   onOpenFaq,
 }: {
   positionClassName: string
-  onOpen: () => void
   onOpenFaq: () => void
 }): React.ReactElement {
   return (
@@ -443,7 +435,6 @@ function ShortcutGuideButton({
         positionClassName,
       )}
     >
-      {/* FAQ 快捷按钮（在快捷键地图左边） */}
       <Tooltip>
         <TooltipTrigger asChild>
           <Button
@@ -459,24 +450,6 @@ function ShortcutGuideButton({
         </TooltipTrigger>
         <TooltipContent side="bottom">
           <p>查看常见问题</p>
-        </TooltipContent>
-      </Tooltip>
-
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="h-7 w-7"
-            onClick={onOpen}
-          >
-            <Keyboard className="size-3.5" />
-            <span className="sr-only">查看快捷键地图</span>
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent side="bottom">
-          <p>查看快捷键地图</p>
         </TooltipContent>
       </Tooltip>
     </div>
@@ -511,7 +484,7 @@ function AgentPanelOpenButton({
           </Button>
         </TooltipTrigger>
         <TooltipContent side="bottom">
-          <p>打开文件面板 ({navigator.platform.includes('Mac') ? '⌘⇧B' : 'Ctrl+Shift+B'})</p>
+          <p>打开文件面板</p>
         </TooltipContent>
       </Tooltip>
     </div>

@@ -49,11 +49,6 @@ import { registerPendingTitle } from '@/hooks/useGlobalChatListeners'
 import { draftSessionIdsAtom } from '@/atoms/draft-session-atoms'
 import { cn } from '@/lib/utils'
 import { buildQuotedSelectionBlock } from '@/lib/quoted-selection'
-import {
-  clearStopGenerationTarget,
-  getStopGenerationTarget,
-  rememberStopGenerationTarget,
-} from '@/lib/stop-generation-target'
 import type {
   ChatMessage,
   ChatSendInput,
@@ -96,15 +91,6 @@ function ChatViewInner({ conversationId }: ChatViewProps): React.ReactElement {
   activeConversationIdRef.current = conversationId
   const searchWindowRequestRef = React.useRef(0)
   const store = useStore()
-  const stopShortcutTarget = React.useMemo(() => ({ kind: 'chat' as const, sessionId: conversationId }), [conversationId])
-  const markStopShortcutTarget = React.useCallback(() => {
-    rememberStopGenerationTarget(stopShortcutTarget)
-  }, [stopShortcutTarget])
-
-  React.useEffect(() => {
-    return () => clearStopGenerationTarget(stopShortcutTarget)
-  }, [stopShortcutTarget])
-
   // ===== Per-conversation hooks（分屏独立） =====
   const [selectedModel, setSelectedModel] = useConversationModel()
   const [contextLength] = useConversationContextLength()
@@ -493,16 +479,6 @@ function ChatViewInner({ conversationId }: ChatViewProps): React.ReactElement {
     window.electronAPI.stopGeneration(conversationId).catch(console.error)
   }, [conversationId, setStreamingStates])
 
-  // 仅处理全局快捷键明确指向本对话的停止事件。
-  React.useEffect(() => {
-    const handler = (event: Event): void => {
-      const target = getStopGenerationTarget(event)
-      if (target?.kind === 'chat' && target.sessionId === conversationId && isStreaming) handleStop()
-    }
-    window.addEventListener('proma:stop-generation', handler)
-    return () => window.removeEventListener('proma:stop-generation', handler)
-  }, [conversationId, isStreaming, handleStop])
-
   /** 删除消息 */
   const handleDeleteMessage = React.useCallback(async (messageId: string): Promise<void> => {
     try {
@@ -671,8 +647,6 @@ function ChatViewInner({ conversationId }: ChatViewProps): React.ReactElement {
   return (
     <div
       className="flex h-full overflow-hidden"
-      onFocusCapture={markStopShortcutTarget}
-      onPointerDownCapture={markStopShortcutTarget}
     >
       {/* 主内容区域 */}
       <div className="flex flex-col h-full flex-1 min-w-0">

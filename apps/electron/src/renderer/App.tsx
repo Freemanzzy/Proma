@@ -4,7 +4,6 @@ import { AppShell } from './components/app-shell/AppShell'
 import { OnboardingView } from './components/onboarding/OnboardingView'
 import { EnvironmentCheckDialog } from './components/environment/EnvironmentCheckDialog'
 import { TooltipProvider } from './components/ui/tooltip'
-import { ShortcutGuideDialog } from './components/shortcuts/ShortcutGuideDialog'
 import { FaqDialog } from './components/shortcuts/FaqDialog'
 import { WindowControls } from './components/WindowControls'
 import { detectIsWindows } from './lib/platform'
@@ -94,7 +93,6 @@ export default function App(): React.ReactElement {
     <TooltipProvider delayDuration={200} disableHoverableContent>
       <AppShell />
       <PlanningReminderRail />
-      <ShortcutGuideDialog />
       <FaqDialog />
       <GlobalEnvironmentCheckDialog />
     </TooltipProvider>

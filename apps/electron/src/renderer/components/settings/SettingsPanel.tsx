@@ -21,13 +21,11 @@ import {
   Bot,
   GraduationCap,
   ArrowLeft,
-  Keyboard,
   Mic,
   HardDriveDownload,
   HardDrive,
 } from "lucide-react";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { ShortcutKeycaps } from "@/components/shortcuts/ShortcutKeycaps";
 import {
   settingsTabAtom,
   channelFormDirtyAtom,
@@ -59,7 +57,6 @@ import { AppearanceSettings } from "./AppearanceSettings";
 import { AboutSettings } from "./AboutSettings";
 import { PromptSettings } from "./PromptSettings";
 import { BotHubSettings } from "./BotHubSettings";
-import { ShortcutSettings } from "./ShortcutSettings";
 import { VoiceInputSettings } from "./VoiceInputSettings";
 import { MigrationSettings } from "./MigrationSettings";
 import { StorageSettings } from "./StorageSettings";
@@ -86,11 +83,6 @@ const BOTS_TAB: TabItem = {
   id: "bots",
   label: "远程连接",
   icon: <Bot size={16} />,
-};
-const SHORTCUTS_TAB: TabItem = {
-  id: "shortcuts",
-  label: "快捷键管理",
-  icon: <Keyboard size={16} />,
 };
 const ONBOARDING_TAB: TabItem = {
   id: "onboarding",
@@ -130,8 +122,6 @@ function renderTabContent(tab: SettingsTab): React.ReactElement {
       return <AboutSettings />;
     case "bots":
       return <BotHubSettings />;
-    case "shortcuts":
-      return <ShortcutSettings />;
     case "voice-input":
       return <VoiceInputSettings />;
     case "migration":
@@ -251,7 +241,6 @@ export function SettingsPanel({
       ...BASE_TABS,
       VOICE_INPUT_TAB,
       BOTS_TAB,
-      SHORTCUTS_TAB,
       ...TAIL_TABS,
     ];
   }, []);
@@ -297,9 +286,6 @@ export function SettingsPanel({
             >
               <ArrowLeft size={16} />
               <span>返回</span>
-              <span aria-hidden="true" className="ml-auto inline-flex opacity-0 transition-opacity group-hover:opacity-100">
-                <ShortcutKeycaps accelerator="Esc" />
-              </span>
             </button>
           </div>
         </div>

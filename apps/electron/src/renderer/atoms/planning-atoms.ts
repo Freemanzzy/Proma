@@ -16,5 +16,5 @@ export const planningSelectedTodoIdAtom = atom<string | null>(null)
 export const planningSelectedCalendarEventIdAtom = atom<string | null>(null)
 /** 页头等外部入口递增该值，Todo 工作区收到后打开创建 Popup。 */
 export const planningTodoCreateRequestAtom = atom(0)
-/** 页头和快捷键递增该值，日程工作区收到后打开创建表单。 */
+/** 页头按钮递增该值，日程工作区收到后打开创建表单。 */
 export const planningCalendarCreateRequestAtom = atom(0)

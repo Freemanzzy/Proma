@@ -16,7 +16,6 @@ import { PlanningNativeSyncControl } from '@/components/planning/PlanningNativeS
 import { agentChannelIdAtom, agentModelIdAtom, agentPendingPromptAtom, agentSessionsAtom, agentWorkspacesAtom, currentAgentWorkspaceIdAtom } from '@/atoms/agent-atoms'
 import { planningCalendarCreateRequestAtom, planningSelectedTodoIdAtom, planningTabAtom, planningTagsAtom, planningTodoCreateRequestAtom, todoPlanningGroupsAtom, todosAtom, type PlanningTab } from '@/atoms/planning-atoms'
 import { useOpenSession } from '@/hooks/useOpenSession'
-import { useShortcut } from '@/hooks/useShortcut'
 import { buildTodoAgentPrompt } from '@/lib/todo-agent-prompt'
 import { upsertAgentSession } from '@/lib/agent-session-list'
 import { getVisibleTodoNotesSaveState, type TodoNotesSaveState } from '@/lib/todo-notes-save-state'
@@ -30,7 +29,6 @@ import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { TodoDatePicker } from '@/components/ui/todo-date-picker'
-import { ShortcutKeycaps } from '@/components/shortcuts/ShortcutKeycaps'
 import { getTodoWorkspaceLayoutMode, type TodoWorkspaceLayoutMode } from '@/components/planning/todo-layout'
 
 const TABS: Array<{ id: PlanningTab; label: string }> = [
@@ -45,27 +43,9 @@ const AGENT_ACTION_HINTS: Record<PlanningTab, string> = {
   automations: '创建、调整、暂停或删除定时任务',
 }
 
-interface CreateShortcutHintProps {
-  compact?: boolean
-}
-
 interface PlanningCreateButtonProps {
   label: string
   onClick: () => void
-}
-
-function CreateShortcutHint({ compact = false }: CreateShortcutHintProps = {}): React.ReactElement | null {
-  return (
-    <ShortcutKeycaps
-      shortcutId="new-session"
-      className={compact ? 'ml-1' : 'ml-1.5'}
-      keycapClassName={cn(
-        'border-primary-foreground/30 bg-primary-foreground/10 text-primary-foreground shadow-none',
-        compact && 'h-5 min-w-5 rounded-[3px] px-1 text-[10px]',
-      )}
-      separatorClassName="text-primary-foreground/70"
-    />
-  )
 }
 
 function PlanningCreateButton({ label, onClick }: PlanningCreateButtonProps): React.ReactElement {
@@ -74,10 +54,9 @@ function PlanningCreateButton({ label, onClick }: PlanningCreateButtonProps): Re
       type="button"
       onMouseDown={(event) => event.preventDefault()}
       onClick={onClick}
-      aria-keyshortcuts="Meta+N Control+N"
       className="relative inline-flex h-8 items-center gap-1 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground shadow-sm transition-[transform,background-color] hover:bg-primary/90 active:scale-[0.96] after:absolute after:-inset-1 after:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
     >
-      <Plus size={14} /> {label}<CreateShortcutHint compact />
+      <Plus size={14} /> {label}
     </button>
   )
 }
@@ -121,11 +100,6 @@ export function PlanningView({
   const triggerCalendarCreate = React.useCallback(() => {
     requestCalendarCreate((count) => count + 1)
   }, [requestCalendarCreate])
-  useShortcut('new-session', React.useCallback(() => {
-    if (visibleTab === 'todos') triggerTodoCreate()
-    else if (visibleTab === 'calendar') triggerCalendarCreate()
-    else createAutomation()
-  }, [createAutomation, triggerCalendarCreate, triggerTodoCreate, visibleTab]), true, { exclusive: true })
   return (
     <div className="flex h-full flex-col overflow-hidden bg-content-area">
       <header className={cn('relative flex w-full items-center justify-between titlebar-no-drag', embedded ? 'px-4 py-3' : 'px-6 pb-5 pt-8 sm:px-8 xl:px-10')}>
@@ -141,10 +115,9 @@ export function PlanningView({
             <button
               type="button"
               onClick={createAutomation}
-              aria-keyshortcuts="Meta+N Control+N"
               className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-primary px-3 text-sm font-medium text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 active:scale-[0.96]"
             >
-              <Plus size={16} /> 新建定时任务<CreateShortcutHint />
+              <Plus size={16} /> 新建定时任务
             </button>
           )}
         </div>

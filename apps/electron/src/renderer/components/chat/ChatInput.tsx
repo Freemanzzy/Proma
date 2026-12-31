@@ -8,7 +8,7 @@
  *   左侧：Paperclip 附件按钮、ModelSelector、ThinkingButton、SpeechButton、ContextSettingsPopover、ClearContextButton
  *   右侧：Send/Stop 按钮
  * - 拖放文件支持（onDragOver/onDragLeave/onDrop）
- * - 监听 proma:clear-context 和 proma:focus-input 自定义事件
+ * - 监听 proma:focus-input 自定义事件
  * - 卡片式容器样式
  */
 
@@ -38,7 +38,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import { getActiveAccelerator, getAcceleratorDisplay } from '@/lib/shortcut-registry'
 import {
   conversationDraftsAtom,
   conversationQuotedSelectionMapAtom,
@@ -52,7 +51,7 @@ import {
 import { cn } from '@/lib/utils'
 import { fileToBase64, formatFileNames } from '@/lib/file-utils'
 import { MAX_ATTACHMENT_SIZE } from '@proma/shared'
-import { sendWithCmdEnterAtom } from '@/atoms/shortcut-atoms'
+import { sendWithCmdEnterAtom } from '@/atoms/send-mode'
 import { toast } from 'sonner'
 
 interface ChatInputProps {
@@ -326,16 +325,7 @@ export function ChatInput({ conversationId, streaming, pendingAttachments, onSet
     }
   }, [addFilesAsAttachments])
 
-  // 监听快捷键系统分发的 clear-context 事件（Cmd+K）
-  React.useEffect(() => {
-    const handler = (): void => {
-      onClearContext?.()
-    }
-    window.addEventListener('proma:clear-context', handler)
-    return () => window.removeEventListener('proma:clear-context', handler)
-  }, [onClearContext])
-
-  // 监听快捷键系统分发的 focus-input 事件（Cmd+L）
+  // 处理会话切换和听写后的输入框聚焦
   React.useEffect(() => {
     const handler = (): void => {
       // 聚焦 TipTap 编辑器：查找 Chat 输入框内的 ProseMirror 元素
@@ -391,7 +381,7 @@ export function ChatInput({ conversationId, streaming, pendingAttachments, onSet
         </Button>
       </TooltipTrigger>
       <TooltipContent side="top">
-        <p>停止 Agent ({getAcceleratorDisplay(getActiveAccelerator('stop-generation'))})</p>
+        <p>停止 Agent</p>
       </TooltipContent>
     </Tooltip>
   ) : (

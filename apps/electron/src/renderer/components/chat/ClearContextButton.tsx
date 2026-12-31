@@ -1,7 +1,6 @@
 /**
  * ClearContextButton - 清除上下文按钮
  *
- * Eraser 图标 + tooltip 含 Cmd/Ctrl+K 快捷键提示。
  * 移植自 proma-frontend 的 chat-view/clear-context-button.tsx。
  */
 
@@ -27,12 +26,6 @@ export function ClearContextButton({
   className,
   ...props
 }: ClearContextButtonProps): React.ReactElement {
-  // 检测平台以显示正确的快捷键
-  const isMac =
-    typeof navigator !== 'undefined' &&
-    navigator.platform.toLowerCase().includes('mac')
-  const shortcutKey = isMac ? '⌘K' : 'Ctrl+K'
-
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -49,7 +42,7 @@ export function ClearContextButton({
         </Button>
       </TooltipTrigger>
       <TooltipContent side="top">
-        <p>清除上下文 ({shortcutKey})</p>
+        <p>清除上下文</p>
       </TooltipContent>
     </Tooltip>
   )

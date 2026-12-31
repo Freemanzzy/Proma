@@ -6,7 +6,7 @@
  * - 激活会话（agent）Tab → 记录该会话 lastView='session'（不改 previewTabOpen，
  *   预览 Tab 仍属于该会话，切回时据此重建）
  *
- * 集中在一个 effect 里覆盖所有激活路径（侧边栏、Ctrl+Tab、TabBar 点击、按钮打开预览），
+ * 集中在一个 effect 里覆盖所有激活路径（侧边栏、TabBar 点击、按钮打开预览），
  * 避免在每个调用点各写一份。
  */
 

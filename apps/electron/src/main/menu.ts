@@ -1,15 +1,8 @@
 import { Menu, shell, BrowserWindow } from 'electron'
+import { toggleQuickTaskWindow } from './lib/quick-task-window'
 
 export function createApplicationMenu(): Menu {
   const isMac = process.platform === 'darwin'
-
-  /**
-   * 菜单快捷键说明：
-   *
-   * 大部分快捷键由渲染进程的 shortcut-registry 统一管理。
-   * 但 Cmd+W 需要在菜单中拦截（否则 macOS 默认关闭窗口），
-   * 改为通知渲染进程关闭当前标签页。
-   */
 
   /**
    * 重新加载当前窗口。
@@ -26,6 +19,14 @@ export function createApplicationMenu(): Menu {
     } else {
       win.webContents.reload()
     }
+  }
+
+  // 仅菜单点击触发，不使用附带默认加速键的缩放 role。
+  const adjustZoom = (step: number): void => {
+    const win = BrowserWindow.getFocusedWindow()
+    if (!win || win.isDestroyed()) return
+    const contents = win.webContents
+    contents.setZoomLevel(step === 0 ? 0 : Math.max(-7, Math.min(9, contents.getZoomLevel() + step * 0.5)))
   }
 
   const template: Electron.MenuItemConstructorOptions[] = [
@@ -53,10 +54,9 @@ export function createApplicationMenu(): Menu {
     {
       label: '文件',
       submenu: [
-        // Cmd+W / Ctrl+W：主窗口关闭当前标签页；独立记忆窗口关闭自身。
+        { label: '快速任务', click: () => toggleQuickTaskWindow() },
         {
           label: '关闭标签页',
-          accelerator: 'CmdOrCtrl+W',
           click: () => {
             const win = BrowserWindow.getFocusedWindow()
             if (!win) return
@@ -113,9 +113,9 @@ export function createApplicationMenu(): Menu {
         },
         { role: 'toggleDevTools' as const, label: '切换开发者工具' },
         { type: 'separator' as const },
-        { role: 'resetZoom' as const, label: '重置缩放' },
-        { role: 'zoomIn' as const, label: '放大' },
-        { role: 'zoomOut' as const, label: '缩小' },
+        { label: '重置缩放', click: () => adjustZoom(0) },
+        { label: '放大', click: () => adjustZoom(1) },
+        { label: '缩小', click: () => adjustZoom(-1) },
         { type: 'separator' as const },
         { role: 'togglefullscreen' as const, label: '切换全屏' },
       ],

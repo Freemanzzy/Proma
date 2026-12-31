@@ -1,7 +1,7 @@
 /**
  * 快速任务窗口管理
  *
- * 预创建隐藏窗口，通过全局快捷键唤起。
+ * 通过文件菜单按需创建窗口。
  * 无边框 + 透明 + 置顶，失焦自动隐藏。
  */
 
@@ -16,12 +16,7 @@ let quickTaskWindow: BrowserWindow | null = null
 const WINDOW_WIDTH = 680
 const WINDOW_HEIGHT = 320
 
-/**
- * 预创建快速任务窗口（隐藏状态）
- *
- * 在 app.whenReady() 中调用，避免首次唤起时的创建延迟。
- */
-export function createQuickTaskWindow(): void {
+function createQuickTaskWindow(): void {
   if (quickTaskWindow && !quickTaskWindow.isDestroyed()) return
 
   quickTaskWindow = new BrowserWindow({
@@ -66,7 +61,7 @@ export function createQuickTaskWindow(): void {
     quickTaskWindow = null
   })
 
-  console.log('[快速任务窗口] 预创建完成')
+  console.log('[快速任务窗口] 按需创建完成')
 }
 
 /**

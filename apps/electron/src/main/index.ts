@@ -145,18 +145,16 @@ import { slackBridgeManager } from './lib/slack-bridge-manager'
 import { getSlackConfig } from './lib/slack-config'
 import { wechatBridge } from './lib/wechat-bridge'
 import { getWeChatConfig } from './lib/wechat-config'
-import { createQuickTaskWindow, toggleQuickTaskWindow, destroyQuickTaskWindow } from './lib/quick-task-window'
+import { destroyQuickTaskWindow } from './lib/quick-task-window'
 import { getAgentStatusHoverWindow, destroyAgentStatusHoverWindow } from './agent-status-hover-window'
 import { disposeAgentIslandService } from './lib/agent-island-service'
 import { disposeMacAgentIslandNativeHost } from './lib/mac-agent-island-native-host'
 import { getWindowsAgentIslandSurface, processNotification, type SurfaceDeps } from './lib/windows-agent-island-surface'
 import {
-  createVoiceDictationWindow,
-  toggleVoiceDictationWindow,
+  installVoiceDictationMediaPermissions,
   destroyVoiceDictationWindow,
   shouldSuppressVoiceDictationActivate,
 } from './lib/voice-dictation-window'
-import { registerGlobalShortcut, unregisterAllGlobalShortcuts } from './lib/global-shortcut-service'
 import { setPromaVersion } from '@proma/core'
 import { canRecoverRenderer, RENDERER_RECOVERY_WINDOW_MS } from './lib/renderer-process-recovery'
 import { TRAY_IPC_CHANNELS, WINDOWS_AGENT_ISLAND_IPC_CHANNELS } from '../types'
@@ -375,22 +373,6 @@ export function getMainWindow(): BrowserWindow | null {
   return getStoredMainWindow()
 }
 
-function installWindowsZoomInFallback(win: BrowserWindow): void {
-  if (process.platform !== 'win32') return
-
-  win.webContents.on('before-input-event', (event, input) => {
-    if (input.type !== 'keyDown' || !input.control || input.alt || input.meta) return
-
-    // Windows 下主键盘的 Ctrl++ 常会以 Ctrl+= 上报；小键盘加号也需要兜底。
-    const key = input.key.toLowerCase()
-    if (!['=', '+', 'numadd', 'add'].includes(key)) return
-
-    event.preventDefault()
-    const currentZoomLevel = win.webContents.getZoomLevel()
-    win.webContents.setZoomLevel(Math.min(currentZoomLevel + 0.5, 9))
-  })
-}
-
 /**
  * 检查窗口是否在可用显示器范围内
  * 处理外接显示器断开后窗口位于不可见区域的情况
@@ -506,7 +488,6 @@ function createWindow(): void {
   })
   setStoredMainWindow(mainWindow)
   attachPersonalRendererDiagnostics(mainWindow)
-  installWindowsZoomInFallback(mainWindow)
 
   // Load the renderer
   const isDev = !app.isPackaged
@@ -884,29 +865,15 @@ async function bootstrap(): Promise<void> {
     safeRun('initAutoUpdater', () => initAutoUpdater(mainWindow!))
   }
 
-  // 预创建快速任务窗口（隐藏状态，首次唤起秒开）
-  safeRun('createQuickTaskWindow', createQuickTaskWindow)
-  if (getSettings().voiceDictation?.enabled === true) {
-    safeRun('createVoiceDictationWindow', createVoiceDictationWindow)
+  // 保留媒体权限限制，不创建听写窗口，也不在启动时申请麦克风权限。
+  if (mainWindow && getSettings().voiceDictation?.enabled === true) {
+    safeRun('installVoiceDictationMediaPermissions', () => installVoiceDictationMediaPermissions(mainWindow!))
   }
 
   // 个人版停用 Agent Island：不初始化状态机，也不启动 macOS 原生 helper；保留源码、IPC 和旧设置以兼容数据。
 
   // 飞书实时同步开启时，默认阻止系统自动休眠，保证远程群内继续可用。
   safeRun('syncFeishuSyncSleepBlocker', () => syncFeishuSyncSleepBlocker(getSettings()))
-
-  // 注册全局快捷键
-  safeRun('registerGlobalShortcut:quick-task', () =>
-    registerGlobalShortcut('quick-task', toggleQuickTaskWindow),
-  )
-  safeRun('registerGlobalShortcut:show-main-window', () =>
-    registerGlobalShortcut('show-main-window', showAndFocusMainWindow),
-  )
-  safeRun('registerGlobalShortcut:voice-dictation', () =>
-    registerGlobalShortcut('voice-dictation', () => {
-      toggleVoiceDictationWindow({ targetIsProma: mainWindow?.isFocused() === true })
-    }),
-  )
 
   // 启动所有已注册的 Bridge（飞书/钉钉/微信等）
   await safeAwait('startAllBridges', () => startAllBridges())
@@ -1026,8 +993,6 @@ app.on('before-quit', () => {
   stopPlanningNativeSyncCoordinator()
   // 释放飞书同步防休眠
   stopFeishuSyncSleepBlocker()
-  // 注销全局快捷键
-  unregisterAllGlobalShortcuts()
   // 销毁辅助窗口
   destroyQuickTaskWindow()
   destroyVoiceDictationWindow()

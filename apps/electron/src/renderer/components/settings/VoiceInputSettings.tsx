@@ -91,7 +91,6 @@ export function VoiceInputSettings(): React.ReactElement {
     try {
       const saved = await window.electronAPI.updateVoiceDictationSettings(optimistic)
       setSettings(saved)
-      window.electronAPI.reregisterGlobalShortcuts().catch(console.error)
     } catch (error) {
       console.error('[语音输入] 保存设置失败:', error)
       toast.error('保存语音输入设置失败')
@@ -131,7 +130,7 @@ export function VoiceInputSettings(): React.ReactElement {
     <div className="space-y-6">
       <SettingsSection
         title="豆包流式语音输入"
-        description="通过全局快捷键唤起浮窗，实时识别语音，停止后写入 Proma 输入框或当前光标位置。"
+        description="点击输入框的麦克风按钮识别语音，停止后写入文本。"
         action={
           <Button
             variant="outline"
@@ -216,7 +215,7 @@ export function VoiceInputSettings(): React.ReactElement {
         <SettingsCard>
           <SettingsToggle
             label="启用语音输入"
-            description="启用后可使用 Ctrl+～ 打开语音输入浮窗，再按一次停止。"
+            description="启用后点击麦克风开始语音输入，再次点击停止。"
             checked={settings.enabled}
             onCheckedChange={(enabled) => update({ enabled })}
           />

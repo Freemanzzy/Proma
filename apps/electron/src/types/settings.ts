@@ -206,21 +206,6 @@ export interface MicPermissionResult {
   platform: NodeJS.Platform
 }
 
-/**
- * 用户自定义快捷键覆盖（持久化到 settings.json）
- *
- * 字段三态语义：
- * - `undefined`（字段缺失）→ 使用默认快捷键
- * - 非空字符串 → 使用该自定义 accelerator
- * - `null` → 用户已主动禁用此平台的快捷键，不注册任何监听
- */
-export interface ShortcutOverrides {
-  [shortcutId: string]: {
-    mac?: string | null
-    win?: string | null
-  }
-}
-
 /** 主题模式 */
 export type ThemeMode = 'light' | 'dark' | 'system' | 'special'
 
@@ -364,8 +349,6 @@ export interface AppSettings {
   archiveAfterDays?: number
   /** 发送消息快捷键模式：true = Cmd/Ctrl+Enter 发送，false(默认) = Enter 发送 */
   sendWithCmdEnter?: boolean
-  /** 用户自定义快捷键覆盖 */
-  shortcutOverrides?: ShortcutOverrides
   /** 左侧会话列表悬浮预览迷你地图（默认 false，需手动开启） */
   sessionHoverPreviewEnabled?: boolean
   /** 粘贴超过阈值的长文本时是否自动转为附件（默认 false） */
@@ -475,10 +458,6 @@ export const QUICK_TASK_IPC_CHANNELS = {
   HIDE: 'quick-task:hide',
   /** 通知渲染进程聚焦输入框 */
   FOCUS: 'quick-task:focus',
-  /** 重新注册全局快捷键（设置变更后） */
-  REREGISTER_GLOBAL_SHORTCUTS: 'quick-task:reregister-global-shortcuts',
-  /** 查询当前已成功注册的全局快捷键 */
-  GET_GLOBAL_SHORTCUT_REGISTRATION_STATUS: 'quick-task:get-global-shortcut-registration-status',
 } as const
 
 /** 语音输入 IPC 通道 */
@@ -509,7 +488,7 @@ export const VOICE_DICTATION_IPC_CHANNELS = {
   RESIZE: 'voice-dictation:resize',
   /** 窗口显示后通知渲染进程开始 */
   SHOWN: 'voice-dictation:shown',
-  /** 全局快捷键请求当前录音停止 */
+  /** 再次点击语音按钮请求当前录音停止 */
   TOGGLE_STOP: 'voice-dictation:toggle-stop',
   /** 转写文本事件 */
   TRANSCRIPT: 'voice-dictation:transcript',

@@ -1,6 +1,6 @@
 export interface TabBarActionLayout {
   scrollPaddingClassName: string
-  shortcutPositionClassName: string
+  faqPositionClassName: string
   panelPositionClassName: string
 }
 
@@ -10,7 +10,7 @@ export function getTabBarActionLayout(hasPanelButton: boolean): TabBarActionLayo
     scrollPaddingClassName: hasPanelButton
       ? 'pr-20'
       : 'pr-10',
-    shortcutPositionClassName: hasPanelButton
+    faqPositionClassName: hasPanelButton
       ? 'inset-y-0 items-end pb-[3px] z-10 right-9'
       : 'inset-y-0 items-end pb-[3px] z-10 right-1',
     panelPositionClassName: 'inset-y-0 right-1 items-end pb-[3px] z-10',
