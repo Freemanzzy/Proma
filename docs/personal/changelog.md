@@ -3562,3 +3562,11 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 ## 2026-12-31: 合并桌面宽表格与快捷键精简
 
 - 将 `87220bf4` 与 `33dce94a` 依次合入 `personal`。两条分支的代码均已分别审查，样式改动位于不同区段；三份维护文档的冲突按时间合并，更新 `PERSONAL.md` 与 `backlog.md` 的状态。安装状态仍以上一次安装结果为准。
+
+## 2026-12-31: 安装 1eec3872（桌面宽表格滚动与快捷键精简）
+
+- 结果单：`handoff/install-result-2026-12-31.md`。安装前 `personal` HEAD、`origin/personal`、`archive/personal` 与包 marker 均为 `1eec3872bebe0ef0ba6e76a492802b73f21b4b53`；严格签名验证通过，Authority 为 `Proma Personal Code Signing`，包内无 `app-update.yml`。
+- 打包日志 1815 pass / 0 fail / 0 error，六个 workspace typecheck 通过；ASAR 含宽表格滚动、发送方式、快速任务按需打开标记，快捷键注册/覆盖标记为 0。
+- 用户确认后安装现有包，未重新打包。APFS CoW 备份 core-only 校验 3432 个条目无缺失/多余/不匹配；快照中 channels 7、automations 55 保持一致，sessions 2819 → 2818，为安装时匹配备份的 1 条草稿清理。
+- 安装后 marker、签名与 Web Remote 17888 正常；启动日志在 Web Remote 后约 1 ms 启动 scheduler，本次启动 `[FATAL]`/`[ERROR]` 均为 0。没有可暂停 LaunchAgent，常驻作业未暂停。
+- 隔离 Electron 验证涵盖 520px 正文中的 783px 宽表格横向拖动及滚动条收起；引用、探索分支和结果带回断言 40/40。正式版未发送消息、创建真实探索分支或发起模型调用；其输入区无可用模型，仍待用户手动验收真实交互。
