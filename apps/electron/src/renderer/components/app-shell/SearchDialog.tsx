@@ -11,6 +11,7 @@
 
 import * as React from 'react'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
+import { toast } from 'sonner'
 import {
   Search,
   X,
@@ -185,7 +186,7 @@ function SearchResultRow({
         }}
         onMouseLeave={preview.handleMouseLeave}
         className={cn(
-          'w-full px-4 py-2 text-left transition-colors',
+          'w-full min-w-0 px-3 sm:px-4 py-2.5 sm:py-2 text-left transition-colors',
           isContent ? 'flex flex-col gap-0.5' : 'flex items-center gap-2.5',
           isSelected
             ? 'bg-primary/10'
@@ -199,7 +200,7 @@ function SearchResultRow({
             {isContent ? result.title : <HighlightText text={result.title} query={committedQuery} />}
           </span>
           {wsName && (
-            <span className="flex-shrink-0 px-1.5 py-0 rounded-full bg-foreground/[0.06] text-[10px] leading-4 text-foreground/50 font-medium truncate max-w-[96px]">
+            <span className="flex-shrink-0 px-1.5 py-0 rounded-full bg-foreground/[0.06] text-[10px] leading-4 text-foreground/50 font-medium truncate max-w-[72px] sm:max-w-[96px]">
               {wsName}
             </span>
           )}
@@ -219,7 +220,7 @@ function SearchResultRow({
           )}
         </div>
         {isContent && (
-          <div className="pl-[22px] text-[12px] text-foreground/55 truncate">
+          <div className="pl-[22px] w-full min-w-0 text-[12px] text-foreground/55 line-clamp-2 break-words sm:line-clamp-none sm:truncate">
             <HighlightSnippet
               snippet={result.snippet}
               matchStart={result.matchStart}
@@ -645,8 +646,14 @@ export function SearchDialog(): React.ReactElement {
       if (query.trim().length >= 2) {
         void runSearch(query.trim())
       }
-    } catch {
-      setRebuildNotice('当前环境不支持重建索引')
+    } catch (error) {
+      const rawMessage = error instanceof Error ? error.message : ''
+      const isDenied = /denied|forbidden|403|not allowed|禁止|拒绝|不支持|remote/i.test(rawMessage)
+      const notice = isDenied
+        ? '当前环境不支持重建索引（请在桌面端操作）'
+        : rawMessage || '当前环境不支持重建索引'
+      setRebuildNotice(notice)
+      toast.info(notice)
     } finally {
       setRebuildingIndex(false)
     }
@@ -807,73 +814,77 @@ export function SearchDialog(): React.ReactElement {
       )}
       <DialogContent
         hideClose
-        className="w-[min(56rem,calc(100vw_-_2rem))] max-w-[calc(100vw_-_2rem)] p-0 gap-0 overflow-hidden"
+        className="flex flex-col w-[calc(100vw-1rem)] max-w-[calc(100vw-1rem)] max-h-[85dvh] sm:w-[min(56rem,calc(100vw_-_2rem))] sm:max-w-[calc(100vw_-_2rem)] sm:max-h-none p-0 gap-0 overflow-hidden"
         aria-describedby={undefined}
       >
         <DialogTitle className="sr-only">搜索对话</DialogTitle>
         {/* 搜索输入框 */}
-        <div className="flex items-center gap-2 px-4 py-3 border-b border-border/50">
-          <Search size={16} className="text-foreground/40 flex-shrink-0" />
-          <input
-            ref={inputRef}
-            value={query}
-            onChange={handleInputChange}
-            onCompositionStart={handleCompositionStart}
-            onCompositionEnd={handleCompositionEnd}
-            onKeyDown={handleKeyDown}
-            placeholder={
-              appMode === 'agent' && hasFtsSearch
-                ? '输入关键词自动检索，或按 Enter 立即搜索'
-                : '输入关键词，按 Enter 或点击搜索'
-            }
-            className="min-w-0 flex-1 bg-transparent text-[14px] text-foreground placeholder:text-foreground/40 outline-none"
-          />
-          {query && (
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 px-3 py-2.5 sm:px-4 sm:py-3 border-b border-border/50">
+          <div className="flex items-center gap-2 min-w-0 flex-1 basis-full sm:basis-auto">
+            <Search size={16} className="text-foreground/40 flex-shrink-0" />
+            <input
+              ref={inputRef}
+              value={query}
+              onChange={handleInputChange}
+              onCompositionStart={handleCompositionStart}
+              onCompositionEnd={handleCompositionEnd}
+              onKeyDown={handleKeyDown}
+              placeholder={
+                appMode === 'agent' && hasFtsSearch
+                  ? '输入关键词自动检索，或按 Enter 立即搜索'
+                  : '输入关键词，按 Enter 或点击搜索'
+              }
+              className="min-w-0 flex-1 bg-transparent text-base sm:text-sm text-foreground placeholder:text-foreground/40 outline-none"
+            />
+            {query && (
+              <button
+                onClick={handleClearQuery}
+                title="清空"
+                className="p-1 sm:p-0.5 rounded text-foreground/30 hover:text-foreground/60 transition-colors"
+              >
+                <X size={14} />
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 ml-auto sm:ml-0">
             <button
-              onClick={handleClearQuery}
-              title="清空"
-              className="p-0.5 rounded text-foreground/30 hover:text-foreground/60 transition-colors"
+              onClick={() => void runSearch()}
+              disabled={!canSearch}
+              className={cn(
+                'flex shrink-0 items-center gap-1 px-2.5 py-1.5 sm:px-2 sm:py-1 min-h-[34px] sm:min-h-0 rounded text-[12px] font-medium transition-colors',
+                canSearch
+                  ? 'bg-primary text-primary-foreground hover:bg-primary/90'
+                  : 'bg-foreground/[0.06] text-foreground/30 cursor-not-allowed'
+              )}
             >
-              <X size={14} />
+              {loading ? <Loader2 size={12} className="animate-spin" /> : <Search size={12} />}
+              <span>搜索</span>
             </button>
-          )}
-          <button
-            onClick={() => void runSearch()}
-            disabled={!canSearch}
-            className={cn(
-              'flex shrink-0 items-center gap-1 px-2 py-1 rounded text-[12px] font-medium transition-colors',
-              canSearch
-                ? 'bg-primary text-primary-foreground hover:bg-primary/90'
-                : 'bg-foreground/[0.06] text-foreground/30 cursor-not-allowed'
-            )}
-          >
-            {loading ? <Loader2 size={12} className="animate-spin" /> : <Search size={12} />}
-            <span>搜索</span>
-          </button>
-          <button
-            onClick={() => void handleAgentSearch()}
-            disabled={trimmedQuery.length < 2}
-            title="适合在精准搜索找不到的情况下使用，Agent 会帮助你搜索整个 Proma 会话空间"
-            className={cn(
-              'flex shrink-0 items-center gap-1 px-2 py-1 rounded text-[12px] font-medium transition-colors',
-              trimmedQuery.length >= 2
-                ? 'bg-blue-500/10 text-blue-500 hover:bg-blue-500/20'
-                : 'bg-foreground/[0.06] text-foreground/30 cursor-not-allowed'
-            )}
-          >
-            <Bot size={12} />
-            <span>Agent 搜索</span>
-          </button>
+            <button
+              onClick={() => void handleAgentSearch()}
+              disabled={trimmedQuery.length < 2}
+              title="适合在精准搜索找不到的情况下使用，Agent 会帮助你搜索整个 Proma 会话空间"
+              className={cn(
+                'flex shrink-0 items-center gap-1 px-2.5 py-1.5 sm:px-2 sm:py-1 min-h-[34px] sm:min-h-0 rounded text-[12px] font-medium transition-colors',
+                trimmedQuery.length >= 2
+                  ? 'bg-blue-500/10 text-blue-500 hover:bg-blue-500/20'
+                  : 'bg-foreground/[0.06] text-foreground/30 cursor-not-allowed'
+              )}
+            >
+              <Bot size={12} />
+              <span>Agent 搜索</span>
+            </button>
+          </div>
         </div>
 
         {/* Agent 模式紧凑过滤条 */}
         {appMode === 'agent' && (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-1.5 border-b border-border/40 bg-muted/30 text-[11px] text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-x-3 sm:gap-y-1.5 px-3 py-2 sm:px-4 sm:py-1.5 border-b border-border/40 bg-muted/30 text-xs sm:text-[11px] text-muted-foreground">
             <select
               aria-label="筛选工作区"
               value={selectedWorkspaceId}
               onChange={(e) => setSelectedWorkspaceId(e.target.value)}
-              className="h-6 max-w-[160px] rounded border border-border bg-background px-1.5 text-[11px] text-foreground outline-none focus:border-primary/50"
+              className="h-8 sm:h-6 w-full sm:w-auto sm:max-w-[160px] rounded border border-border bg-background px-2 sm:px-1.5 text-xs sm:text-[11px] text-foreground outline-none focus:border-primary/50"
             >
               <option value="">全部工作区</option>
               {agentWorkspaces.map((ws) => (
@@ -919,7 +930,7 @@ export function SearchDialog(): React.ReactElement {
                 disabled={rebuildingIndex}
                 onClick={() => void handleRebuildIndex()}
                 className={cn(
-                  'ml-auto inline-flex items-center gap-1 px-2 py-0.5 rounded border border-border',
+                  'ml-auto inline-flex items-center gap-1 px-2 py-1 sm:py-0.5 min-h-[28px] sm:min-h-0 rounded border border-border',
                   'bg-background text-muted-foreground hover:text-foreground hover:bg-accent/50 transition-colors',
                   'disabled:opacity-50',
                 )}
@@ -932,8 +943,8 @@ export function SearchDialog(): React.ReactElement {
         )}
 
         {/* 搜索结果 */}
-        <div className="relative">
-          <div ref={listRef} className="max-h-[400px] overflow-y-auto scrollbar-thin">
+        <div className="relative min-h-0 flex-1 overflow-hidden">
+          <div ref={listRef} className="h-full max-h-[calc(85dvh-11rem)] sm:h-auto sm:max-h-[400px] overflow-y-auto scrollbar-thin">
             {!hasSearched && (
               <div className="py-12 text-center text-[13px] text-foreground/40">
                 {trimmedQuery.length === 0
@@ -1016,8 +1027,13 @@ export function SearchDialog(): React.ReactElement {
         </div>
 
         {/* 底部快捷键提示 + FTS 索引耗时状态 */}
-        <div className="flex items-center justify-between gap-3 px-4 py-2 border-t border-border/30 text-[11px] text-foreground/35">
-          <div className="flex items-center gap-3">
+        <div
+          className={cn(
+            'items-center justify-between gap-3 px-3 sm:px-4 py-2 border-t border-border/30 text-[11px] text-foreground/35',
+            indexStatusText ? 'flex' : 'hidden sm:flex',
+          )}
+        >
+          <div className="hidden sm:flex items-center gap-3">
             <span className="flex items-center gap-1">
               <kbd className="px-1 py-0.5 rounded bg-foreground/[0.06] font-mono">↵</kbd>
               <span>{isQueryDirty || !hasSearched ? '搜索' : '打开'}</span>

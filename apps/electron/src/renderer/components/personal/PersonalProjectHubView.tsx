@@ -309,7 +309,7 @@ function ProjectHubEmptyState({
         </div>
       </div>
 
-      <div className="rounded-2xl border border-border bg-card p-6">
+      <div className="rounded-2xl border border-border bg-card p-4 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1.5">
             <div className="inline-flex items-center gap-1.5 rounded-full bg-indigo-500/12 px-2.5 py-0.5 text-xs font-medium text-indigo-600 dark:text-indigo-400">
@@ -395,7 +395,7 @@ function ProjectHubTimelineView({
           蓝图中尚未记录目标演进条目。
         </div>
       ) : (
-        <div className="rounded-2xl border border-border bg-card px-5 py-2">
+        <div className="rounded-2xl border border-border bg-card px-3.5 py-2 sm:px-5">
           {goalShifts.map((shift, idx) => {
             const targetNode = nodeMap.get(shift.node)
             return (
@@ -407,19 +407,19 @@ function ProjectHubTimelineView({
                 <button
                   type="button"
                   onClick={() => onJumpToNode(shift.node)}
-                  className="group w-full rounded-xl border border-border bg-background/60 px-3.5 py-3 text-left transition-colors hover:border-indigo-500/45 hover:bg-muted/35"
+                  className="group w-full min-w-0 rounded-xl border border-border bg-background/60 px-3.5 py-3 text-left transition-colors hover:border-indigo-500/45 hover:bg-muted/35"
                 >
-                  <div className="mb-1 flex flex-wrap items-center gap-2">
+                  <div className="mb-1 flex flex-wrap items-center gap-2 min-w-0">
                     <span className="rounded-full bg-indigo-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-indigo-600 dark:text-indigo-400">
                       {shift.tag}
                     </span>
-                    <span className="text-sm font-semibold text-foreground">{shift.title}</span>
-                    <span className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 text-[11px] text-muted-foreground group-hover:text-foreground">
+                    <span className="text-sm font-semibold text-foreground break-words min-w-0">{shift.title}</span>
+                    <span className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 text-[11px] text-muted-foreground group-hover:text-foreground max-w-full truncate">
                       {targetNode?.title ?? shift.node}
-                      <ArrowRight className="size-3" />
+                      <ArrowRight className="size-3 shrink-0" />
                     </span>
                   </div>
-                  <p className="text-xs leading-relaxed text-muted-foreground">{shift.reason}</p>
+                  <p className="text-xs leading-relaxed text-muted-foreground break-words">{shift.reason}</p>
                 </button>
               </div>
             )
@@ -466,30 +466,30 @@ function ProjectHubOverviewView({
   return (
     <div className="space-y-5">
       {blueprint.project.repos && blueprint.project.repos.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
           <span className="text-xs font-medium text-muted-foreground">绑定仓库：</span>
           {blueprint.project.repos.map((repo) => (
             <button
               key={repo.id}
               type="button"
               onClick={() => openExternalUrl(`https://github.com/${repo.github}`)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1 font-mono text-xs text-foreground transition-colors hover:border-indigo-500/45"
+              className="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1 font-mono text-xs text-foreground transition-colors hover:border-indigo-500/45"
             >
-              <FolderGit2 className="size-3.5 text-muted-foreground" />
-              <span>{repo.github}</span>
+              <FolderGit2 className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="break-all text-left">{repo.github}</span>
               {repo.role && (
-                <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
                   {repo.role}
                 </span>
               )}
-              <ExternalLink className="size-3 text-muted-foreground" />
+              <ExternalLink className="size-3 shrink-0 text-muted-foreground" />
             </button>
           ))}
         </div>
       )}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <section className="rounded-2xl border border-border bg-card">
+        <section className="min-w-0 overflow-hidden rounded-2xl border border-border bg-card">
           <div className="flex items-center justify-between border-b border-border px-4 py-3">
             <div className="flex items-center gap-2 text-sm font-semibold">
               <FileText className="size-4 text-indigo-500" />
@@ -530,7 +530,7 @@ function ProjectHubOverviewView({
                     size="sm"
                     variant="outline"
                     onClick={() => onCopyDocPath(entry.path)}
-                    className="h-7 shrink-0 gap-1 text-[11px]"
+                    className="h-7 shrink-0 self-start gap-1 text-[11px] sm:self-auto"
                   >
                     {copiedPath === entry.path ? (
                       <>
@@ -550,7 +550,7 @@ function ProjectHubOverviewView({
           </div>
         </section>
 
-        <section className="rounded-2xl border border-border bg-card">
+        <section className="min-w-0 overflow-hidden rounded-2xl border border-border bg-card">
           <div className="flex items-center justify-between border-b border-border px-4 py-3">
             <div className="flex items-center gap-2 text-sm font-semibold">
               <GitPullRequest className="size-4 text-blue-500" />
@@ -565,19 +565,19 @@ function ProjectHubOverviewView({
               openGithubEntries.map((item) => (
                 <div
                   key={item.key}
-                  className="flex items-center justify-between gap-3 px-4 py-3"
+                  className="flex items-start sm:items-center justify-between gap-3 px-4 py-3 min-w-0"
                 >
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <button
                       type="button"
                       onClick={() => openExternalUrl(item.url)}
-                      className="inline-flex max-w-full items-center gap-1.5 text-left text-xs font-medium text-foreground hover:text-indigo-600 hover:underline dark:hover:text-indigo-400"
+                      className="inline-flex max-w-full min-w-0 items-start sm:items-center gap-1.5 text-left text-xs font-medium text-foreground hover:text-indigo-600 hover:underline dark:hover:text-indigo-400"
                     >
                       <span className="shrink-0 font-mono text-muted-foreground">#{item.number}</span>
-                      <span className="truncate">{item.title}</span>
-                      <ExternalLink className="size-3 shrink-0 text-muted-foreground" />
+                      <span className="break-words line-clamp-2 sm:line-clamp-none sm:truncate">{item.title}</span>
+                      <ExternalLink className="mt-0.5 sm:mt-0 size-3 shrink-0 text-muted-foreground" />
                     </button>
-                    <div className="mt-0.5 font-mono text-[10.5px] text-muted-foreground">
+                    <div className="mt-0.5 break-all font-mono text-[10.5px] text-muted-foreground">
                       {item.repo} · {item.kind.toUpperCase()}
                     </div>
                   </div>
@@ -595,27 +595,27 @@ function ProjectHubOverviewView({
               fallbackOpenItems.map((entry, idx) => (
                 <div
                   key={`${entry.nodeId}-${idx}`}
-                  className="flex items-center justify-between gap-3 px-4 py-3"
+                  className="flex items-start sm:items-center justify-between gap-3 px-4 py-3 min-w-0"
                 >
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     {entry.item.url ? (
                       <button
                         type="button"
                         onClick={() => openExternalUrl(entry.item.url)}
-                        className="inline-flex max-w-full items-center gap-1 text-left text-xs font-medium text-foreground hover:text-indigo-600 hover:underline dark:hover:text-indigo-400"
+                        className="inline-flex max-w-full min-w-0 items-start sm:items-center gap-1 text-left text-xs font-medium text-foreground hover:text-indigo-600 hover:underline dark:hover:text-indigo-400"
                       >
-                        <span className="truncate">{entry.item.label}</span>
-                        <ExternalLink className="size-3 shrink-0 text-muted-foreground" />
+                        <span className="break-words line-clamp-2 sm:line-clamp-none sm:truncate">{entry.item.label}</span>
+                        <ExternalLink className="mt-0.5 sm:mt-0 size-3 shrink-0 text-muted-foreground" />
                       </button>
                     ) : (
-                      <div className="truncate text-xs font-medium text-foreground">
+                      <div className="break-words line-clamp-2 sm:line-clamp-none sm:truncate text-xs font-medium text-foreground">
                         {entry.item.label}
                       </div>
                     )}
                     <button
                       type="button"
                       onClick={() => onJumpToNode(entry.nodeId)}
-                      className="mt-0.5 block text-[10.5px] text-muted-foreground hover:text-foreground"
+                      className="mt-0.5 block max-w-full truncate text-[10.5px] text-muted-foreground hover:text-foreground"
                     >
                       所属节点：{entry.nodeTitle}
                     </button>
@@ -641,7 +641,7 @@ function ProjectHubOverviewView({
         </section>
       </div>
 
-      <section className="rounded-2xl border border-border bg-card">
+      <section className="min-w-0 overflow-hidden rounded-2xl border border-border bg-card">
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
           <div className="flex items-center gap-2 text-sm font-semibold">
             <Radio className="size-4 text-indigo-500" />
@@ -660,11 +660,11 @@ function ProjectHubOverviewView({
             t3Watches.map((watch) => (
               <div
                 key={watch.threadId}
-                className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between min-w-0"
               >
                 <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-semibold text-foreground">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <span className="break-words text-xs font-semibold text-foreground">
                       {watch.title || watch.threadId}
                     </span>
                     {watch.status && (
@@ -679,16 +679,16 @@ function ProjectHubOverviewView({
                     )}
                   </div>
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[10.5px] text-muted-foreground">
-                    <span>{watch.threadId}</span>
+                    <span className="break-all">{watch.threadId}</span>
                     {watch.branch && (
-                      <span className="inline-flex items-center gap-1">
-                        <GitBranch className="size-3" />
+                      <span className="inline-flex items-center gap-1 break-all">
+                        <GitBranch className="size-3 shrink-0" />
                         {watch.branch}
                       </span>
                     )}
                     <span>登记 {formatShortTime(watch.registeredAt)}</span>
                   </div>
-                  {watch.note && <p className="text-xs text-muted-foreground">{watch.note}</p>}
+                  {watch.note && <p className="break-words text-xs text-muted-foreground">{watch.note}</p>}
                 </div>
                 {watch.parentSessionId && (
                   <Button
@@ -696,7 +696,7 @@ function ProjectHubOverviewView({
                     size="sm"
                     variant="outline"
                     onClick={() => onOpenSessionById(watch.parentSessionId, watch.title)}
-                    className="h-7 shrink-0 gap-1 text-[11px]"
+                    className="h-7 shrink-0 self-start gap-1 text-[11px] sm:self-auto"
                   >
                     <MessageSquare className="size-3" />
                     打开父会话
@@ -773,9 +773,9 @@ function ProjectNodeDetailDrawer({
       <aside
         role="dialog"
         aria-label={`节点详情：${node.title}`}
-        className="fixed inset-y-0 right-0 z-50 flex w-[min(460px,92vw)] flex-col border-l border-border bg-card shadow-2xl"
+        className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[100vw] sm:w-[min(460px,92vw)] sm:max-w-[460px] flex-col border-l border-border bg-card shadow-2xl"
       >
-        <div className="flex items-start justify-between gap-3 border-b border-border px-5 py-4">
+        <div className="flex items-start justify-between gap-3 border-b border-border px-4 py-3.5 sm:px-5 sm:py-4">
           <div className="min-w-0">
             <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
               <span
@@ -795,8 +795,8 @@ function ProjectNodeDetailDrawer({
                 负责：{formatOwner(node.owner)}
               </span>
             </div>
-            <h2 className="text-base font-bold leading-snug text-foreground">{node.title}</h2>
-            <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+            <h2 className="break-words text-base font-bold leading-snug text-foreground">{node.title}</h2>
+            <div className="mt-0.5 break-all font-mono text-[11px] text-muted-foreground">
               {node.code || node.id}
             </div>
           </div>
@@ -805,16 +805,16 @@ function ProjectNodeDetailDrawer({
             size="sm"
             variant="ghost"
             onClick={onClose}
-            className="h-8 w-8 shrink-0 p-0"
+            className="h-9 w-9 sm:h-8 sm:w-8 shrink-0 p-0"
             aria-label="关闭抽屉"
           >
             <X className="size-4" />
           </Button>
         </div>
 
-        <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
+        <div className="flex-1 space-y-5 overflow-y-auto overflow-x-hidden px-4 py-4 sm:px-5">
           <div className="space-y-2">
-            <p className="text-xs leading-relaxed text-foreground/90">{node.summary}</p>
+            <p className="break-words text-xs leading-relaxed text-foreground/90">{node.summary}</p>
             {effective?.githubMergedHint && (
               <div className="flex items-center gap-1.5 rounded-lg border border-indigo-500/25 bg-indigo-500/10 px-3 py-2 text-xs text-indigo-700 dark:text-indigo-300">
                 <CheckCircle2 className="size-3.5 shrink-0" />
@@ -909,7 +909,7 @@ function ProjectNodeDetailDrawer({
                         <ExternalLink className="size-3 shrink-0" />
                       </button>
                     ) : (
-                      <span className="text-foreground">{item.label}</span>
+                      <span className="min-w-0 break-words text-foreground">{item.label}</span>
                     )}
                   </div>
                 ))}
@@ -1582,28 +1582,31 @@ export function PersonalProjectHubView(): React.ReactElement {
   }
 
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-background text-foreground">
+    <div
+      data-personal-project-hub-view="true"
+      className="flex h-full w-full max-w-full flex-col overflow-hidden overflow-x-hidden bg-background text-foreground"
+    >
       {/* 顶栏 */}
-      <header className="relative flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border bg-card/80 px-5 pb-3 pt-7 backdrop-blur-md">
+      <header className="relative flex shrink-0 flex-wrap items-center justify-between gap-2.5 sm:gap-3 border-b border-border bg-card/80 px-3 py-3 sm:px-5 sm:pb-3 sm:pt-7 backdrop-blur-md">
         <div className="titlebar-drag-region absolute inset-0 z-0" />
 
-        <div className="titlebar-no-drag relative z-[1] flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="flex size-8 items-center justify-center rounded-lg bg-indigo-600 text-white shadow-sm">
+        <div className="titlebar-no-drag relative z-[1] flex w-full flex-col gap-2.5 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:gap-3 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-white shadow-sm">
               <Network className="size-4" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-sm font-semibold tracking-tight text-foreground">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 min-w-0">
+                <h1 className="truncate text-sm font-semibold tracking-tight text-foreground">
                   {blueprint?.project.name || selectedWorkspace?.name || 'Project Hub'}
                 </h1>
                 {blueprint?.project.snapshotAt && (
-                  <span className="hidden rounded-md bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground sm:inline-block">
+                  <span className="hidden rounded-md bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground sm:inline-block shrink-0">
                     蓝图 {blueprint.project.snapshotAt.slice(0, 16).replace('T', ' ')}
                   </span>
                 )}
               </div>
-              <p className="text-[11px] text-muted-foreground">
+              <p className="break-words text-[11px] text-muted-foreground">
                 项目进度控制面 · 只读进度图与实时叠加
                 {response?.fetchedAt ? ` · 已同步 ${formatTimestamp(response.fetchedAt)}` : ''}
               </p>
@@ -1615,7 +1618,7 @@ export function PersonalProjectHubView(): React.ReactElement {
               value={selectedWorkspace.id}
               onValueChange={(value) => setSelectedWorkspaceId(value)}
             >
-              <SelectTrigger className="h-8 w-[190px] bg-background text-xs">
+              <SelectTrigger className="h-9 w-full sm:h-8 sm:w-[190px] bg-background text-xs">
                 <SelectValue placeholder="选择工作区" />
               </SelectTrigger>
               <SelectContent>
@@ -1630,7 +1633,8 @@ export function PersonalProjectHubView(): React.ReactElement {
         </div>
 
         <nav
-          className="titlebar-no-drag relative z-[1] flex items-center gap-1 rounded-lg border border-border bg-muted/50 p-1"
+          className="titlebar-no-drag relative z-[1] flex w-full sm:w-auto items-center gap-1 rounded-lg border border-border bg-muted/50 p-1 overflow-x-auto touch-pan-x max-w-full"
+          style={{ WebkitOverflowScrolling: 'touch' }}
           role="tablist"
           aria-label="项目视图切换"
         >
@@ -1640,7 +1644,7 @@ export function PersonalProjectHubView(): React.ReactElement {
             aria-selected={subView === 'graph'}
             onClick={() => setSubView('graph')}
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+              'inline-flex flex-1 sm:flex-initial shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 min-h-[34px] sm:min-h-0 text-xs font-medium transition-colors',
               subView === 'graph'
                 ? 'bg-card text-foreground shadow-xs'
                 : 'text-muted-foreground hover:text-foreground',
@@ -1655,7 +1659,7 @@ export function PersonalProjectHubView(): React.ReactElement {
             aria-selected={subView === 'timeline'}
             onClick={() => setSubView('timeline')}
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+              'inline-flex flex-1 sm:flex-initial shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 min-h-[34px] sm:min-h-0 text-xs font-medium transition-colors',
               subView === 'timeline'
                 ? 'bg-card text-foreground shadow-xs'
                 : 'text-muted-foreground hover:text-foreground',
@@ -1675,7 +1679,7 @@ export function PersonalProjectHubView(): React.ReactElement {
             aria-selected={subView === 'overview'}
             onClick={() => setSubView('overview')}
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+              'inline-flex flex-1 sm:flex-initial shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 min-h-[34px] sm:min-h-0 text-xs font-medium transition-colors',
               subView === 'overview'
                 ? 'bg-card text-foreground shadow-xs'
                 : 'text-muted-foreground hover:text-foreground',
@@ -1691,7 +1695,7 @@ export function PersonalProjectHubView(): React.ReactElement {
           </button>
         </nav>
 
-        <div className="titlebar-no-drag relative z-[1] flex items-center gap-2">
+        <div className="titlebar-no-drag relative z-[1] flex w-full sm:w-auto items-center gap-2">
           <Button
             type="button"
             size="sm"
@@ -1702,7 +1706,7 @@ export function PersonalProjectHubView(): React.ReactElement {
                 void loadProjectGraph(selectedWorkspace.slug, true)
               }
             }}
-            className="h-8 gap-1.5 text-xs"
+            className="h-9 w-full sm:h-8 sm:w-auto gap-1.5 text-xs"
           >
             <RefreshCw className={cn('size-3.5', refreshing && 'animate-spin')} />
             {refreshing ? '刷新中...' : '刷新远端'}
@@ -1712,11 +1716,11 @@ export function PersonalProjectHubView(): React.ReactElement {
 
       {/* 优雅降级 / 异常提示条 */}
       {(response?.remoteError || response?.error || ipcError) && (
-        <div className="shrink-0 border-b border-amber-500/25 bg-amber-500/10 px-5 py-2 text-xs text-amber-800 dark:text-amber-300">
+        <div className="shrink-0 border-b border-amber-500/25 bg-amber-500/10 px-3 sm:px-5 py-2 text-xs text-amber-800 dark:text-amber-300">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 min-w-0">
               <AlertTriangle className="size-3.5 shrink-0" />
-              <span>
+              <span className="break-words">
                 {ipcError
                   ? `读取进度图异常：${ipcError}`
                   : response?.error
@@ -1738,7 +1742,7 @@ export function PersonalProjectHubView(): React.ReactElement {
       )}
 
       {/* 主滚动区域 */}
-      <main className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+      <main className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-3 py-3 sm:px-5 sm:py-4">
         <div className="mx-auto max-w-[1520px] pb-10">
           {loading && !response ? (
             <div className="flex min-h-[340px] flex-col items-center justify-center gap-2 rounded-2xl border border-border bg-card/50 text-sm text-muted-foreground">
@@ -1758,9 +1762,9 @@ export function PersonalProjectHubView(): React.ReactElement {
             <div className="space-y-3.5">
               {/* 顶部 KPI 汇总条 */}
               <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
-                <div className="rounded-xl border border-border bg-card px-3.5 py-2.5">
+                <div className="min-w-0 rounded-xl border border-border bg-card px-3.5 py-2.5">
                   <div className="text-[11px] text-muted-foreground">等我拍板</div>
-                  <div className="mt-0.5 flex items-baseline gap-1.5 text-xl font-bold tracking-tight text-rose-600 dark:text-rose-400">
+                  <div className="mt-0.5 flex min-w-0 items-baseline gap-1.5 text-xl font-bold tracking-tight text-rose-600 dark:text-rose-400">
                     {kpis.waitingMe}
                     <span className="truncate text-[11px] font-medium text-muted-foreground">
                       {waitingMeCodes || '阻塞全局'}
@@ -1768,9 +1772,9 @@ export function PersonalProjectHubView(): React.ReactElement {
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-border bg-card px-3.5 py-2.5">
+                <div className="min-w-0 rounded-xl border border-border bg-card px-3.5 py-2.5">
                   <div className="text-[11px] text-muted-foreground">等 Jimmy</div>
-                  <div className="mt-0.5 flex items-baseline gap-1.5 text-xl font-bold tracking-tight text-amber-700 dark:text-amber-400">
+                  <div className="mt-0.5 flex min-w-0 items-baseline gap-1.5 text-xl font-bold tracking-tight text-amber-700 dark:text-amber-400">
                     {kpis.waitingJimmy}
                     <span className="truncate text-[11px] font-medium text-muted-foreground">
                       {waitingJimmyCodes || '待决策/评审'}
@@ -1778,9 +1782,9 @@ export function PersonalProjectHubView(): React.ReactElement {
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-border bg-card px-3.5 py-2.5">
+                <div className="min-w-0 rounded-xl border border-border bg-card px-3.5 py-2.5">
                   <div className="text-[11px] text-muted-foreground">推进中</div>
-                  <div className="mt-0.5 flex items-baseline gap-1.5 text-xl font-bold tracking-tight text-blue-600 dark:text-blue-400">
+                  <div className="mt-0.5 flex min-w-0 items-baseline gap-1.5 text-xl font-bold tracking-tight text-blue-600 dark:text-blue-400">
                     {kpis.inProgress}
                     <span className="truncate text-[11px] font-medium text-muted-foreground">
                       {openPrCount > 0 ? `${openPrCount} 项待审` : '进行中'}
@@ -1788,9 +1792,9 @@ export function PersonalProjectHubView(): React.ReactElement {
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-border bg-card px-3.5 py-2.5">
+                <div className="min-w-0 rounded-xl border border-border bg-card px-3.5 py-2.5">
                   <div className="text-[11px] text-muted-foreground">已上线</div>
-                  <div className="mt-0.5 flex items-baseline gap-1.5 text-xl font-bold tracking-tight text-indigo-600 dark:text-indigo-400">
+                  <div className="mt-0.5 flex min-w-0 items-baseline gap-1.5 text-xl font-bold tracking-tight text-indigo-600 dark:text-indigo-400">
                     {kpis.shipped}
                     <span className="truncate text-[11px] font-medium text-muted-foreground">
                       共 {kpis.total} 节点
@@ -1798,9 +1802,9 @@ export function PersonalProjectHubView(): React.ReactElement {
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-border bg-card px-3.5 py-2.5">
+                <div className="min-w-0 rounded-xl border border-border bg-card px-3.5 py-2.5">
                   <div className="text-[11px] text-muted-foreground">活跃会话</div>
-                  <div className="mt-0.5 flex items-baseline gap-1.5 text-xl font-bold tracking-tight text-foreground">
+                  <div className="mt-0.5 flex min-w-0 items-baseline gap-1.5 text-xl font-bold tracking-tight text-foreground">
                     {workspaceSessionStats.activeRoots}
                     <span className="truncate text-[11px] font-medium text-muted-foreground">
                       含 {workspaceSessionStats.patrolRoots} 条巡检
@@ -1808,9 +1812,9 @@ export function PersonalProjectHubView(): React.ReactElement {
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-border bg-card px-3.5 py-2.5">
+                <div className="min-w-0 rounded-xl border border-border bg-card px-3.5 py-2.5">
                   <div className="text-[11px] text-muted-foreground">T3 监视</div>
-                  <div className="mt-0.5 flex items-baseline gap-1.5 text-xl font-bold tracking-tight text-foreground">
+                  <div className="mt-0.5 flex min-w-0 items-baseline gap-1.5 text-xl font-bold tracking-tight text-foreground">
                     {t3Watches.length}
                     <span className="truncate text-[11px] font-medium text-muted-foreground">
                       {t3Watches.some((w) => (w.pendingRequestCount ?? 0) > 0)
@@ -1822,8 +1826,11 @@ export function PersonalProjectHubView(): React.ReactElement {
               </div>
 
               {/* 筛选 Chips + 图例 */}
-              <div className="flex flex-wrap items-center justify-between gap-2.5">
-                <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2.5 min-w-0">
+                <div
+                  className="flex w-full sm:w-auto items-center gap-1.5 overflow-x-auto flex-nowrap sm:flex-wrap touch-pan-x pb-1 sm:pb-0 scrollbar-thin"
+                  style={{ WebkitOverflowScrolling: 'touch' }}
+                >
                   {filterChips.map((chip) => {
                     const active = graphFilter === chip.id
                     return (
@@ -1836,7 +1843,7 @@ export function PersonalProjectHubView(): React.ReactElement {
                           setHoveredNodeId(null)
                         }}
                         className={cn(
-                          'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] transition-colors',
+                          'inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full border px-2.5 py-1 min-h-[32px] sm:min-h-0 text-[11.5px] transition-colors',
                           active
                             ? 'border-indigo-500/50 bg-indigo-500/12 font-semibold text-indigo-600 dark:text-indigo-400'
                             : 'border-border bg-card text-muted-foreground hover:border-indigo-500/35 hover:text-foreground',
@@ -1868,7 +1875,10 @@ export function PersonalProjectHubView(): React.ReactElement {
               </div>
 
               {/* 双轴确定性画布 + 两层 SVG */}
-              <div className="relative overflow-x-auto rounded-2xl border border-border bg-card/60 px-4 pb-12 pt-4">
+              <div
+                className="relative overflow-x-auto overflow-y-hidden touch-pan-x touch-pan-y rounded-2xl border border-border bg-card/60 px-3 sm:px-4 pb-12 pt-4"
+                style={{ WebkitOverflowScrolling: 'touch' }}
+              >
                 <div
                   ref={graphInnerRef}
                   className="relative"
@@ -2098,9 +2108,12 @@ export function PersonalProjectHubView(): React.ReactElement {
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-muted-foreground">
-                <span>
+              <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 text-[11px] sm:text-[11.5px] leading-relaxed text-muted-foreground">
+                <span className="hidden sm:inline">
                   提示：悬停预览上下游链路，点击节点锁定高亮并打开右侧抽屉（含 PR/Issue、关联 Proma 会话、SSOT 文档与变更记录）。
+                </span>
+                <span className="sm:hidden">
+                  提示：左右拖动查看全部节点，点击节点查看详情与关联会话。
                 </span>
                 <span>只读视图 · 不修改任何仓库或会话历史</span>
               </div>

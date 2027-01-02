@@ -923,3 +923,192 @@ describe('new workspace suggestion on mobile', () => {
     ws.emit('close', 1000, Buffer.from('test complete'))
   })
 })
+
+describe('personal control plane remote boundaries', () => {
+  const controlResolvers = {
+    getSessionMeta: (id: string) => id === 's-1' ? { workspaceId: 'ws-1' } : id === 's-2' ? { workspaceId: 'ws-2' } : undefined,
+    listWorkspaces: () => [{ id: 'ws-1', slug: 'alpha' }, { id: 'ws-2', slug: 'beta' }],
+  }
+
+  test('control plane policy unlocks 4 channels with minimal scope and keeps rebuild-search-index denied', () => {
+    expect(getWebRemoteChannelPolicy('personal-control-plane:rebuild-search-index')).toMatchObject({ level: 'denied', scope: 'none' })
+    expect(getWebRemoteChannelPolicy('personal-control-plane:get-t3-watch-snapshot')).toMatchObject({ level: 'read', scope: 'none' })
+    expect(getWebRemoteChannelPolicy('personal-control-plane:get-project-graph')).toMatchObject({ level: 'read', scope: 'none' })
+    expect(getWebRemoteChannelPolicy('personal-control-plane:get-state')).toMatchObject({ level: 'read', scope: 'none' })
+    expect(getWebRemoteChannelPolicy('personal-control-plane:update-state')).toMatchObject({ level: 'write', scope: 'none' })
+  })
+
+  test('rebuild-search-index remains denied on Web Remote', async () => {
+    const bridge = new WebRemoteIpcBridge({ allowedWorkspaceIds: ['ws-1'] }, controlResolvers)
+    let calls = 0
+    bridge.registerInvoke('personal-control-plane:rebuild-search-index', async () => { calls++; return { ok: true } })
+    const ws = client(bridge)
+    const result = await invoke(ws, 'personal-control-plane:rebuild-search-index')
+    expect(result.ok).toBe(false)
+    expect(result.error.denied).toBe(true)
+    expect(calls).toBe(0)
+    ws.emit('close', 1000, Buffer.from('test complete'))
+  })
+
+  test('get-t3-watch-snapshot filters unauthorized sessions and always strips worktreePath', async () => {
+    const watches = [
+      { threadId: 't-1', parentSessionId: 's-1', title: 'allowed', branch: 'feat/a', worktreePath: '/Users/me/wt-1', registeredAt: 1 },
+      { threadId: 't-2', parentSessionId: 's-2', title: 'blocked', worktreePath: '/Users/me/wt-2', registeredAt: 2 },
+      { threadId: 't-3', parentSessionId: 'missing', title: 'orphan', worktreePath: '/Users/me/wt-3', registeredAt: 3 },
+    ]
+    const restricted = new WebRemoteIpcBridge({ allowedWorkspaceIds: ['ws-1'] }, controlResolvers, {
+      readT3WatchSnapshot: () => ({ watches, updatedAt: 100 }),
+    })
+    const ws = client(restricted)
+    const res = await invoke(ws, 'personal-control-plane:get-t3-watch-snapshot')
+    expect(res.ok).toBe(true)
+    expect(res.value.updatedAt).toBe(100)
+    expect(res.value.watches).toEqual([{ threadId: 't-1', parentSessionId: 's-1', title: 'allowed', branch: 'feat/a', registeredAt: 1 }])
+    expect(res.value.watches[0]).not.toHaveProperty('worktreePath')
+    ws.emit('close', 1000, Buffer.from('test complete'))
+
+    const allScope = new WebRemoteIpcBridge({ workspaceScope: 'all' }, controlResolvers, {
+      readT3WatchSnapshot: () => ({ watches, updatedAt: 200 }),
+    })
+    const allWs = client(allScope)
+    const allRes = await invoke(allWs, 'personal-control-plane:get-t3-watch-snapshot')
+    expect(allRes.ok).toBe(true)
+    expect(allRes.value.watches.map((item: { threadId: string }) => item.threadId)).toEqual(['t-1', 't-2'])
+    expect(allRes.value.watches.every((item: Record<string, unknown>) => !('worktreePath' in item))).toBe(true)
+    allWs.emit('close', 1000, Buffer.from('test complete'))
+  })
+
+  test('get-project-graph validates workspaceSlug, denies out-of-scope before loading, and strips t3Watches worktreePath', async () => {
+    let calls = 0
+    let lastRequest: unknown
+    const bridge = new WebRemoteIpcBridge({ allowedWorkspaceIds: ['ws-1'] }, controlResolvers, {
+      loadProjectGraph: async (request) => {
+        calls++
+        lastRequest = request
+        if (request.refreshRemote) {
+          return { exists: false, workspaceSlug: request.workspaceSlug }
+        }
+        return {
+          exists: true,
+          workspaceSlug: request.workspaceSlug,
+          t3Watches: [
+            { threadId: 't-1', parentSessionId: 's-1', title: 'ok', worktreePath: '/secret/wt-1', registeredAt: 1 },
+            { threadId: 't-2', parentSessionId: 's-2', title: 'no', worktreePath: '/secret/wt-2', registeredAt: 2 },
+          ],
+        }
+      },
+    })
+    const ws = client(bridge)
+    expect((await invoke(ws, 'personal-control-plane:get-project-graph', [])).error.denied).toBe(true)
+    expect((await invoke(ws, 'personal-control-plane:get-project-graph', [{ workspaceSlug: '   ' }])).error.denied).toBe(true)
+    expect((await invoke(ws, 'personal-control-plane:get-project-graph', [{ workspaceSlug: 'unknown' }])).error.denied).toBe(true)
+    expect((await invoke(ws, 'personal-control-plane:get-project-graph', [{ workspaceSlug: 'beta' }])).error.denied).toBe(true)
+    expect(calls).toBe(0)
+
+    const allowed = await invoke(ws, 'personal-control-plane:get-project-graph', [{ workspaceSlug: 'alpha', refreshRemote: false }])
+    expect(allowed.ok).toBe(true)
+    expect(calls).toBe(1)
+    expect(lastRequest).toEqual({ workspaceSlug: 'alpha', refreshRemote: false })
+    expect(allowed.value.t3Watches).toEqual([{ threadId: 't-1', parentSessionId: 's-1', title: 'ok', registeredAt: 1 }])
+    expect(allowed.value.t3Watches[0]).not.toHaveProperty('worktreePath')
+
+    const noWatches = await invoke(ws, 'personal-control-plane:get-project-graph', [{ workspaceSlug: 'alpha', refreshRemote: true }])
+    expect(noWatches.ok).toBe(true)
+    expect(noWatches.value).toEqual({ exists: false, workspaceSlug: 'alpha' })
+    expect('t3Watches' in noWatches.value).toBe(false)
+    ws.emit('close', 1000, Buffer.from('test complete'))
+
+    let allowedWs = ['ws-1']
+    const revokingBridge = new WebRemoteIpcBridge({ allowedWorkspaceIds: allowedWs }, controlResolvers, {
+      loadProjectGraph: async (request) => {
+        allowedWs.length = 0
+        return { exists: true, workspaceSlug: request.workspaceSlug, t3Watches: [] }
+      },
+    })
+    const revWs = client(revokingBridge)
+    expect((await invoke(revWs, 'personal-control-plane:get-project-graph', [{ workspaceSlug: 'alpha' }])).error.denied).toBe(true)
+    revWs.emit('close', 1000, Buffer.from('test complete'))
+  })
+
+  test('get-state filters pinned/dismissed when scoped and returns full state when workspaceScope is all', async () => {
+    const rawState = {
+      version: 1 as const,
+      pinnedSessionIds: ['s-1', 's-2', 'missing'],
+      dismissedReviewKeys: { 's-1': 11, 's-2': 22, missing: 33 },
+    }
+    const scoped = new WebRemoteIpcBridge({ allowedWorkspaceIds: ['ws-1'] }, controlResolvers, {
+      getControlPlaneState: () => rawState,
+    })
+    const ws = client(scoped)
+    const res = await invoke(ws, 'personal-control-plane:get-state')
+    expect(res.ok).toBe(true)
+    expect(res.value).toEqual({
+      version: 1,
+      pinnedSessionIds: ['s-1'],
+      dismissedReviewKeys: { 's-1': 11 },
+    })
+    ws.emit('close', 1000, Buffer.from('test complete'))
+
+    const allScope = new WebRemoteIpcBridge({ workspaceScope: 'all' }, controlResolvers, {
+      getControlPlaneState: () => rawState,
+    })
+    const allWs = client(allScope)
+    const allRes = await invoke(allWs, 'personal-control-plane:get-state')
+    expect(allRes.ok).toBe(true)
+    expect(allRes.value).toEqual(rawState)
+    allWs.emit('close', 1000, Buffer.from('test complete'))
+  })
+
+  test('update-state enforces valid action/key and authorized session while preserving unauthorized entries', async () => {
+    let storeState = {
+      version: 1 as const,
+      pinnedSessionIds: ['s-2'],
+      dismissedReviewKeys: { 's-2': 22 } as Record<string, number>,
+    }
+    let calls = 0
+    const bridge = new WebRemoteIpcBridge({ allowedWorkspaceIds: ['ws-1'] }, controlResolvers, {
+      updateControlPlaneState: (input) => {
+        calls++
+        const next = {
+          version: 1 as const,
+          pinnedSessionIds: [...storeState.pinnedSessionIds],
+          dismissedReviewKeys: { ...storeState.dismissedReviewKeys },
+        }
+        if (input.action === 'dismiss-review') next.dismissedReviewKeys[input.key] = 99
+        if (input.action === 'restore-review') delete next.dismissedReviewKeys[input.key]
+        if (input.action === 'toggle-pin-session') {
+          next.pinnedSessionIds = next.pinnedSessionIds.includes(input.key)
+            ? next.pinnedSessionIds.filter((id) => id !== input.key)
+            : [...next.pinnedSessionIds, input.key]
+        }
+        storeState = next
+        return next
+      },
+    })
+    const ws = client(bridge)
+    expect((await invoke(ws, 'personal-control-plane:update-state', [null])).error.denied).toBe(true)
+    expect((await invoke(ws, 'personal-control-plane:update-state', [{ action: 'delete-all', key: 's-1' }])).error.denied).toBe(true)
+    expect((await invoke(ws, 'personal-control-plane:update-state', [{ action: 'dismiss-review', key: '   ' }])).error.denied).toBe(true)
+    expect((await invoke(ws, 'personal-control-plane:update-state', [{ action: 'dismiss-review', key: 's-2' }])).error.denied).toBe(true)
+    expect((await invoke(ws, 'personal-control-plane:update-state', [{ action: 'toggle-pin-session', key: 'missing' }])).error.denied).toBe(true)
+    expect(calls).toBe(0)
+
+    const pinned = await invoke(ws, 'personal-control-plane:update-state', [{ action: 'toggle-pin-session', key: 's-1' }])
+    expect(pinned.ok).toBe(true)
+    expect(pinned.value).toEqual({ version: 1, pinnedSessionIds: ['s-1'], dismissedReviewKeys: {} })
+    expect(storeState.pinnedSessionIds).toEqual(['s-2', 's-1'])
+    expect(storeState.dismissedReviewKeys).toEqual({ 's-2': 22 })
+
+    const dismissed = await invoke(ws, 'personal-control-plane:update-state', [{ action: 'dismiss-review', key: 's-1' }])
+    expect(dismissed.ok).toBe(true)
+    expect(dismissed.value).toEqual({ version: 1, pinnedSessionIds: ['s-1'], dismissedReviewKeys: { 's-1': 99 } })
+    expect(storeState.dismissedReviewKeys).toEqual({ 's-2': 22, 's-1': 99 })
+
+    const restored = await invoke(ws, 'personal-control-plane:update-state', [{ action: 'restore-review', key: 's-1' }])
+    expect(restored.ok).toBe(true)
+    expect(restored.value).toEqual({ version: 1, pinnedSessionIds: ['s-1'], dismissedReviewKeys: {} })
+    expect(storeState.dismissedReviewKeys).toEqual({ 's-2': 22 })
+    expect(calls).toBe(3)
+    ws.emit('close', 1000, Buffer.from('test complete'))
+  })
+})

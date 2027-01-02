@@ -14,7 +14,16 @@ import { readWebRemoteHistoryMedia, selectWebRemoteHistoryWindow } from './sdk-h
 import { executeRemoteTerminal, REMOTE_TERMINAL_CALLS, REMOTE_TERMINAL_EVENTS, REMOTE_TERMINAL_RESYNC, remoteTerminalSession, remoteTerminalWorkspaceAllowed } from '../../personal-remote-terminal'
 import { getPersonalSessionUsage } from '../../personal-session-usage'
 import { searchPersonalSessionsFts } from '../../personal-search-index'
-import { PERSONAL_CONTROL_PLANE_CHANNELS, type PersonalSearchQuery } from '../../../../types/personal-control-plane'
+import { loadPersonalProjectGraph, readPersonalT3WatchSnapshot } from '../../personal-project-graph'
+import { getPersonalControlPlaneState, updatePersonalControlPlaneState } from '../../personal-control-plane-store'
+import {
+  PERSONAL_CONTROL_PLANE_CHANNELS,
+  type PersonalControlPlaneState,
+  type PersonalControlPlaneUpdateInput,
+  type PersonalProjectGraphRequest,
+  type PersonalSearchQuery,
+  type PersonalT3WatchItem,
+} from '../../../../types/personal-control-plane'
 import { PERSONAL_ROUTING_CHANNELS } from '../../../../types/personal-workspace-routing'
 
 const REQUEST_TIMEOUT_MS = 30_000
@@ -372,6 +381,15 @@ export async function waitForAgentSendAcceptance<T>(operation: () => T | Promise
   return result.value
 }
 
+export interface WebRemoteControlPlaneDeps {
+  readT3WatchSnapshot?: typeof readPersonalT3WatchSnapshot
+  loadProjectGraph?: typeof loadPersonalProjectGraph
+  getControlPlaneState?: typeof getPersonalControlPlaneState
+  updateControlPlaneState?: typeof updatePersonalControlPlaneState
+}
+
+const VALID_CONTROL_PLANE_ACTIONS = new Set(['dismiss-review', 'restore-review', 'toggle-pin-session'])
+
 export class WebRemoteIpcBridge {
   private readonly invokeHandlers = new WebRemoteRegistrationTable<InvokeHandler>()
   private readonly eventHandlers = new WebRemoteRegistrationTable<EventHandler>()
@@ -380,7 +398,11 @@ export class WebRemoteIpcBridge {
   private originalSend?: WebContents['send']
   private loggedUnknown = new Set<string>()
 
-  constructor(private readonly config: WebRemoteConfig = {}, private readonly resolvers: WebRemoteScopeResolvers = EMPTY_SCOPE_RESOLVERS) {}
+  constructor(
+    private readonly config: WebRemoteConfig = {},
+    private readonly resolvers: WebRemoteScopeResolvers = EMPTY_SCOPE_RESOLVERS,
+    private readonly controlPlaneDeps: WebRemoteControlPlaneDeps = {},
+  ) {}
 
   registerInvoke(channel: string, handler: InvokeHandler): void { this.invokeHandlers.set(channel, handler) }
   registerEvent(channel: string, handler: EventHandler): void { this.eventHandlers.set(channel, handler) }
@@ -488,6 +510,27 @@ export class WebRemoteIpcBridge {
   private sessionAllowed(sessionId: string | undefined): boolean {
     if (!sessionId) return false
     return this.workspaceAllowed(this.resolvers.getSessionMeta(sessionId)?.workspaceId)
+  }
+
+  private sanitizeRemoteT3Watches(watches: readonly PersonalT3WatchItem[]): PersonalT3WatchItem[] {
+    return watches
+      .filter((item) => !!item && typeof item === 'object' && this.sessionAllowed(item.parentSessionId))
+      .map((item) => {
+        const copy = { ...item }
+        delete copy.worktreePath
+        return copy
+      })
+  }
+
+  private filterRemoteControlPlaneState(state: PersonalControlPlaneState): PersonalControlPlaneState {
+    if (this.config.workspaceScope === 'all') return state
+    const pinnedSessionIds = Array.isArray(state.pinnedSessionIds)
+      ? state.pinnedSessionIds.filter((id) => typeof id === 'string' && this.sessionAllowed(id))
+      : []
+    const dismissedReviewKeys = state.dismissedReviewKeys && typeof state.dismissedReviewKeys === 'object'
+      ? Object.fromEntries(Object.entries(state.dismissedReviewKeys).filter(([key]) => this.sessionAllowed(key)))
+      : {}
+    return { ...state, pinnedSessionIds, dismissedReviewKeys }
   }
 
   private terminalAllowed(channel: string, args: unknown[]): boolean {
@@ -800,6 +843,73 @@ export class WebRemoteIpcBridge {
         : (Array.isArray(this.config.allowedWorkspaceIds) ? [...this.config.allowedWorkspaceIds] : [])
       try {
         const value = await searchPersonalSessionsFts(query, { allowedWorkspaceIds })
+        this.send(client, { type: 'response', id, ok: true, value: encodeWebRemoteValue(value) })
+      } catch (error) { this.send(client, { type: 'response', id, ok: false, error: serializeError(error) }) }
+      return
+    }
+    if (channel === PERSONAL_CONTROL_PLANE_CHANNELS.getT3WatchSnapshot) {
+      try {
+        const readSnapshot = this.controlPlaneDeps.readT3WatchSnapshot ?? readPersonalT3WatchSnapshot
+        const snapshot = readSnapshot()
+        const watches = Array.isArray(snapshot?.watches) ? this.sanitizeRemoteT3Watches(snapshot.watches) : []
+        this.send(client, { type: 'response', id, ok: true, value: encodeWebRemoteValue({ ...snapshot, watches }) })
+      } catch (error) { this.send(client, { type: 'response', id, ok: false, error: serializeError(error) }) }
+      return
+    }
+    if (channel === PERSONAL_CONTROL_PLANE_CHANNELS.getProjectGraph) {
+      const raw = args[0] as PersonalProjectGraphRequest | undefined
+      const workspaceSlug = raw && typeof raw === 'object' && !Array.isArray(raw) && typeof raw.workspaceSlug === 'string'
+        ? raw.workspaceSlug
+        : ''
+      if (!workspaceSlug.trim()) {
+        this.send(client, { type: 'response', id, ok: false, error: this.deny(channel, '工作区 slug 无效') })
+        return
+      }
+      const workspace = this.resolvers.listWorkspaces().find((item) => item.slug === workspaceSlug)
+      if (!workspace || !this.workspaceAllowed(workspace.id)) {
+        this.send(client, { type: 'response', id, ok: false, error: this.deny(channel, '工作区不在允许范围内或不存在') })
+        return
+      }
+      try {
+        const loadGraph = this.controlPlaneDeps.loadProjectGraph ?? loadPersonalProjectGraph
+        const request: PersonalProjectGraphRequest = {
+          workspaceSlug,
+          ...(typeof raw?.refreshRemote === 'boolean' ? { refreshRemote: raw.refreshRemote } : {}),
+        }
+        const value = await loadGraph(request)
+        if (!this.workspaceAllowed(workspace.id)) {
+          this.send(client, { type: 'response', id, ok: false, error: this.deny(channel, '工作区权限已变更') })
+          return
+        }
+        const sanitized = value.t3Watches === undefined
+          ? value
+          : { ...value, t3Watches: Array.isArray(value.t3Watches) ? this.sanitizeRemoteT3Watches(value.t3Watches) : [] }
+        this.send(client, { type: 'response', id, ok: true, value: encodeWebRemoteValue(sanitized) })
+      } catch (error) { this.send(client, { type: 'response', id, ok: false, error: serializeError(error) }) }
+      return
+    }
+    if (channel === PERSONAL_CONTROL_PLANE_CHANNELS.getControlPlaneState) {
+      try {
+        const getState = this.controlPlaneDeps.getControlPlaneState ?? getPersonalControlPlaneState
+        const value = this.filterRemoteControlPlaneState(getState())
+        this.send(client, { type: 'response', id, ok: true, value: encodeWebRemoteValue(value) })
+      } catch (error) { this.send(client, { type: 'response', id, ok: false, error: serializeError(error) }) }
+      return
+    }
+    if (channel === PERSONAL_CONTROL_PLANE_CHANNELS.updateControlPlaneState) {
+      const raw = args[0] as PersonalControlPlaneUpdateInput | undefined
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw) || typeof raw.action !== 'string' || !VALID_CONTROL_PLANE_ACTIONS.has(raw.action) || typeof raw.key !== 'string' || !raw.key.trim()) {
+        this.send(client, { type: 'response', id, ok: false, error: this.deny(channel, '控制面状态参数无效') })
+        return
+      }
+      if (!this.sessionAllowed(raw.key)) {
+        this.send(client, { type: 'response', id, ok: false, error: this.deny(channel, '会话不在当前设备授权范围内') })
+        return
+      }
+      try {
+        const updateState = this.controlPlaneDeps.updateControlPlaneState ?? updatePersonalControlPlaneState
+        const input = { action: raw.action, key: raw.key } as PersonalControlPlaneUpdateInput
+        const value = this.filterRemoteControlPlaneState(updateState(input))
         this.send(client, { type: 'response', id, ok: true, value: encodeWebRemoteValue(value) })
       } catch (error) { this.send(client, { type: 'response', id, ok: false, error: serializeError(error) }) }
       return
