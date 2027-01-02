@@ -525,6 +525,81 @@ describe('renderWebRemoteMobilePatch DOM write convergence', () => {
     expect(document.body.textContent).toContain('图片标记无法解析')
   })
 
+  test('手机端控制面按钮（收件箱/项目看板/搜索）点击与触摸关闭抽屉并清掉右侧面板标记', () => {
+    const { window, document, flushTimeouts } = createMobilePatchHarness()
+    const sidebar = document.querySelector<HTMLElement>('[data-web-remote-sidebar="left"]')!
+    const body = document.body
+
+    for (const label of ['收件箱', '项目看板', '搜索']) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.setAttribute('aria-label', label)
+      let clicked = 0
+      button.addEventListener('click', () => { clicked++ })
+      sidebar.appendChild(button)
+
+      // click 路径
+      body.dataset.webRemoteSidebarOpen = 'true'
+      body.dataset.webRemoteRightOpen = 'true'
+      button.dispatchEvent(new window.Event('click', { bubbles: true }))
+      expect(body.dataset.webRemoteSidebarOpen).toBeUndefined()
+      expect(body.dataset.webRemoteRightOpen).toBeUndefined()
+      flushTimeouts()
+      expect(body.dataset.webRemoteRightOpen).toBeUndefined()
+      expect(clicked).toBe(1)
+
+      // touchstart 转发路径
+      body.dataset.webRemoteSidebarOpen = 'true'
+      body.dataset.webRemoteRightOpen = 'true'
+      button.dispatchEvent(new window.Event('touchstart', { bubbles: true, cancelable: true }))
+      expect(body.dataset.webRemoteSidebarOpen).toBeUndefined()
+      expect(body.dataset.webRemoteRightOpen).toBeUndefined()
+      expect(clicked).toBe(2)
+      flushTimeouts()
+      expect(body.dataset.webRemoteRightOpen).toBeUndefined()
+    }
+  })
+
+  test('syncTopbarTitle 优先展示收件箱/项目看板标题，右侧面板打开时仍展示 Tab 标题', () => {
+    const { document, observers } = createMobilePatchHarness()
+    const main = document.querySelector<HTMLElement>('[data-web-remote-main="true"]')!
+    const topbarTitle = document.querySelector<HTMLElement>('[data-web-remote-mobile-topbar-title]')!
+    const sessionButton = document.createElement('button')
+    sessionButton.setAttribute('aria-label', '会话菜单：当前会话')
+    sessionButton.textContent = '当前会话'
+    document.body.appendChild(sessionButton)
+
+    const inboxView = document.createElement('div')
+    inboxView.dataset.personalInboxView = 'true'
+    main.appendChild(inboxView)
+    observers[0]!.trigger()
+    expect(topbarTitle.textContent?.trim()).toBe('收件箱')
+
+    document.body.dataset.webRemoteRightOpen = 'true'
+    observers[0]!.trigger()
+    expect(topbarTitle.textContent?.trim()).toBe('文件')
+    delete document.body.dataset.webRemoteRightOpen
+
+    inboxView.remove()
+    const hubView = document.createElement('div')
+    hubView.dataset.personalProjectHubView = 'true'
+    main.appendChild(hubView)
+    observers[0]!.trigger()
+    expect(topbarTitle.textContent?.trim()).toBe('项目看板')
+
+    hubView.remove()
+    observers[0]!.trigger()
+    expect(topbarTitle.textContent?.trim()).toBe('当前会话')
+  })
+
+  test('手机端控制面防溢出与 Dialog/Sheet/SearchDialog 层级高于移动顶栏', () => {
+    const html = renderWebRemoteMobilePatch()
+    expect(html).toContain('[data-personal-inbox-view="true"], [data-personal-project-hub-view="true"]')
+    expect(html).toContain('body > .fixed.inset-0.z-\\[99\\], body > .fixed.inset-0.z-\\[100\\] { z-index:10015!important; }')
+    expect(html).toContain('[role="dialog"], [role="alertdialog"] { z-index:10020!important; }')
+    expect(html).toContain('[data-radix-popper-content-wrapper] { z-index:10030!important; }')
+  })
+
   test('repeated ensure/sync callbacks stop writing toolbar icons, notification, title, dropdown, and layout', async () => {
     const { document, writes, observers, resolveSubscription } = createMobilePatchHarness()
     resolveSubscription({ ok: true, json: async () => ({ subscribed: true }) })

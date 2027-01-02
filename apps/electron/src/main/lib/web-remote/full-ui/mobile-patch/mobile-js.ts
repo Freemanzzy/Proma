@@ -38,8 +38,11 @@ export const MOBILE_JS = String.raw`(function(){
     new MutationObserver(syncThemeColor).observe(document.documentElement,{attributes:true,attributeFilter:['class','style','data-theme-palette']});
     window.addEventListener('load',syncThemeColor,{once:true});window.addEventListener('pageshow',syncThemeColor);
   }
+  var started=false;
   function start(){
     if (window.innerWidth >= 768 && (window.screen?.width ?? window.innerWidth) >= 768) { installThemeColorSync(); return; }
+    if (started) return;
+    started=true;
   var body=document.body;
   var rightPanelTimer=0;
   var boundScrollers=new WeakSet();
@@ -90,7 +93,16 @@ export const MOBILE_JS = String.raw`(function(){
     var title=document.querySelector('[data-web-remote-mobile-topbar-title]'); if(!title)return;
     var selectedTab=document.querySelector('[data-web-remote-panel="right"] [role="tab"][aria-selected="true"]');
     var sessionButton=document.querySelector('button[aria-label^="会话菜单："]');
-    var nextTitle=body.dataset.webRemoteRightOpen==='true' ? ((selectedTab && selectedTab.innerText.trim()) || '工作区') : ((sessionButton && sessionButton.innerText.trim()) || 'Proma');
+    var nextTitle;
+    if(body.dataset.webRemoteRightOpen==='true'){
+      nextTitle=(selectedTab && selectedTab.innerText.trim()) || '工作区';
+    } else if(document.querySelector('[data-web-remote-main="true"] [data-personal-inbox-view="true"]')){
+      nextTitle='收件箱';
+    } else if(document.querySelector('[data-web-remote-main="true"] [data-personal-project-hub-view="true"]')){
+      nextTitle='项目看板';
+    } else {
+      nextTitle=(sessionButton && sessionButton.innerText.trim()) || 'Proma';
+    }
     setIfChanged(title,'label',nextTitle,function(){title.replaceChildren(document.createTextNode(nextTitle));title.insertAdjacentHTML('beforeend',ICONS.chevron)});
   }
   function observeSessionTitle(){
@@ -435,15 +447,18 @@ export const MOBILE_JS = String.raw`(function(){
     var rightPanelTrigger=target.closest('button[aria-label="Todo"],button[aria-label="定时任务"],button[aria-label="MCP/Skills"],button[aria-label="项目记忆"],button[aria-label="日程"]');
     if (rightPanelTrigger) { window.setTimeout(function(){body.dataset.webRemoteRightOpen='true'}, 0); }
     if (target.closest('button[aria-label="打开设置"]')) { window.setTimeout(function(){delete body.dataset.webRemoteRightOpen}, 0); }
+    if (target.closest('button[aria-label="收件箱"],button[aria-label="项目看板"],button[aria-label="搜索"]')) { delete body.dataset.webRemoteSidebarOpen; delete body.dataset.webRemoteRightOpen; window.setTimeout(function(){delete body.dataset.webRemoteRightOpen}, 0); }
     if (target.closest('[data-web-remote-panel-toggle]')) return;
     if (target.closest('button[aria-label="打开文件面板"]')) { body.dataset.webRemoteRightOpen='true'; }
     if (target.closest('button[aria-label="折叠右侧工作区"]')) { delete body.dataset.webRemoteRightOpen; }
   }, true);
   var forwardMobileControl=function(target){
     if (!(target instanceof Element)) return false;
-    var control=target.closest('button[aria-label="Todo"],button[aria-label="定时任务"],button[aria-label="MCP/Skills"],button[aria-label="项目记忆"],button[aria-label="日程"],button[aria-label="打开设置"],button[aria-label*="中新建会话"]');
+    var control=target.closest('button[aria-label="Todo"],button[aria-label="定时任务"],button[aria-label="MCP/Skills"],button[aria-label="项目记忆"],button[aria-label="日程"],button[aria-label="打开设置"],button[aria-label="收件箱"],button[aria-label="项目看板"],button[aria-label="搜索"],button[aria-label*="中新建会话"]');
     if (!control) return false;
-    delete body.dataset.webRemoteSidebarOpen; control.click(); window.__PROMA_SKIP_NEXT_CLICK=true; window.setTimeout(function(){window.__PROMA_SKIP_NEXT_CLICK=false},700);
+    delete body.dataset.webRemoteSidebarOpen;
+    if (control.matches('button[aria-label="收件箱"],button[aria-label="项目看板"],button[aria-label="搜索"]')) { delete body.dataset.webRemoteRightOpen; window.setTimeout(function(){delete body.dataset.webRemoteRightOpen}, 0); }
+    control.click(); window.__PROMA_SKIP_NEXT_CLICK=true; window.setTimeout(function(){window.__PROMA_SKIP_NEXT_CLICK=false},700);
     if (control.matches('button[aria-label="Todo"],button[aria-label="定时任务"],button[aria-label="MCP/Skills"],button[aria-label="项目记忆"],button[aria-label="日程"]')) window.setTimeout(function(){body.dataset.webRemoteRightOpen='true'},0);
     return true;
   };

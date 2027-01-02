@@ -98,6 +98,11 @@ export const MOBILE_CSS = String.raw`@media (max-width: 767px) {
   /* 顶栏已展示同一会话标题；隐藏正文重复标题，重命名入口保留在顶栏菜单。 */
   button[data-web-remote-mobile-session-title-hidden="true"] { display:none!important; }
   img[alt="用户头像"] { display:none!important; }
+  /* 控制面视图防止横向溢出；Dialog/Sheet/SearchDialog 遮罩与弹窗需高于移动顶栏(10004)。 */
+  [data-personal-inbox-view="true"], [data-personal-project-hub-view="true"] { width:100%; min-width:0; max-width:100vw; overflow-x:hidden; }
+  body > .fixed.inset-0.z-\[99\], body > .fixed.inset-0.z-\[100\] { z-index:10015!important; }
+  [role="dialog"], [role="alertdialog"] { z-index:10020!important; }
+  [data-radix-popper-content-wrapper] { z-index:10030!important; }
 }
 @media (max-width: 767px) { [data-web-remote-mobile-menu], [data-web-remote-panel-toggle], [data-web-remote-refresh], [data-web-remote-notification-entry] { display:inline-flex!important; align-items:center; justify-content:center; width:40px!important; min-width:40px!important; height:40px!important; min-height:40px!important; padding:0!important; border-radius:12px!important; font-size:0!important; line-height:0!important; } [data-web-remote-mobile-topbar] svg { display:block; flex:none; } }
 @media (max-width: 767px) { [data-web-remote-automation-title="true"] { flex-direction:column!important; align-items:flex-start!important; gap:2px!important; } [data-web-remote-automation-title="true"] > :first-child { white-space:normal!important; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; } [data-web-remote-automation-title="true"] > :last-child { max-width:100%; } }

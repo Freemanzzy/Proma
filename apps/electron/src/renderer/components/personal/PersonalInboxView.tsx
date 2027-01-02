@@ -126,81 +126,83 @@ function InboxRow({
   return (
     <div
       className={cn(
-        'group flex items-center gap-3 px-3.5 py-2.5 rounded-lg border border-border bg-card',
+        'group flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 px-3 py-2.5 sm:px-3.5 rounded-lg border border-border bg-card min-w-0',
         'hover:border-foreground/20 hover:bg-accent/30 transition-colors',
       )}
     >
-      <span
-        className={cn('h-2 w-2 rounded-full flex-shrink-0', getStatusDotClass(item.status))}
-        aria-hidden="true"
-      />
+      <div className="flex items-start sm:items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+        <span
+          className={cn('h-2 w-2 mt-1.5 sm:mt-0 rounded-full flex-shrink-0', getStatusDotClass(item.status))}
+          aria-hidden="true"
+        />
 
-      <button
-        type="button"
-        onClick={() => onOpen(item)}
-        className="flex-1 min-w-0 text-left focus:outline-none"
-      >
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-medium bg-muted text-muted-foreground flex-shrink-0 max-w-[120px] truncate">
-            {item.workspaceName}
-          </span>
-          {item.isAutomation && (
-            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] bg-muted/80 text-muted-foreground border border-border flex-shrink-0">
-              <Clock size={10} />
-              <span>定时任务</span>
+        <button
+          type="button"
+          onClick={() => onOpen(item)}
+          className="flex-1 min-w-0 text-left focus:outline-none"
+        >
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 sm:gap-2 min-w-0">
+            <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-medium bg-muted text-muted-foreground flex-shrink-0 max-w-[120px] truncate">
+              {item.workspaceName}
             </span>
-          )}
-          <span className="text-[13px] font-medium text-foreground truncate">
-            {item.title}
-          </span>
-        </div>
-
-        <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-          <span
-            className={cn(
-              'inline-flex items-center px-1.5 py-0 rounded border text-[11px] leading-4',
-              getReasonPillClass(item.status),
-            )}
-          >
-            {item.reasonLabel}
-          </span>
-
-          {item.childSessionCount > 0 && (
-            <span className="inline-flex items-center gap-1 px-1.5 py-0 rounded bg-muted/70 text-muted-foreground leading-4">
-              <GitBranch size={10} />
-              <span>
-                {item.activeChildCount > 0
-                  ? `${item.activeChildCount}/${item.childSessionCount} 子会话`
-                  : `${item.childSessionCount} 子会话`}
+            {item.isAutomation && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] bg-muted/80 text-muted-foreground border border-border flex-shrink-0">
+                <Clock size={10} />
+                <span>定时任务</span>
               </span>
+            )}
+            <span className="text-[13px] font-medium text-foreground line-clamp-2 sm:line-clamp-none sm:truncate break-words min-w-0 flex-1 basis-full sm:basis-auto">
+              {item.title}
             </span>
-          )}
+          </div>
 
-          {item.t3Watches.length > 0 && (
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground min-w-0">
             <span
               className={cn(
-                'inline-flex items-center gap-1 px-1.5 py-0 rounded leading-4',
-                item.pendingT3RequestCount > 0
-                  ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                  : 'bg-muted/70 text-muted-foreground',
+                'inline-flex items-center px-1.5 py-0 rounded border text-[11px] leading-4',
+                getReasonPillClass(item.status),
               )}
-              title={item.t3Watches.map((w) => `${w.title} (${w.status ?? 'watching'})`).join('\n')}
             >
-              <Terminal size={10} />
-              <span>
-                T3 {item.t3Watches.length}
-                {item.pendingT3RequestCount > 0 ? ` · 待答 ${item.pendingT3RequestCount}` : ''}
-              </span>
+              {item.reasonLabel}
             </span>
-          )}
 
-          <span className="ml-auto flex-shrink-0 tabular-nums">
-            {formatShortTime(item.updatedAt)}
-          </span>
-        </div>
-      </button>
+            {item.childSessionCount > 0 && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0 rounded bg-muted/70 text-muted-foreground leading-4">
+                <GitBranch size={10} />
+                <span>
+                  {item.activeChildCount > 0
+                    ? `${item.activeChildCount}/${item.childSessionCount} 子会话`
+                    : `${item.childSessionCount} 子会话`}
+                </span>
+              </span>
+            )}
 
-      <div className="flex items-center gap-1 flex-shrink-0">
+            {item.t3Watches.length > 0 && (
+              <span
+                className={cn(
+                  'inline-flex items-center gap-1 px-1.5 py-0 rounded leading-4',
+                  item.pendingT3RequestCount > 0
+                    ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                    : 'bg-muted/70 text-muted-foreground',
+                )}
+                title={item.t3Watches.map((w) => `${w.title} (${w.status ?? 'watching'})`).join('\n')}
+              >
+                <Terminal size={10} />
+                <span>
+                  T3 {item.t3Watches.length}
+                  {item.pendingT3RequestCount > 0 ? ` · 待答 ${item.pendingT3RequestCount}` : ''}
+                </span>
+              </span>
+            )}
+
+            <span className="ml-auto flex-shrink-0 tabular-nums">
+              {formatShortTime(item.updatedAt)}
+            </span>
+          </div>
+        </button>
+      </div>
+
+      <div className="flex items-center justify-end gap-1.5 sm:gap-1 flex-shrink-0 flex-wrap pt-1.5 sm:pt-0 border-t border-border/50 sm:border-t-0">
         {showDismissAction && onDismiss && (
           <button
             type="button"
@@ -208,7 +210,7 @@ function InboxRow({
             onClick={() => onDismiss(item)}
             title="标记为已阅"
             className={cn(
-              'inline-flex items-center gap-1 px-2 py-1 rounded-md text-[12px] border border-border',
+              'inline-flex items-center gap-1 px-2.5 sm:px-2 py-1 min-h-[32px] sm:min-h-0 rounded-md text-[12px] border border-border',
               'bg-background text-muted-foreground hover:text-foreground hover:bg-accent transition-colors',
               'disabled:opacity-50',
             )}
@@ -224,7 +226,7 @@ function InboxRow({
           onClick={() => onTogglePin(item.sessionId)}
           title={isPinned ? '取消固定' : '固定到顶部'}
           className={cn(
-            'p-1.5 rounded-md border transition-colors disabled:opacity-50',
+            'inline-flex items-center justify-center p-1.5 min-h-[32px] min-w-[32px] sm:min-h-0 sm:min-w-0 rounded-md border transition-colors disabled:opacity-50',
             isPinned
               ? 'border-primary/30 bg-primary/10 text-primary hover:bg-primary/15'
               : 'border-transparent text-muted-foreground hover:text-foreground hover:bg-accent',
@@ -237,7 +239,7 @@ function InboxRow({
           type="button"
           onClick={() => onOpen(item)}
           className={cn(
-            'inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[12px] font-medium',
+            'inline-flex items-center gap-1 px-2.5 py-1 min-h-[32px] sm:min-h-0 rounded-md text-[12px] font-medium',
             'bg-primary/10 text-primary hover:bg-primary/20 transition-colors',
           )}
         >
@@ -292,7 +294,10 @@ function PinnedSessionBar({
   if (items.length === 0) return null
 
   return (
-    <div className="flex items-center gap-2 px-5 py-2 border-b border-border bg-muted/25 overflow-x-auto scrollbar-thin">
+    <div
+      className="flex items-center gap-2 px-3 sm:px-5 py-2 border-b border-border bg-muted/25 overflow-x-auto touch-pan-x scrollbar-thin max-w-full"
+      style={{ WebkitOverflowScrolling: 'touch' }}
+    >
       <span className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground flex-shrink-0">
         <Pin size={11} />
         <span>固定</span>
@@ -301,7 +306,7 @@ function PinnedSessionBar({
         {items.map((item) => (
           <div
             key={item.sessionId}
-            className="inline-flex items-center gap-1.5 pl-2 pr-1 py-1 rounded-md border border-border bg-card text-[12px] max-w-[220px] flex-shrink-0 hover:border-foreground/20 transition-colors"
+            className="inline-flex items-center gap-1.5 pl-2 pr-1 py-1 rounded-md border border-border bg-card text-[12px] max-w-[180px] sm:max-w-[220px] flex-shrink-0 hover:border-foreground/20 transition-colors"
           >
             <span
               className={cn('h-1.5 w-1.5 rounded-full flex-shrink-0', getStatusDotClass(item.status))}
@@ -553,19 +558,25 @@ export function PersonalInboxView(): React.ReactElement {
     groups.blocked.length > 0 || groups.running.length > 0 || groups.readyForReview.length > 0
 
   return (
-    <div className="flex flex-col h-full w-full bg-background text-foreground overflow-hidden">
+    <div
+      data-personal-inbox-view="true"
+      className="flex flex-col h-full w-full max-w-full bg-background text-foreground overflow-hidden overflow-x-hidden"
+    >
       {/* 顶栏 */}
-      <header className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b border-border bg-background flex-shrink-0">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="flex items-center gap-2">
+      <header className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 px-3 py-3 sm:px-5 sm:py-3.5 border-b border-border bg-background flex-shrink-0">
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 sm:gap-3 min-w-0 w-full sm:w-auto sm:flex-1">
+          <div className="flex items-center gap-2 flex-shrink-0">
             <Inbox size={18} className="text-foreground/80 flex-shrink-0" />
             <h1 className="text-[15px] font-semibold tracking-tight text-foreground">收件箱</h1>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+          <div
+            className="flex items-center gap-1.5 text-[11px] w-full sm:w-auto overflow-x-auto flex-nowrap sm:flex-wrap touch-pan-x scrollbar-thin pb-0.5 sm:pb-0"
+            style={{ WebkitOverflowScrolling: 'touch' }}
+          >
             <span
               className={cn(
-                'inline-flex items-center gap-1 px-2 py-0.5 rounded-full border tabular-nums',
+                'inline-flex items-center gap-1 px-2 py-0.5 rounded-full border tabular-nums flex-shrink-0 whitespace-nowrap',
                 groups.blocked.length > 0
                   ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30 font-medium'
                   : 'bg-muted/60 text-muted-foreground border-border',
@@ -576,7 +587,7 @@ export function PersonalInboxView(): React.ReactElement {
             </span>
             <span
               className={cn(
-                'inline-flex items-center gap-1 px-2 py-0.5 rounded-full border tabular-nums',
+                'inline-flex items-center gap-1 px-2 py-0.5 rounded-full border tabular-nums flex-shrink-0 whitespace-nowrap',
                 groups.running.length > 0
                   ? 'bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/25 font-medium'
                   : 'bg-muted/60 text-muted-foreground border-border',
@@ -587,7 +598,7 @@ export function PersonalInboxView(): React.ReactElement {
             </span>
             <span
               className={cn(
-                'inline-flex items-center gap-1 px-2 py-0.5 rounded-full border tabular-nums',
+                'inline-flex items-center gap-1 px-2 py-0.5 rounded-full border tabular-nums flex-shrink-0 whitespace-nowrap',
                 groups.readyForReview.length > 0
                   ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/25 font-medium'
                   : 'bg-muted/60 text-muted-foreground border-border',
@@ -596,14 +607,14 @@ export function PersonalInboxView(): React.ReactElement {
               <span>待看</span>
               <span>{groups.readyForReview.length}</span>
             </span>
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-border bg-muted/60 text-muted-foreground tabular-nums">
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-border bg-muted/60 text-muted-foreground tabular-nums flex-shrink-0 whitespace-nowrap">
               <span>已折叠巡检</span>
               <span>{groups.automations.length}</span>
             </span>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 flex-shrink-0">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:flex-shrink-0">
           {t3Hint && (
             <span className="text-[11px] text-muted-foreground hidden sm:inline">{t3Hint}</span>
           )}
@@ -612,7 +623,7 @@ export function PersonalInboxView(): React.ReactElement {
             disabled={t3Refreshing}
             onClick={() => void refreshT3Snapshot(true)}
             className={cn(
-              'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[12px] border border-border',
+              'inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 min-h-[36px] sm:min-h-0 flex-1 sm:flex-initial rounded-md text-[12px] border border-border whitespace-nowrap',
               'bg-card text-foreground/80 hover:text-foreground hover:bg-accent/50 transition-colors',
               'disabled:opacity-50',
             )}
@@ -625,7 +636,7 @@ export function PersonalInboxView(): React.ReactElement {
             type="button"
             onClick={() => setSearchDialogOpen(true)}
             className={cn(
-              'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[12px] border border-border',
+              'inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 min-h-[36px] sm:min-h-0 flex-1 sm:flex-initial rounded-md text-[12px] border border-border whitespace-nowrap',
               'bg-card text-foreground/80 hover:text-foreground hover:bg-accent/50 transition-colors',
             )}
           >
@@ -643,8 +654,8 @@ export function PersonalInboxView(): React.ReactElement {
       />
 
       {/* 主列表区 */}
-      <div className="flex-1 overflow-y-auto scrollbar-thin">
-        <div className="max-w-4xl mx-auto px-5 py-5 space-y-6">
+      <div className="flex-1 overflow-y-auto overflow-x-hidden scrollbar-thin">
+        <div className="max-w-4xl mx-auto px-3 py-4 sm:px-5 sm:py-5 space-y-5 sm:space-y-6">
           {!hasPrimaryItems && (
             <div className="flex flex-col items-center justify-center py-12 px-4 rounded-xl border border-dashed border-border bg-card/40 text-center">
               <CheckCircle2 size={24} className="text-muted-foreground/50 mb-2" />
@@ -728,9 +739,9 @@ export function PersonalInboxView(): React.ReactElement {
               type="button"
               onClick={() => setAutomationsExpanded((prev) => !prev)}
               aria-expanded={automationsExpanded}
-              className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 text-left hover:bg-accent/40 transition-colors"
+              className="w-full flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2 gap-y-1 px-3 sm:px-3.5 py-2.5 text-left hover:bg-accent/40 transition-colors"
             >
-              <div className="flex items-center gap-2 text-[12px] font-medium text-muted-foreground">
+              <div className="flex items-center gap-2 text-[12px] font-medium text-muted-foreground flex-shrink-0">
                 {automationsExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                 <Clock size={13} />
                 <span>静默巡检收纳区</span>
@@ -738,7 +749,7 @@ export function PersonalInboxView(): React.ReactElement {
                   {groups.automations.length}
                 </span>
               </div>
-              <span className="text-[11px] text-muted-foreground/80">
+              <span className="text-[11px] text-muted-foreground/80 min-w-0">
                 {automationsExpanded ? '收起' : '默认折叠 · 阻塞或运行中时自动上浮'}
               </span>
             </button>
