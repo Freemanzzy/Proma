@@ -1111,4 +1111,176 @@ describe('personal control plane remote boundaries', () => {
     expect(calls).toBe(3)
     ws.emit('close', 1000, Buffer.from('test complete'))
   })
+
+  test('get-state filters linkedNodeSessions by workspace slug and allowed session ids', async () => {
+    const rawState = {
+      version: 1 as const,
+      pinnedSessionIds: ['s-1'],
+      dismissedReviewKeys: {},
+      linkedNodeSessions: {
+        'alpha::node-1': ['s-1', 's-2', 'missing'],
+        'alpha::node-empty': ['s-2'],
+        'beta::node-2': ['s-2'],
+        'unknown::node-3': ['s-1'],
+        'invalid-key': ['s-1'],
+      },
+    }
+    const scoped = new WebRemoteIpcBridge({ allowedWorkspaceIds: ['ws-1'] }, controlResolvers, {
+      getControlPlaneState: () => rawState,
+    })
+    const ws = client(scoped)
+    const res = await invoke(ws, 'personal-control-plane:get-state')
+    expect(res.ok).toBe(true)
+    expect(res.value).toEqual({
+      version: 1,
+      pinnedSessionIds: ['s-1'],
+      dismissedReviewKeys: {},
+      linkedNodeSessions: {
+        'alpha::node-1': ['s-1'],
+      },
+    })
+    ws.emit('close', 1000, Buffer.from('test complete'))
+
+    // 全部节点被过滤掉时不保留空的 linkedNodeSessions 字段
+    const emptyScoped = new WebRemoteIpcBridge({ allowedWorkspaceIds: ['ws-1'] }, controlResolvers, {
+      getControlPlaneState: () => ({
+        version: 1 as const,
+        pinnedSessionIds: [],
+        dismissedReviewKeys: {},
+        linkedNodeSessions: { 'beta::node-2': ['s-2'], 'alpha::only-s2': ['s-2'] },
+      }),
+    })
+    const emptyWs = client(emptyScoped)
+    const emptyRes = await invoke(emptyWs, 'personal-control-plane:get-state')
+    expect(emptyRes.ok).toBe(true)
+    expect('linkedNodeSessions' in emptyRes.value).toBe(false)
+    emptyWs.emit('close', 1000, Buffer.from('test complete'))
+
+    const allScope = new WebRemoteIpcBridge({ workspaceScope: 'all' }, controlResolvers, {
+      getControlPlaneState: () => rawState,
+    })
+    const allWs = client(allScope)
+    const allRes = await invoke(allWs, 'personal-control-plane:get-state')
+    expect(allRes.ok).toBe(true)
+    expect(allRes.value).toEqual(rawState)
+    allWs.emit('close', 1000, Buffer.from('test complete'))
+  })
+
+  test('update-state enforces nodeKey format, workspace/session scope, and rejects cross-workspace links', async () => {
+    let storeState: {
+      version: 1
+      pinnedSessionIds: string[]
+      dismissedReviewKeys: Record<string, number>
+      linkedNodeSessions?: Record<string, string[]>
+    } = {
+      version: 1,
+      pinnedSessionIds: [],
+      dismissedReviewKeys: {},
+      linkedNodeSessions: {
+        'beta::node-b': ['s-2'],
+      },
+    }
+    const receivedInputs: unknown[] = []
+    const bridge = new WebRemoteIpcBridge({ allowedWorkspaceIds: ['ws-1'] }, controlResolvers, {
+      updateControlPlaneState: (input) => {
+        receivedInputs.push(input)
+        const next = {
+          version: 1 as const,
+          pinnedSessionIds: [...storeState.pinnedSessionIds],
+          dismissedReviewKeys: { ...storeState.dismissedReviewKeys },
+          linkedNodeSessions: Object.fromEntries(
+            Object.entries(storeState.linkedNodeSessions ?? {}).map(([k, v]) => [k, [...v]]),
+          ),
+        }
+        if (input.action === 'link-node-session') {
+          const existing = next.linkedNodeSessions[input.nodeKey] ?? []
+          next.linkedNodeSessions[input.nodeKey] = [input.sessionId, ...existing.filter((id) => id !== input.sessionId)]
+        }
+        if (input.action === 'unlink-node-session') {
+          const remaining = (next.linkedNodeSessions[input.nodeKey] ?? []).filter((id) => id !== input.sessionId)
+          if (remaining.length > 0) next.linkedNodeSessions[input.nodeKey] = remaining
+          else delete next.linkedNodeSessions[input.nodeKey]
+        }
+        storeState = next
+        return next
+      },
+    })
+    const ws = client(bridge)
+
+    // 非法 nodeKey / sessionId
+    for (const bad of [
+      { action: 'link-node-session', nodeKey: 'no-sep', sessionId: 's-1' },
+      { action: 'link-node-session', nodeKey: 'alpha::a::b', sessionId: 's-1' },
+      { action: 'link-node-session', nodeKey: 'alpha::  ', sessionId: 's-1' },
+      { action: 'link-node-session', nodeKey: '::node-1', sessionId: 's-1' },
+      { action: 'link-node-session', nodeKey: 'alpha::bad\nnode', sessionId: 's-1' },
+      { action: 'link-node-session', nodeKey: 'alpha::constructor', sessionId: 's-1' },
+      { action: 'link-node-session', nodeKey: 'alpha::node-1', sessionId: '   ' },
+      { action: 'unlink-node-session', nodeKey: 'alpha::node-1', sessionId: '' },
+      // 未授权工作区与会话
+      { action: 'link-node-session', nodeKey: 'beta::node-b', sessionId: 's-2' },
+      { action: 'unlink-node-session', nodeKey: 'beta::node-b', sessionId: 's-2' },
+      { action: 'link-node-session', nodeKey: 'alpha::node-1', sessionId: 'missing' },
+      { action: 'link-node-session', nodeKey: 'alpha::node-1', sessionId: 's-2' },
+      { action: 'link-node-session', nodeKey: 'unknown::node-1', sessionId: 's-1' },
+    ]) {
+      expect((await invoke(ws, 'personal-control-plane:update-state', [bad])).error.denied).toBe(true)
+    }
+    expect(receivedInputs).toHaveLength(0)
+
+    // 合法 link 与 unlink：仅透传白名单字段，保留未授权条目且响应已过滤
+    const linked = await invoke(ws, 'personal-control-plane:update-state', [{
+      action: 'link-node-session',
+      nodeKey: 'alpha::node-1',
+      sessionId: 's-1',
+      extraField: 'should-drop',
+    }])
+    expect(linked.ok).toBe(true)
+    expect(linked.value).toEqual({
+      version: 1,
+      pinnedSessionIds: [],
+      dismissedReviewKeys: {},
+      linkedNodeSessions: { 'alpha::node-1': ['s-1'] },
+    })
+    expect(storeState.linkedNodeSessions).toEqual({
+      'beta::node-b': ['s-2'],
+      'alpha::node-1': ['s-1'],
+    })
+
+    const unlinked = await invoke(ws, 'personal-control-plane:update-state', [{
+      action: 'unlink-node-session',
+      nodeKey: 'alpha::node-1',
+      sessionId: 's-1',
+    }])
+    expect(unlinked.ok).toBe(true)
+    expect('linkedNodeSessions' in unlinked.value).toBe(false)
+    expect(storeState.linkedNodeSessions).toEqual({ 'beta::node-b': ['s-2'] })
+    expect(receivedInputs).toEqual([
+      { action: 'link-node-session', nodeKey: 'alpha::node-1', sessionId: 's-1' },
+      { action: 'unlink-node-session', nodeKey: 'alpha::node-1', sessionId: 's-1' },
+    ])
+    ws.emit('close', 1000, Buffer.from('test complete'))
+
+    // 两个工作区均已授权时，仍拒绝跨工作区错绑（alpha::node-1 <-> s-2）
+    let crossCalls = 0
+    const multiWsBridge = new WebRemoteIpcBridge({ allowedWorkspaceIds: ['ws-1', 'ws-2'] }, controlResolvers, {
+      updateControlPlaneState: (input) => {
+        crossCalls++
+        return { version: 1, pinnedSessionIds: [], dismissedReviewKeys: {}, linkedNodeSessions: input.action === 'link-node-session' ? { [input.nodeKey]: [input.sessionId] } : undefined }
+      },
+    })
+    const multiWs = client(multiWsBridge)
+    expect((await invoke(multiWs, 'personal-control-plane:update-state', [{
+      action: 'link-node-session',
+      nodeKey: 'alpha::node-1',
+      sessionId: 's-2',
+    }])).error.denied).toBe(true)
+    expect((await invoke(multiWs, 'personal-control-plane:update-state', [{
+      action: 'unlink-node-session',
+      nodeKey: 'beta::node-2',
+      sessionId: 's-1',
+    }])).error.denied).toBe(true)
+    expect(crossCalls).toBe(0)
+    multiWs.emit('close', 1000, Buffer.from('test complete'))
+  })
 })

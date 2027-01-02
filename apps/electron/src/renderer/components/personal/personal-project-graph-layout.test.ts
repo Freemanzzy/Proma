@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import type { AgentSessionMeta } from '@proma/shared'
 import type {
   ProjectGraphBlueprint,
   ProjectGraphEdge,
@@ -20,6 +21,14 @@ import {
   sortFoundationNodes,
   type ProjectGraphSessionCandidate,
 } from './personal-project-graph-layout'
+import {
+  buildGenerateBlueprintDraft,
+  buildNodeDraftMarkdown,
+  buildNodeLinkKey,
+  buildNodeSessionTitle,
+  buildUpdateBlueprintDraft,
+  selectLinkableWorkspaceSessions,
+} from './PersonalProjectHubView'
 
 function makeNode(overrides: Partial<ProjectGraphNode> & { id: string }): ProjectGraphNode {
   return {
@@ -354,5 +363,104 @@ describe('sortFoundationNodes & collectBlueprintDocs', () => {
       { path: 'docs/b.md', nodeIds: ['f2'], nodeTitles: ['f2'] },
       { path: 'docs/c.md', nodeIds: ['p1'], nodeTitles: ['p1'] },
     ])
+  })
+})
+
+describe('PersonalProjectHubView action helpers', () => {
+  test('buildNodeLinkKey formats workspaceSlug::nodeId', () => {
+    expect(buildNodeLinkKey('rockmount', 'sample-gate-336')).toBe('rockmount::sample-gate-336')
+  })
+
+  test('buildNodeSessionTitle appends first issue/PR number or focused item number without duplicating', () => {
+    const node = makeNode({
+      id: 'sample-gate',
+      title: '二道审样静默沉海',
+      issues: [336],
+      prs: [352],
+    })
+    expect(buildNodeSessionTitle(node)).toBe('二道审样静默沉海 · #336')
+    expect(buildNodeSessionTitle(node, { number: 367, kind: 'pr', title: 'feat: W2' })).toBe(
+      '二道审样静默沉海 · #367',
+    )
+
+    const nodeWithNumInTitle = makeNode({
+      id: 'gate-336',
+      title: '二道审样 #336',
+      issues: [336],
+    })
+    expect(buildNodeSessionTitle(nodeWithNumInTitle)).toBe('二道审样 #336')
+  })
+
+  test('buildNodeDraftMarkdown includes context, open items, docs, and confirmation prompt', () => {
+    const node = makeNode({
+      id: 'sample-gate',
+      title: '二道审样静默沉海',
+      code: '#336',
+      owner: 'jimmy',
+      status: 'waiting-jimmy',
+      summary: '5 条审核样本未自动上卡',
+      docs: ['.context/SSOT.md'],
+    })
+    const draft = buildNodeDraftMarkdown({
+      workspaceName: 'RockMount',
+      projectName: 'RockMount v2',
+      node,
+      liveOpen: [
+        {
+          key: 'org/repo#336',
+          repo: 'org/repo',
+          number: 336,
+          kind: 'issue',
+          state: 'OPEN',
+          title: '二道审样未上卡',
+          url: 'https://github.com/org/repo/issues/336',
+          updatedAt: '2027-01-02T00:00:00Z',
+        },
+      ],
+      blueprintOpen: [{ label: '待 Jimmy 核对 webhook', tag: '等 Jimmy' }],
+      focusItem: { number: 336, kind: 'issue', title: '二道审样未上卡', url: 'https://github.com/org/repo/issues/336' },
+    })
+
+    expect(draft).toContain('二道审样静默沉海')
+    expect(draft).toContain('等 Jimmy')
+    expect(draft).toContain('Issue #336 二道审样未上卡')
+    expect(draft).toContain('`.context/SSOT.md`')
+    expect(draft).toContain('请先阅读上述上下文，我补充具体要求后再开始。')
+  })
+
+  test('blueprint generation and update drafts reference project-graph-builder skill', () => {
+    const genDraft = buildGenerateBlueprintDraft({ name: 'RockMount', slug: 'rockmount' })
+    expect(genDraft).toContain('project-graph-builder')
+    expect(genDraft).toContain('.context/project-graph.json')
+
+    const updDraft = buildUpdateBlueprintDraft({ name: 'RockMount', slug: 'rockmount' }, 'RockMount v2')
+    expect(updDraft).toContain('project-graph-builder')
+    expect(updDraft).toContain('增量更新')
+    expect(updDraft).toContain('goalShifts')
+  })
+
+  test('selectLinkableWorkspaceSessions filters workspace, excludes linked/child/draft, searches and caps at 15', () => {
+    const makeSession = (overrides: Partial<AgentSessionMeta> & { id: string }): AgentSessionMeta => ({
+      title: overrides.id,
+      workspaceId: 'ws-1',
+      createdAt: 1000,
+      updatedAt: 1000,
+      ...overrides,
+    })
+
+    const sessions: AgentSessionMeta[] = [
+      makeSession({ id: 's1', title: '已关联对话', updatedAt: 5000 }),
+      makeSession({ id: 's2', title: '审样排查对话', updatedAt: 4000 }),
+      makeSession({ id: 's3', title: '已归档审样对话', archived: true, updatedAt: 3000 }),
+      makeSession({ id: 's4', title: '草稿对话', isDraft: true, updatedAt: 6000 }),
+      makeSession({ id: 's5', title: '子会话', parentSessionId: 's2', updatedAt: 7000 }),
+      makeSession({ id: 's6', title: '别的工作区', workspaceId: 'ws-2', updatedAt: 8000 }),
+    ]
+
+    const allCandidates = selectLinkableWorkspaceSessions(sessions, 'ws-1', new Set(['s1']), '')
+    expect(allCandidates.map((s) => s.id)).toEqual(['s2', 's3'])
+
+    const filtered = selectLinkableWorkspaceSessions(sessions, 'ws-1', new Set(['s1']), '归档')
+    expect(filtered.map((s) => s.id)).toEqual(['s3'])
   })
 })

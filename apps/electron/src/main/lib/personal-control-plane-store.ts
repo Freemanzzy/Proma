@@ -23,9 +23,12 @@ export const CONTROL_PLANE_STATE_FILENAME = 'personal-control-plane.json'
 export const MAX_CONTROL_PLANE_KEY_LENGTH = 200
 export const MAX_PINNED_SESSIONS = 12
 export const MAX_DISMISSED_REVIEW_KEYS = 500
+export const MAX_LINKED_NODES = 200
+export const MAX_LINKED_SESSIONS_PER_NODE = 20
 const MAX_STATE_FILE_BYTES = 1024 * 1024
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const CONTROL_CHAR_REGEX = /[\x00-\x1f\x7f]/
+const NODE_KEY_SEPARATOR = '::'
 
 export interface PersonalControlPlaneStoreOptions {
   now?: () => number
@@ -50,11 +53,22 @@ function cloneState(state: PersonalControlPlaneState): PersonalControlPlaneState
   for (const [k, v] of Object.entries(state.dismissedReviewKeys)) {
     if (!FORBIDDEN_KEYS.has(k)) dismissedReviewKeys[k] = v
   }
-  return {
+  const cloned: PersonalControlPlaneState = {
     version: 1,
     dismissedReviewKeys,
     pinnedSessionIds: [...state.pinnedSessionIds],
   }
+  if (state.linkedNodeSessions && typeof state.linkedNodeSessions === 'object' && !Array.isArray(state.linkedNodeSessions)) {
+    const linkedNodeSessions: Record<string, string[]> = {}
+    for (const [k, v] of Object.entries(state.linkedNodeSessions)) {
+      if (FORBIDDEN_KEYS.has(k) || !Array.isArray(v) || v.length === 0) continue
+      linkedNodeSessions[k] = [...v]
+    }
+    if (Object.keys(linkedNodeSessions).length > 0) {
+      cloned.linkedNodeSessions = linkedNodeSessions
+    }
+  }
+  return cloned
 }
 
 function validateKey(key: unknown, label = 'key'): string {
@@ -74,6 +88,62 @@ function validateKey(key: unknown, label = 'key'): string {
     throw new Error(`无效的 ${label}：禁止使用保留键名`)
   }
   return key
+}
+
+export function validateNodeKey(nodeKey: unknown): string {
+  const valid = validateKey(nodeKey, 'nodeKey')
+  const parts = valid.split(NODE_KEY_SEPARATOR)
+  if (parts.length !== 2) {
+    throw new Error('无效的 nodeKey：必须按 "::" 恰好拆分为两段')
+  }
+  for (const part of parts) {
+    const trimmed = part.trim()
+    if (trimmed.length === 0) {
+      throw new Error('无效的 nodeKey：分段不能为空')
+    }
+    if (FORBIDDEN_KEYS.has(part) || FORBIDDEN_KEYS.has(trimmed)) {
+      throw new Error('无效的 nodeKey：分段禁止使用保留键名')
+    }
+  }
+  return valid
+}
+
+function pruneLinkedNodeSessions(
+  entries: Array<[string, string[]]>,
+): Record<string, string[]> | undefined {
+  const dedup = new Map<string, string[]>()
+  for (const [rawKey, rawList] of entries) {
+    if (FORBIDDEN_KEYS.has(rawKey)) continue
+    const seen = new Set<string>()
+    const list: string[] = []
+    for (const id of rawList) {
+      if (!seen.has(id)) {
+        seen.add(id)
+        list.push(id)
+        if (list.length >= MAX_LINKED_SESSIONS_PER_NODE) break
+      }
+    }
+    if (list.length === 0) {
+      dedup.delete(rawKey)
+      continue
+    }
+    // 移至末尾，便于按最近更新顺序裁剪
+    dedup.delete(rawKey)
+    dedup.set(rawKey, list)
+  }
+
+  const ordered = [...dedup.entries()]
+  const trimmed =
+    ordered.length > MAX_LINKED_NODES
+      ? ordered.slice(ordered.length - MAX_LINKED_NODES)
+      : ordered
+  if (trimmed.length === 0) return undefined
+
+  const result: Record<string, string[]> = {}
+  for (const [key, list] of trimmed) {
+    result[key] = list
+  }
+  return result
 }
 
 function pruneDismissedKeys(entries: Array<[string, number]>): Record<string, number> {
@@ -132,11 +202,34 @@ function parsePersistedState(raw: unknown): PersonalControlPlaneState {
     }
   }
 
-  return {
+  const parsed: PersonalControlPlaneState = {
     version: 1,
     dismissedReviewKeys: pruneDismissedKeys(dismissedEntries),
     pinnedSessionIds: pinnedSessionIds.slice(0, MAX_PINNED_SESSIONS),
   }
+
+  if (obj.linkedNodeSessions !== undefined) {
+    if (!obj.linkedNodeSessions || typeof obj.linkedNodeSessions !== 'object' || Array.isArray(obj.linkedNodeSessions)) {
+      throw new Error('linkedNodeSessions 必须是对象')
+    }
+    const linkedEntries: Array<[string, string[]]> = []
+    for (const [nodeKey, value] of Object.entries(obj.linkedNodeSessions as Record<string, unknown>)) {
+      const validNodeKey = validateNodeKey(nodeKey)
+      if (!Array.isArray(value)) {
+        throw new Error('linkedNodeSessions 项必须是字符串数组')
+      }
+      const validSessionIds = value.map((item) => validateKey(item, 'linkedNodeSessions 项'))
+      if (validSessionIds.length > 0) {
+        linkedEntries.push([validNodeKey, validSessionIds])
+      }
+    }
+    const pruned = pruneLinkedNodeSessions(linkedEntries)
+    if (pruned) {
+      parsed.linkedNodeSessions = pruned
+    }
+  }
+
+  return parsed
 }
 
 function writeFileAtomic0600(filePath: string, content: string): void {
@@ -237,25 +330,57 @@ export function createPersonalControlPlaneStore(
         throw new Error('无效的控制面状态更新请求')
       }
 
-      const key = validateKey((input as { key?: unknown }).key, 'key')
       const next = cloneState(state)
 
       switch (input.action) {
         case 'dismiss-review': {
+          const key = validateKey((input as { key?: unknown }).key, 'key')
           const entries = Object.entries(next.dismissedReviewKeys)
           entries.push([key, now()])
           next.dismissedReviewKeys = pruneDismissedKeys(entries)
           break
         }
         case 'restore-review': {
+          const key = validateKey((input as { key?: unknown }).key, 'key')
           delete next.dismissedReviewKeys[key]
           break
         }
         case 'toggle-pin-session': {
+          const key = validateKey((input as { key?: unknown }).key, 'key')
           if (next.pinnedSessionIds.includes(key)) {
             next.pinnedSessionIds = next.pinnedSessionIds.filter((id) => id !== key)
           } else {
             next.pinnedSessionIds = [key, ...next.pinnedSessionIds].slice(0, MAX_PINNED_SESSIONS)
+          }
+          break
+        }
+        case 'link-node-session': {
+          const nodeKey = validateNodeKey((input as { nodeKey?: unknown }).nodeKey)
+          const sessionId = validateKey((input as { sessionId?: unknown }).sessionId, 'sessionId')
+          const entries = Object.entries(next.linkedNodeSessions ?? {})
+          const existing = next.linkedNodeSessions?.[nodeKey] ?? []
+          entries.push([nodeKey, [sessionId, ...existing]])
+          const pruned = pruneLinkedNodeSessions(entries)
+          if (pruned) {
+            next.linkedNodeSessions = pruned
+          } else {
+            delete next.linkedNodeSessions
+          }
+          break
+        }
+        case 'unlink-node-session': {
+          const nodeKey = validateNodeKey((input as { nodeKey?: unknown }).nodeKey)
+          const sessionId = validateKey((input as { sessionId?: unknown }).sessionId, 'sessionId')
+          if (next.linkedNodeSessions?.[nodeKey]) {
+            const remaining = next.linkedNodeSessions[nodeKey].filter((id) => id !== sessionId)
+            if (remaining.length > 0) {
+              next.linkedNodeSessions[nodeKey] = remaining
+            } else {
+              delete next.linkedNodeSessions[nodeKey]
+            }
+            if (Object.keys(next.linkedNodeSessions).length === 0) {
+              delete next.linkedNodeSessions
+            }
           }
           break
         }
