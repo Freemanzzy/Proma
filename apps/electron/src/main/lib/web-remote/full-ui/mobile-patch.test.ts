@@ -595,7 +595,7 @@ describe('renderWebRemoteMobilePatch DOM write convergence', () => {
   test('手机端控制面防溢出与 Dialog/Sheet/SearchDialog 层级高于移动顶栏', () => {
     const html = renderWebRemoteMobilePatch()
     expect(html).toContain('[data-personal-inbox-view="true"], [data-personal-project-hub-view="true"]')
-    expect(html).toContain('body > .fixed.inset-0.z-\\[99\\], body > .fixed.inset-0.z-\\[100\\] { z-index:10015!important; }')
+    expect(html).toContain('body > .fixed.inset-0.z-\\[99\\], body > .fixed.inset-0.z-\\[100\\], body > [data-personal-drawer-backdrop="true"] { z-index:10015!important; }')
     expect(html).toContain('[role="dialog"], [role="alertdialog"] { z-index:10020!important; }')
     expect(html).toContain('[data-radix-popper-content-wrapper] { z-index:10030!important; }')
   })

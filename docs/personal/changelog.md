@@ -3631,3 +3631,16 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 - **根因**：Fork 等仓库默认禁用 Issues，`gh issue list` 返回退出码 1 与 `the '<owner>/<repo>' repository has disabled issues`；此前 `personal-project-graph.ts` 的 `catch` 未区分预期禁用与真实故障，将 `remoteError` 冒泡至前端显示降级横幅。
 - **修复**：在 `personal-project-graph.ts` 新增 `isGhDisabledIssuesError()`（匹配 `message`/`stderr` 中的 `/\brepository has disabled issues\b/i`），仅在 `kind === 'issue'` 时视为预期空结果跳过且正常缓存 PR 结果；真实故障与 `pr` 查询错误仍保持降级提示。
 - **验证**：新增 2 项单测覆盖禁用 Issues 时 PR 正常返回 + 命中缓存以及 `pr` 查询不被误忽略；未打包安装（随下次打包生效，本机 `proma-personal` 蓝图暂保持 `repos: []` 避免当前已装 `a112658c` 误报）。
+
+## 2027-01-02: Web Remote 移动端接入收件箱、项目看板与全文检索
+
+- **根因**：① `channel-policy.ts` 中 `get-t3-watch-snapshot`、`get-project-graph`、`get-state`、`update-state` 仍为 `denied`，移动端拿不到数据；② `mobile-js.ts` 的 `forwardMobileControl` 未覆盖 `收件箱`/`项目看板`/`搜索` 且 `syncTopbarTitle` 无法显示这两个主视图标题；③ 三视图缺少 `< sm` 手机视口响应式布局与层级保护。
+- **改动（双子 Agent 并行 + 实机截图修补）**：
+  - **IPC 安全与移动端补丁（`gemini-helium-high`）**：`rebuild-search-index` 保持 `denied`；放开 `get-t3-watch-snapshot`、`get-project-graph`、`get-state`、`update-state`，在 `web-remote-ipc.ts` 统一执行 `allowedWorkspaceIds` / `sessionAllowed` Fail-closed 校验与异步二次复核、剥离 T3 `worktreePath` 本机路径；`mobile-js.ts` 纳入 3 个控制面按钮触控关抽屉/清右侧标记、补充 `syncTopbarTitle()` 与 `start()` 幂等守卫；`mobile-css.ts` 守住防溢出并将 Dialog/Sheet/Popper 层级提至移动顶栏（`10004`）之上。
+  - **响应式 UI（`gemini-4-neon-high`）**：`PersonalInboxView.tsx`、`PersonalProjectHubView.tsx`、`SearchDialog.tsx` 增加 `data-personal-*-view` 标记，做 `< sm` 窄屏换行、KPI 2 列、筛选与双轴进度图顺滑横滑、节点详情抽屉手机全宽、防 iOS 自动缩放字号（`text-base sm:text-sm`）与 `重建索引` 被拒时的友好 toast；桌面端（`>= 768px`）保持不变。
+  - **390×844 实机截图发现并修复**：`ProjectNodeDetailDrawer` 原先内联渲染导致被移动顶栏（`10004`）遮挡顶部标题与关闭按钮 → 改用 `createPortal(..., document.body)` 并补齐 `data-personal-drawer-backdrop` 层级规则（`10015`）；同时收紧手机端看板首 tab 文案为「进度图」并隐藏 tab 条横向滚动条。
+- **验证与审查**：
+  - Codex CLI `0.180.0-alpha.5.1` 独立审查（`20270102-152011-uncommitted.md`）：**0 P0、无缺陷发现**。
+  - 定向单测 **101 pass / 0 fail**，六工作区 `typecheck` 通过，`build:main`/`build:renderer`/`build:web-preload` 通过。
+  - 隔离 `.proma-dev-fixture` + Tailscale `8443` + EgoBrowser `390×844` 实机截图验收：侧栏、`收件箱`（顶栏同步「收件箱」、无溢出）、`项目看板`（顶栏同步「项目看板」、2 列 KPI、单行 tab 无滚动条）、`#336` 全宽详情抽屉（`inBody=true, z=10020` 完整盖住顶栏）、`SearchDialog`（`0 ms · 已索引 683 条`、`TikTok` 高亮）全部通过。未打包安装，未做 iPhone/Android 真机验证。
+

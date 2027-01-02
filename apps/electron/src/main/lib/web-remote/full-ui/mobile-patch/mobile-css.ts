@@ -100,7 +100,7 @@ export const MOBILE_CSS = String.raw`@media (max-width: 767px) {
   img[alt="用户头像"] { display:none!important; }
   /* 控制面视图防止横向溢出；Dialog/Sheet/SearchDialog 遮罩与弹窗需高于移动顶栏(10004)。 */
   [data-personal-inbox-view="true"], [data-personal-project-hub-view="true"] { width:100%; min-width:0; max-width:100vw; overflow-x:hidden; }
-  body > .fixed.inset-0.z-\[99\], body > .fixed.inset-0.z-\[100\] { z-index:10015!important; }
+  body > .fixed.inset-0.z-\[99\], body > .fixed.inset-0.z-\[100\], body > [data-personal-drawer-backdrop="true"] { z-index:10015!important; }
   [role="dialog"], [role="alertdialog"] { z-index:10020!important; }
   [data-radix-popper-content-wrapper] { z-index:10030!important; }
 }

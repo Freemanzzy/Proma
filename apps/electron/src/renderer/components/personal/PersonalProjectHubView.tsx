@@ -10,6 +10,7 @@
  */
 
 import * as React from 'react'
+import { createPortal } from 'react-dom'
 import { useAtomValue, useSetAtom } from 'jotai'
 import { toast } from 'sonner'
 import {
@@ -763,9 +764,10 @@ function ProjectNodeDetailDrawer({
     .map((e) => ({ edge: e, peer: nodeMap.get(e.to) }))
     .filter((x): x is { edge: ProjectGraphEdge; peer: ProjectGraphNode } => Boolean(x.peer))
 
-  return (
+  const drawer = (
     <>
       <div
+        data-personal-drawer-backdrop="true"
         className="fixed inset-0 z-40 bg-black/40 backdrop-blur-[1px] transition-opacity"
         onClick={onClose}
         aria-hidden="true"
@@ -1103,6 +1105,8 @@ function ProjectNodeDetailDrawer({
       </aside>
     </>
   )
+
+  return typeof document !== 'undefined' ? createPortal(drawer, document.body) : drawer
 }
 
 // ── 主视图：PersonalProjectHubView ──
@@ -1633,7 +1637,7 @@ export function PersonalProjectHubView(): React.ReactElement {
         </div>
 
         <nav
-          className="titlebar-no-drag relative z-[1] flex w-full sm:w-auto items-center gap-1 rounded-lg border border-border bg-muted/50 p-1 overflow-x-auto touch-pan-x max-w-full"
+          className="titlebar-no-drag relative z-[1] flex w-full sm:w-auto items-center gap-1 rounded-lg border border-border bg-muted/50 p-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden touch-pan-x max-w-full"
           style={{ WebkitOverflowScrolling: 'touch' }}
           role="tablist"
           aria-label="项目视图切换"
@@ -1644,14 +1648,15 @@ export function PersonalProjectHubView(): React.ReactElement {
             aria-selected={subView === 'graph'}
             onClick={() => setSubView('graph')}
             className={cn(
-              'inline-flex flex-1 sm:flex-initial shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 min-h-[34px] sm:min-h-0 text-xs font-medium transition-colors',
+              'inline-flex flex-1 sm:flex-initial shrink-0 items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap rounded-md px-2 sm:px-2.5 py-1 min-h-[34px] sm:min-h-0 text-xs font-medium transition-colors',
               subView === 'graph'
                 ? 'bg-card text-foreground shadow-xs'
                 : 'text-muted-foreground hover:text-foreground',
             )}
           >
             <Layers className="size-3.5" />
-            进度图 Graph
+            <span className="sm:hidden">进度图</span>
+            <span className="hidden sm:inline">进度图 Graph</span>
           </button>
           <button
             type="button"
