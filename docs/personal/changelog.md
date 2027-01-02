@@ -3619,3 +3619,10 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 - 默认保留策略曾将两份超额旧备份移入废纸篓；用户授权后已移回原路径并确认无覆盖、无永久删除。没有暂停 LaunchAgent。
 - 安装 marker、签名与 Web Remote 17888 正常；启动后 `[FATAL]`/`[ERROR]` 均为 0，scheduler 在 Web Remote 后约 2 ms 启动。
 - 隔离 dev 实例的 full-ui 分级覆盖率为 100%（invoke=398、event=8）；正式版本次启动的 main.log 未记录该覆盖率行。项目蓝图校验一致，首次搜索数据库尚未懒加载生成；正式版收件箱、项目看板与首次 FTS5 搜索仍待用户实机验收。
+
+## 2027-01-02: 更新 README 与个人版工作区蓝图
+
+- 已核对 Codex 此前提交的 `687d0f38`（`PERSONAL.md`、`docs/personal/backlog.md` 与 `changelog.md` 已记录 `a112658c` 正式安装结果，不重复记账）。
+- 同步更新 `README.md` 与 `README.en.md` 的个人版受管区块（`<!-- personal-fork:start -->`），补齐控制面（收件箱、FTS5 全文检索、项目看板进度图）、桌面宽表格底部横向滚动、快捷键精简、`piEntryBindings` 外置存储与渲染层防白屏诊断说明；未改动上游 README 正文。
+- 在本机工作区生成并通过 `validateProjectGraphBlueprint` 严格校验的只读蓝图 `~/.proma/agent-workspaces/proma-personal/workspace-files/.context/project-graph.json`（因 `Freemanzzy/Proma` 已禁用 Issues，首版暂不绑定 `project.repos` 以避免 `gh` 报 Issues 禁用告警；仅在工作区本机保存，不入代码仓）。
+
