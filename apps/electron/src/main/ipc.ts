@@ -23,6 +23,24 @@ import { createHash } from 'node:crypto'
 import { recordPersonalInfo } from './lib/personal-log-writer'
 import { personalT3StopFeedbackSender } from './lib/personal-t3-stop-feedback'
 import { getPersonalSessionUsage } from './lib/personal-session-usage'
+import {
+  searchPersonalSessionsFts,
+  rebuildPersonalSearchIndex,
+} from './lib/personal-search-index'
+import {
+  loadPersonalProjectGraph,
+  readPersonalT3WatchSnapshot,
+} from './lib/personal-project-graph'
+import {
+  getPersonalControlPlaneState,
+  updatePersonalControlPlaneState,
+} from './lib/personal-control-plane-store'
+import {
+  PERSONAL_CONTROL_PLANE_CHANNELS,
+  type PersonalControlPlaneUpdateInput,
+  type PersonalProjectGraphRequest,
+  type PersonalSearchQuery,
+} from '../types/personal-control-plane'
 import { IPC_CHANNELS, CHANNEL_IPC_CHANNELS, CHAT_IPC_CHANNELS, AGENT_IPC_CHANNELS, AGENT_ISLAND_IPC_CHANNELS, ENVIRONMENT_IPC_CHANNELS, INSTALLER_IPC_CHANNELS, PROXY_IPC_CHANNELS, GITHUB_RELEASE_IPC_CHANNELS, SYSTEM_PROMPT_IPC_CHANNELS, CHAT_TOOL_IPC_CHANNELS, FEISHU_IPC_CHANNELS, DINGTALK_IPC_CHANNELS, SLACK_IPC_CHANNELS, WECHAT_IPC_CHANNELS, AUTOMATION_IPC_CHANNELS, PLANNING_IPC_CHANNELS, VAULT_IPC_CHANNELS, PLANNING_CONFLICT_ERROR, MAX_ATTACHMENT_SIZE, isPromaPermissionMode, normalizePathForCompare, removeMcpServerFromConfig, TERMINAL_IPC_CHANNELS, SIMULATOR_IPC_CHANNELS } from '@proma/shared'
 import { USER_PROFILE_IPC_CHANNELS, SETTINGS_IPC_CHANNELS, SCRATCH_PAD_IPC_CHANNELS, QUICK_TASK_IPC_CHANNELS, VOICE_DICTATION_IPC_CHANNELS, APP_ICON_IPC_CHANNELS, DOCK_BADGE_IPC_CHANNELS, STORAGE_IPC_CHANNELS, WINDOWS_AGENT_ISLAND_IPC_CHANNELS, TRAY_IPC_CHANNELS } from '../types'
 import type {
@@ -2819,6 +2837,44 @@ export function registerIpcHandlers(): void {
     AGENT_IPC_CHANNELS.SEARCH_MESSAGES,
     async (_, query: string) => {
       return searchAgentSessionMessages(query)
+    }
+  )
+
+  // Proma 个人版控制面：SQLite FTS5 全文搜索、重建索引、T3 监视快照、项目进度图与持久化状态
+  ipcMain.handle(
+    PERSONAL_CONTROL_PLANE_CHANNELS.searchSessionsFts,
+    async (_, query: PersonalSearchQuery) => {
+      return searchPersonalSessionsFts(query)
+    }
+  )
+  ipcMain.handle(
+    PERSONAL_CONTROL_PLANE_CHANNELS.rebuildSearchIndex,
+    async () => {
+      return rebuildPersonalSearchIndex()
+    }
+  )
+  ipcMain.handle(
+    PERSONAL_CONTROL_PLANE_CHANNELS.getT3WatchSnapshot,
+    async () => {
+      return readPersonalT3WatchSnapshot()
+    }
+  )
+  ipcMain.handle(
+    PERSONAL_CONTROL_PLANE_CHANNELS.getProjectGraph,
+    async (_, input: PersonalProjectGraphRequest) => {
+      return loadPersonalProjectGraph(input)
+    }
+  )
+  ipcMain.handle(
+    PERSONAL_CONTROL_PLANE_CHANNELS.getControlPlaneState,
+    async () => {
+      return getPersonalControlPlaneState()
+    }
+  )
+  ipcMain.handle(
+    PERSONAL_CONTROL_PLANE_CHANNELS.updateControlPlaneState,
+    async (_, input: PersonalControlPlaneUpdateInput) => {
+      return updatePersonalControlPlaneState(input)
     }
   )
 

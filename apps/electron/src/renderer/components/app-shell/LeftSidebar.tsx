@@ -11,7 +11,7 @@
 import * as React from 'react'
 import { useAtom, useSetAtom, useAtomValue, useStore } from 'jotai'
 import { toast } from 'sonner'
-import { Pin, PinOff, Star, Settings, Plus, CirclePlus, Trash2, Pencil, PanelLeft, PanelRight, ArrowRightLeft, Search, Archive, ArchiveRestore, ArrowLeft, Bot, MessageSquare, MoreHorizontal, FolderOpen, FolderInput, FolderPlus, Clock, CalendarDays, ChevronRight, ChevronDown, ChevronUp, ChevronsDownUp, Blocks, Brain, ListTodo, GitBranch, Download, Loader2, RotateCw, Info, Lock } from 'lucide-react'
+import { Pin, PinOff, Star, Settings, Plus, CirclePlus, Trash2, Pencil, PanelLeft, PanelRight, ArrowRightLeft, Search, Archive, ArchiveRestore, ArrowLeft, Bot, MessageSquare, MoreHorizontal, FolderOpen, FolderInput, FolderPlus, Clock, CalendarDays, ChevronRight, ChevronDown, ChevronUp, ChevronsDownUp, Blocks, Brain, ListTodo, GitBranch, Download, Loader2, RotateCw, Info, Lock, Inbox, Network } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip'
 import { ModeSwitcher } from './ModeSwitcher'
@@ -622,6 +622,13 @@ export function LeftSidebar({ width, noTransition }: LeftSidebarProps): React.Re
     [activeRightWorkspaceTab],
   )
   const agentIndicatorMap = useAtomValue(agentSessionIndicatorMapAtom)
+  const inboxBlockedCount = React.useMemo(() => {
+    let count = 0
+    for (const status of agentIndicatorMap.values()) {
+      if (status === 'blocked') count += 1
+    }
+    return count
+  }, [agentIndicatorMap])
   const unviewedCompletedSessionIds = useAtomValue(unviewedCompletedSessionIdsAtom)
   const setUnviewedCompleted = useSetAtom(unviewedCompletedSessionIdsAtom)
   const setUnviewedDelegatedCompleted = useSetAtom(unviewedCompletedDelegatedSessionIdsAtom)
@@ -2938,7 +2945,7 @@ export function LeftSidebar({ width, noTransition }: LeftSidebarProps): React.Re
 
   // ===== 折叠状态：精简图标视图 =====
   if (sidebarCollapsed) {
-    const hasActiveCollapsedTool = [
+    const hasActiveCollapsedTool = activeView === "inbox" || activeView === "project-hub" || [
       ...(productivityTools.todosEnabled ? ["todos"] : []),
       ...(productivityTools.calendarEnabled ? ["calendar"] : []),
       "automations",
@@ -2951,6 +2958,18 @@ export function LeftSidebar({ width, noTransition }: LeftSidebarProps): React.Re
     );
 
     const collapsedToolItems: CollapsedToolItem[] = [
+      ...(mode === "agent" ? [{
+        label: "收件箱",
+        icon: <Inbox size={16} />,
+        active: activeView === "inbox",
+        badge: inboxBlockedCount > 0 ? String(inboxBlockedCount) : undefined,
+        onClick: () => setActiveView("inbox"),
+      }, {
+        label: "项目看板",
+        icon: <Network size={16} />,
+        active: activeView === "project-hub",
+        onClick: () => setActiveView("project-hub"),
+      }] : []),
       ...(productivityTools.todosEnabled ? [{
         label: "Todo",
         icon: <ListTodo size={16} />,
@@ -3289,8 +3308,34 @@ export function LeftSidebar({ width, noTransition }: LeftSidebarProps): React.Re
         </Tooltip>
       </div>
 
+      {/* 个人版控制面：跨工作区收件箱 + 项目进度图看板 */}
+      {mode === 'agent' && (
+        <div className="space-y-0.5 px-3 pb-0.5 pt-2">
+          <WorkspaceComponentSidebarEntry
+            label="收件箱"
+            icon={<Inbox size={16} />}
+            active={activeView === 'inbox'}
+            onClick={() => setActiveView('inbox')}
+            badge={inboxBlockedCount > 0 ? (
+              <span className={cn(
+                'flex h-5 min-w-[22px] items-center justify-center rounded-full px-1.5 text-[11px] font-semibold tabular-nums',
+                activeView === 'inbox'
+                  ? 'bg-accent-foreground/[0.26] text-primary-foreground'
+                  : 'bg-rose-500/15 text-rose-600 dark:text-rose-400',
+              )}>{inboxBlockedCount}</span>
+            ) : undefined}
+          />
+          <WorkspaceComponentSidebarEntry
+            label="项目看板"
+            icon={<Network size={16} />}
+            active={activeView === 'project-hub'}
+            onClick={() => setActiveView('project-hub')}
+          />
+        </div>
+      )}
+
       {/* 项目级组件：每一行直接打开对应的右侧工作区 Tab。 */}
-      <div className="space-y-0.5 px-3 pb-0.5 pt-2">
+      <div className={cn('space-y-0.5 px-3 pb-0.5', mode === 'agent' ? 'pt-1' : 'pt-2')}>
         {productivityTools.todosEnabled && (
           <WorkspaceComponentSidebarEntry
             label="Todo"

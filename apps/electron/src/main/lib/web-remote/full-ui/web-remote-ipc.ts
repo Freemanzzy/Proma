@@ -13,6 +13,8 @@ import { getWebRemoteChannelPolicy, getDeclaredWebRemoteChannels, type WebRemote
 import { readWebRemoteHistoryMedia, selectWebRemoteHistoryWindow } from './sdk-history-window'
 import { executeRemoteTerminal, REMOTE_TERMINAL_CALLS, REMOTE_TERMINAL_EVENTS, REMOTE_TERMINAL_RESYNC, remoteTerminalSession, remoteTerminalWorkspaceAllowed } from '../../personal-remote-terminal'
 import { getPersonalSessionUsage } from '../../personal-session-usage'
+import { searchPersonalSessionsFts } from '../../personal-search-index'
+import { PERSONAL_CONTROL_PLANE_CHANNELS, type PersonalSearchQuery } from '../../../../types/personal-control-plane'
 import { PERSONAL_ROUTING_CHANNELS } from '../../../../types/personal-workspace-routing'
 
 const REQUEST_TIMEOUT_MS = 30_000
@@ -787,6 +789,18 @@ export class WebRemoteIpcBridge {
         const usageMetricBytes = Buffer.byteLength(response)
         const bufferedPeak = this.sendForClient(client, response)
         this.recordIpcMetric(client, channel, response, usageMetricBytes, Date.now() - usageMetricStart, bufferedPeak)
+      } catch (error) { this.send(client, { type: 'response', id, ok: false, error: serializeError(error) }) }
+      return
+    }
+    if (channel === PERSONAL_CONTROL_PLANE_CHANNELS.searchSessionsFts) {
+      const raw = args[0] as PersonalSearchQuery | undefined
+      const query: PersonalSearchQuery = raw && typeof raw === 'object' ? raw : { query: '' }
+      const allowedWorkspaceIds = this.config.workspaceScope === 'all'
+        ? null
+        : (Array.isArray(this.config.allowedWorkspaceIds) ? [...this.config.allowedWorkspaceIds] : [])
+      try {
+        const value = await searchPersonalSessionsFts(query, { allowedWorkspaceIds })
+        this.send(client, { type: 'response', id, ok: true, value: encodeWebRemoteValue(value) })
       } catch (error) { this.send(client, { type: 'response', id, ok: false, error: serializeError(error) }) }
       return
     }

@@ -4,6 +4,17 @@ import { PERSONAL_COMPUTER_USE_CHANNELS, type PersonalComputerUseSettings, type 
 import { PERSONAL_COMPACTION_CHANNELS, type PersonalCompactionSettings } from '../types/personal-compaction'
 import { PERSONAL_GLOBAL_AGENTS_CHANNELS } from '../types/personal-global-agents'
 import { PERSONAL_RENDERER_DIAGNOSTICS_CHANNELS, type PersonalRendererErrorReport } from '../types/personal-renderer-diagnostics'
+import {
+  PERSONAL_CONTROL_PLANE_CHANNELS,
+  type PersonalControlPlaneState,
+  type PersonalControlPlaneUpdateInput,
+  type PersonalProjectGraphRequest,
+  type PersonalProjectGraphResponse,
+  type PersonalSearchQuery,
+  type PersonalSearchRebuildResult,
+  type PersonalSearchResponse,
+  type PersonalT3WatchSnapshot,
+} from '../types/personal-control-plane'
 /**
  * Preload 脚本
  *
@@ -676,6 +687,12 @@ export interface ElectronAPI {
   updatePersonalCompactionSettings: (updates: Partial<PersonalCompactionSettings>) => Promise<PersonalCompactionSettings>
   onPersonalCompactionSettingsChanged: (callback: (settings: PersonalCompactionSettings) => void) => () => void
   reportPersonalRendererError: (report: PersonalRendererErrorReport) => Promise<void>
+  searchPersonalSessionsFts: (query: PersonalSearchQuery) => Promise<PersonalSearchResponse>
+  rebuildPersonalSearchIndex: () => Promise<PersonalSearchRebuildResult>
+  getPersonalT3WatchSnapshot: () => Promise<PersonalT3WatchSnapshot>
+  getPersonalProjectGraph: (input: PersonalProjectGraphRequest) => Promise<PersonalProjectGraphResponse>
+  getPersonalControlPlaneState: () => Promise<PersonalControlPlaneState>
+  updatePersonalControlPlaneState: (input: PersonalControlPlaneUpdateInput) => Promise<PersonalControlPlaneState>
   moveAgentSessionToWorkspace: (input: MoveSessionToWorkspaceInput) => Promise<AgentSessionMeta>
 
   /** 分叉 Agent 会话 */
@@ -1998,6 +2015,13 @@ const electronAPI = {
   searchAgentSessionReferences: (input: AgentSessionReferenceSearchInput) => {
     return ipcRenderer.invoke(AGENT_IPC_CHANNELS.SEARCH_SESSION_REFERENCES, input)
   },
+
+  searchPersonalSessionsFts: (query: PersonalSearchQuery) => ipcRenderer.invoke(PERSONAL_CONTROL_PLANE_CHANNELS.searchSessionsFts, query),
+  rebuildPersonalSearchIndex: () => ipcRenderer.invoke(PERSONAL_CONTROL_PLANE_CHANNELS.rebuildSearchIndex),
+  getPersonalT3WatchSnapshot: () => ipcRenderer.invoke(PERSONAL_CONTROL_PLANE_CHANNELS.getT3WatchSnapshot),
+  getPersonalProjectGraph: (input: PersonalProjectGraphRequest) => ipcRenderer.invoke(PERSONAL_CONTROL_PLANE_CHANNELS.getProjectGraph, input),
+  getPersonalControlPlaneState: () => ipcRenderer.invoke(PERSONAL_CONTROL_PLANE_CHANNELS.getControlPlaneState),
+  updatePersonalControlPlaneState: (input: PersonalControlPlaneUpdateInput) => ipcRenderer.invoke(PERSONAL_CONTROL_PLANE_CHANNELS.updateControlPlaneState, input),
 
   preparePersonalNewWorkspaceMove: (sessionId: string) => ipcRenderer.invoke(PERSONAL_ROUTING_CHANNELS.create, { sessionId }),
   getPersonalWorkspaceMove: (sessionId: string) => ipcRenderer.invoke(PERSONAL_ROUTING_CHANNELS.get, { sessionId }),
