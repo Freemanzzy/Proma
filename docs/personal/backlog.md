@@ -4,11 +4,13 @@
 
 ## 待合入分支（已验证、未发布）
 
+- 已安装（2027-01-02）：FTS5 全文检索、全局收件箱、项目看板进度图（`a112658c`）；结果见 `install-result-2027-01-02.md` 与 changelog。正式版 main.log 未出现 full-ui 覆盖率行，相关实机入口和首次搜索仍待用户验收。
+
 - 已安装（2026-12-31）：桌面宽表格修复 `87220bf4` 与快捷键精简 `33dce94a`，随 `1eec3872` 安装；结果见 `install-result-2026-12-31.md` 与 changelog。
 
 - 已安装（2026-12-24）：Web Remote 移动端安全区适配（`b3b2c1c7`）、T3 连续问询按问题 ID 唤醒（`5ed7e591` / `7f397856`）、以及「项目记忆」接入 `GLOBAL_AGENTS.md` 查看与编辑入口，随 `5bf69f5f` 安装。桌面项目记忆入口、真实 T3 连续问询及手机安全区布局待用户手动验收。见 changelog 2026-12-24。
 
-- 当前安装：`1eec3872`（2026-12-31，见 install-result-2026-12-31）；上次安装：`da25409e`（见 install-result-2026-12-30）；此前安装：`36bf9c19`（见 install-result-2026-12-28-2）。此前安装：`40692d15`（见 install-result-2026-12-28）；此前安装：`e9ac321b`（见 install-result-2026-12-27）；再前安装：`2af19c26`（见 install-result-2026-12-26-2）；再前安装：`c3820726`（见 install-result-2026-12-22-2）；更早安装：`96ece4fd`（2026-12-18 17:03，T3 授权自动续约 + 启动 WARN 降噪；见 install-result-2026-12-18-3。之前 `fdee8757` T3 真实状态与 interrupt schema 适配，`3181eb0d` 为会话并行任务修复 + T3 自动回报 + 停止时同步中断；Claude Code 安装，见 install-result-2026-12-18-2）。T3 MCP 13:06 授权（default/t3 保持关闭）。**14:52 真实验收通过**：waiting 状态（后台 `sleep 900`）的测试线程被用户 Stop 同步中断，桌面提示“已中断 T3 线程 1 个”，2 秒后线程 completed、后台 sleep 结束，监视登记与 outbox 清空。**待观察**：T3 令牌约 2027-01-17 到期，自动续约预计 01-14 前后首次触发；之后核对 main.log `[T3 授权]` 与凭据更新。`5ff3b910` 的 NieR 配色与飞书回复验收仍待用户反馈；FIFO 实机验收用户未同意。正式数据现有 2 个 confined 工作区（`bot-1`、`bot`），回退到 `42b83249` 之前的版本前须按 fallback-runbook §3 先停用客户 Bot。
+- 当前安装：`a112658c`（2027-01-02，见 install-result-2027-01-02）；上次安装：`1eec3872`（见 install-result-2026-12-31）；此前安装：`da25409e`（见 install-result-2026-12-30）；此前安装：`36bf9c19`（见 install-result-2026-12-28-2）。此前安装：`40692d15`（见 install-result-2026-12-28）；此前安装：`e9ac321b`（见 install-result-2026-12-27）；再前安装：`2af19c26`（见 install-result-2026-12-26-2）；再前安装：`c3820726`（见 install-result-2026-12-22-2）；更早安装：`96ece4fd`（2026-12-18 17:03，T3 授权自动续约 + 启动 WARN 降噪；见 install-result-2026-12-18-3。之前 `fdee8757` T3 真实状态与 interrupt schema 适配，`3181eb0d` 为会话并行任务修复 + T3 自动回报 + 停止时同步中断；Claude Code 安装，见 install-result-2026-12-18-2）。T3 MCP 13:06 授权（default/t3 保持关闭）。**14:52 真实验收通过**：waiting 状态（后台 `sleep 900`）的测试线程被用户 Stop 同步中断，桌面提示“已中断 T3 线程 1 个”，2 秒后线程 completed、后台 sleep 结束，监视登记与 outbox 清空。**待观察**：T3 令牌约 2027-01-17 到期，自动续约预计 01-14 前后首次触发；之后核对 main.log `[T3 授权]` 与凭据更新。`5ff3b910` 的 NieR 配色与飞书回复验收仍待用户反馈；FIFO 实机验收用户未同意。正式数据现有 2 个 confined 工作区（`bot-1`、`bot`），回退到 `42b83249` 之前的版本前须按 fallback-runbook §3 先停用客户 Bot。
 - 待用户日常实测：桌面排队消息（运行中再发、Cmd+R 恢复）；会话内搜索与 minimap（窗口化加载后）。用户 2026-10-31：保持现状，不主动安排，有问题再反馈。
 - 观察：手机 PDF 预览页“省流量”胶囊压住缩放控件（用户 10-19 决定先不做）。
 

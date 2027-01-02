@@ -3610,3 +3610,12 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 - 用户确认停掉 dev（`mobile-preview.sh stop` 已核验端口 `17889`/`5173` 关闭），并批准将校验一致的 RockMount 种子蓝图（SHA-256 `b5b5cf05...`）仅作为新文件写入 `~/.proma/agent-workspaces/rockmount/workspace-files/.context/project-graph.json`。
 
 
+
+## 2027-01-02: 安装 a112658c（FTS5 全文检索、全局收件箱与项目看板）
+
+- 结果单：`handoff/install-result-2027-01-02.md`。安装前 `personal`、`origin/personal`、`archive/personal` 与包 marker 一致；严格签名验证通过，Authority 为 `Proma Personal Code Signing`，包内无 `app-update.yml`。
+- 打包日志 1855 pass / 0 fail / 0 error，六项 workspace typecheck 通过；ASAR 包含控制面 IPC、搜索索引、状态存储和项目看板标记。
+- APFS CoW 备份 core-only 校验 3458 条目无缺失/多余/不匹配，`BACKUP VERIFY PASS`；安装前后快照一致（sessions 2845、channels 7、automations 55）。
+- 默认保留策略曾将两份超额旧备份移入废纸篓；用户授权后已移回原路径并确认无覆盖、无永久删除。没有暂停 LaunchAgent。
+- 安装 marker、签名与 Web Remote 17888 正常；启动后 `[FATAL]`/`[ERROR]` 均为 0，scheduler 在 Web Remote 后约 2 ms 启动。
+- 隔离 dev 实例的 full-ui 分级覆盖率为 100%（invoke=398、event=8）；正式版本次启动的 main.log 未记录该覆盖率行。项目蓝图校验一致，首次搜索数据库尚未懒加载生成；正式版收件箱、项目看板与首次 FTS5 搜索仍待用户实机验收。
