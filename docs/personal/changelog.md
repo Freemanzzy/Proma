@@ -3650,3 +3650,17 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 - 安装前打包测试 **1866 pass / 0 fail / 0 error**；安装脚本退出码 `0`，APFS 克隆备份核心校验通过，安装前后健康快照匹配。
 - 启动日志关键标记正常，`[ERROR]`/`[FATAL]` 为 0；Web Remote `17888` 正常监听。iPhone/Android 真机验收待用户完成。
 
+## 2027-01-02: 项目看板闭环操作（节点会话关联/新建 + 一键生成/更新蓝图）
+
+- **动机**：补齐项目看板的最后两步闭环：① 在节点详情抽屉直接关联/解除已有对话，或基于节点/具体 PR/Issue 新建预填草稿的对话；② 通过共享 Skill `project-graph-builder` 在空状态（「用 AI 生成看板」）与已有蓝图顶栏（「更新蓝图」）一键拉起蓝图生成/刷新会话。
+- **架构与安全取舍**：
+  - 节点关联 `linkedNodeSessions`（键 `${workspaceSlug}::${nodeId}`）存放在 `personal-control-plane.json` 而非蓝图 JSON 中，确保重生成蓝图不会冲掉手动绑定，且桌面端与移动端天然共享同一套 `get-state`/`update-state` 授权通道。
+  - 所有新建会话入口统一走 `createSessionWithDraft`：仅创建会话、绑定节点并写入草稿（`agentSessionDraftsAtom` / `agentSessionDraftHtmlAtom` / `agentSessionDraftSyncVersionsAtom`），**绝不自动发送消息**，避免误消耗额度或误触发 Agent。
+  - 主 Agent 直接冻结共享契约 `apps/electron/src/types/personal-control-plane.ts` 后，并行委派后端与前端双子 Agent 实现。
+- **改动**：
+  - **共享 Skill**（本机 `~/.proma/shared-skills/project-graph-builder/SKILL.md` v1.0.0，已即时生效无需重启）：规范从零生成/增量刷新 `.context/project-graph.json`、校验规则、禁用 Issues 兼容与受限工作区拒写规则。
+  - **后端与远程隔离（`gemini-helium-high`）**：`personal-control-plane-store.ts` 新增 `validateNodeKey`、导出上限常量（`MAX_LINKED_NODES=200` / `MAX_LINKED_SESSIONS_PER_NODE=20`、LRU 淘汰）与空字段省略以兼容旧版 v1 文件；`web-remote-ipc.ts` 对 `get-state`/`update-state` 的 `linkedNodeSessions` 执行 Fail-closed 工作区/会话白名单过滤与**防跨工作区错绑**校验；同步补充单测。
+  - **前端抽屉与按钮（`gemini-4-neon-high`）**：`PersonalProjectHubView.tsx` 新增 `已关联对话` 区块（`关联已有` 内联可搜索面板、`新建对话`、`解除`、兜底已移除行）、Open PR/Issue 行尾快捷建会话、关键词匹配会话一键 `固定关联`、节点卡片计数合并去重，以及空状态 `用 AI 生成看板` / 顶栏 `更新蓝图` 按钮（`confined` 受限工作区隐藏 AI 生成/更新按钮并展示只读说明）。补充 5 项前端纯函数单测。
+- **审查与修复**：Codex CLI 独立审查（`20270102-180640-uncommitted.md`）发现 **0 P0、1 P2**（`confined` 受限工作区在节点详情抽屉内仍可见 `新建对话` 与 `基于此项新建对话` 按钮）。主 Agent 已将 `isConfined` 传入 `ProjectNodeDetailDrawer` 隐藏对应按钮并在 `handleCreateNodeSession` 内加拦截。
+- **验证**：定向单测 **88 pass / 0 fail**（615 expect）、六工作区 `typecheck` 通过、`build:main`/`build:renderer`/`build:web-preload` 通过；合并前重跑全量 `bun test`。未打包安装。
+

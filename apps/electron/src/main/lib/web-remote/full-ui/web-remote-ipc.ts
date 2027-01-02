@@ -15,7 +15,7 @@ import { executeRemoteTerminal, REMOTE_TERMINAL_CALLS, REMOTE_TERMINAL_EVENTS, R
 import { getPersonalSessionUsage } from '../../personal-session-usage'
 import { searchPersonalSessionsFts } from '../../personal-search-index'
 import { loadPersonalProjectGraph, readPersonalT3WatchSnapshot } from '../../personal-project-graph'
-import { getPersonalControlPlaneState, updatePersonalControlPlaneState } from '../../personal-control-plane-store'
+import { getPersonalControlPlaneState, updatePersonalControlPlaneState, validateNodeKey } from '../../personal-control-plane-store'
 import {
   PERSONAL_CONTROL_PLANE_CHANNELS,
   type PersonalControlPlaneState,
@@ -388,7 +388,8 @@ export interface WebRemoteControlPlaneDeps {
   updateControlPlaneState?: typeof updatePersonalControlPlaneState
 }
 
-const VALID_CONTROL_PLANE_ACTIONS = new Set(['dismiss-review', 'restore-review', 'toggle-pin-session'])
+const VALID_KEY_CONTROL_PLANE_ACTIONS = new Set(['dismiss-review', 'restore-review', 'toggle-pin-session'])
+const VALID_NODE_LINK_CONTROL_PLANE_ACTIONS = new Set(['link-node-session', 'unlink-node-session'])
 
 export class WebRemoteIpcBridge {
   private readonly invokeHandlers = new WebRemoteRegistrationTable<InvokeHandler>()
@@ -530,7 +531,30 @@ export class WebRemoteIpcBridge {
     const dismissedReviewKeys = state.dismissedReviewKeys && typeof state.dismissedReviewKeys === 'object'
       ? Object.fromEntries(Object.entries(state.dismissedReviewKeys).filter(([key]) => this.sessionAllowed(key)))
       : {}
-    return { ...state, pinnedSessionIds, dismissedReviewKeys }
+    const filtered: PersonalControlPlaneState = { ...state, pinnedSessionIds, dismissedReviewKeys }
+    if (state.linkedNodeSessions && typeof state.linkedNodeSessions === 'object' && !Array.isArray(state.linkedNodeSessions)) {
+      const bySlug = new Map(this.resolvers.listWorkspaces().map((item) => [item.slug, item.id]))
+      const linkedNodeSessions: Record<string, string[]> = {}
+      for (const [nodeKey, sessionIds] of Object.entries(state.linkedNodeSessions)) {
+        try {
+          validateNodeKey(nodeKey)
+        } catch {
+          continue
+        }
+        const workspaceSlug = nodeKey.split('::')[0]!
+        const workspaceId = bySlug.get(workspaceSlug)
+        if (!workspaceId || !this.workspaceAllowed(workspaceId)) continue
+        if (!Array.isArray(sessionIds)) continue
+        const allowedIds = sessionIds.filter((id) => typeof id === 'string' && this.sessionAllowed(id))
+        if (allowedIds.length > 0) linkedNodeSessions[nodeKey] = allowedIds
+      }
+      if (Object.keys(linkedNodeSessions).length > 0) {
+        filtered.linkedNodeSessions = linkedNodeSessions
+      } else {
+        delete filtered.linkedNodeSessions
+      }
+    }
+    return filtered
   }
 
   private terminalAllowed(channel: string, args: unknown[]): boolean {
@@ -897,21 +921,65 @@ export class WebRemoteIpcBridge {
       return
     }
     if (channel === PERSONAL_CONTROL_PLANE_CHANNELS.updateControlPlaneState) {
-      const raw = args[0] as PersonalControlPlaneUpdateInput | undefined
-      if (!raw || typeof raw !== 'object' || Array.isArray(raw) || typeof raw.action !== 'string' || !VALID_CONTROL_PLANE_ACTIONS.has(raw.action) || typeof raw.key !== 'string' || !raw.key.trim()) {
+      const raw = args[0] as Record<string, unknown> | undefined
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw) || typeof raw.action !== 'string') {
         this.send(client, { type: 'response', id, ok: false, error: this.deny(channel, '控制面状态参数无效') })
         return
       }
-      if (!this.sessionAllowed(raw.key)) {
-        this.send(client, { type: 'response', id, ok: false, error: this.deny(channel, '会话不在当前设备授权范围内') })
+      if (VALID_KEY_CONTROL_PLANE_ACTIONS.has(raw.action)) {
+        if (typeof raw.key !== 'string' || !raw.key.trim()) {
+          this.send(client, { type: 'response', id, ok: false, error: this.deny(channel, '控制面状态参数无效') })
+          return
+        }
+        if (!this.sessionAllowed(raw.key)) {
+          this.send(client, { type: 'response', id, ok: false, error: this.deny(channel, '会话不在当前设备授权范围内') })
+          return
+        }
+        try {
+          const updateState = this.controlPlaneDeps.updateControlPlaneState ?? updatePersonalControlPlaneState
+          const input = { action: raw.action, key: raw.key } as PersonalControlPlaneUpdateInput
+          const value = this.filterRemoteControlPlaneState(updateState(input))
+          this.send(client, { type: 'response', id, ok: true, value: encodeWebRemoteValue(value) })
+        } catch (error) { this.send(client, { type: 'response', id, ok: false, error: serializeError(error) }) }
         return
       }
-      try {
-        const updateState = this.controlPlaneDeps.updateControlPlaneState ?? updatePersonalControlPlaneState
-        const input = { action: raw.action, key: raw.key } as PersonalControlPlaneUpdateInput
-        const value = this.filterRemoteControlPlaneState(updateState(input))
-        this.send(client, { type: 'response', id, ok: true, value: encodeWebRemoteValue(value) })
-      } catch (error) { this.send(client, { type: 'response', id, ok: false, error: serializeError(error) }) }
+      if (VALID_NODE_LINK_CONTROL_PLANE_ACTIONS.has(raw.action)) {
+        let nodeKey: string
+        try {
+          nodeKey = validateNodeKey(raw.nodeKey)
+        } catch {
+          this.send(client, { type: 'response', id, ok: false, error: this.deny(channel, '控制面节点键无效') })
+          return
+        }
+        const sessionId = raw.sessionId
+        if (typeof sessionId !== 'string' || !sessionId.trim()) {
+          this.send(client, { type: 'response', id, ok: false, error: this.deny(channel, '控制面会话 ID 无效') })
+          return
+        }
+        const workspaceSlug = nodeKey.split('::')[0]!
+        const workspace = this.resolvers.listWorkspaces().find((item) => item.slug === workspaceSlug)
+        if (!workspace || !this.workspaceAllowed(workspace.id)) {
+          this.send(client, { type: 'response', id, ok: false, error: this.deny(channel, '工作区不在当前设备授权范围内或不存在') })
+          return
+        }
+        if (!this.sessionAllowed(sessionId)) {
+          this.send(client, { type: 'response', id, ok: false, error: this.deny(channel, '会话不在当前设备授权范围内') })
+          return
+        }
+        const session = this.resolvers.getSessionMeta(sessionId)
+        if (!session || session.workspaceId !== workspace.id) {
+          this.send(client, { type: 'response', id, ok: false, error: this.deny(channel, '会话与目标工作区不匹配') })
+          return
+        }
+        try {
+          const updateState = this.controlPlaneDeps.updateControlPlaneState ?? updatePersonalControlPlaneState
+          const input = { action: raw.action, nodeKey, sessionId } as PersonalControlPlaneUpdateInput
+          const value = this.filterRemoteControlPlaneState(updateState(input))
+          this.send(client, { type: 'response', id, ok: true, value: encodeWebRemoteValue(value) })
+        } catch (error) { this.send(client, { type: 'response', id, ok: false, error: serializeError(error) }) }
+        return
+      }
+      this.send(client, { type: 'response', id, ok: false, error: this.deny(channel, '控制面状态参数无效') })
       return
     }
     this.ensureWrapped()

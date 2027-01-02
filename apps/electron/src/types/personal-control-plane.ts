@@ -83,12 +83,16 @@ export interface PersonalControlPlaneState {
   version: 1
   dismissedReviewKeys: Record<string, number>
   pinnedSessionIds: string[]
+  /** 节点手动关联会话（key 格式：`${workspaceSlug}::${nodeId}`，可选以兼容旧版 v1 状态文件） */
+  linkedNodeSessions?: Record<string, string[]>
 }
 
 export type PersonalControlPlaneUpdateInput =
   | { action: 'dismiss-review'; key: string }
   | { action: 'restore-review'; key: string }
   | { action: 'toggle-pin-session'; key: string }
+  | { action: 'link-node-session'; nodeKey: string; sessionId: string }
+  | { action: 'unlink-node-session'; nodeKey: string; sessionId: string }
 
 // ── 项目进度图（薄声明蓝图 + 实时叠加） ──
 

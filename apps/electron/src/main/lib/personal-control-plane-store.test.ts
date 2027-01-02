@@ -4,8 +4,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   MAX_DISMISSED_REVIEW_KEYS,
+  MAX_LINKED_NODES,
+  MAX_LINKED_SESSIONS_PER_NODE,
   MAX_PINNED_SESSIONS,
   createPersonalControlPlaneStore,
+  validateNodeKey,
 } from './personal-control-plane-store'
 
 const tempDirs: string[] = []
@@ -113,5 +116,140 @@ describe('personal-control-plane-store', () => {
     expect(warnings.some((w) => w.includes('WARN'))).toBe(true)
     expect(() => store.updateState({ action: 'dismiss-review', key: 'k1' })).toThrow(/损坏/)
     expect(readFileSync(filePath, 'utf-8')).toBe('{corrupted json')
+  })
+
+  test('remains compatible with legacy v1 files without linkedNodeSessions', () => {
+    const filePath = join(makeTempDir(), 'personal-control-plane.json')
+    const legacy = {
+      version: 1 as const,
+      dismissedReviewKeys: { 'review-legacy': 123 },
+      pinnedSessionIds: ['sess-legacy'],
+    }
+    writeFileSync(filePath, JSON.stringify(legacy), 'utf-8')
+    const store = createPersonalControlPlaneStore(filePath)
+    expect(store.getState()).toEqual(legacy)
+    expect('linkedNodeSessions' in store.getState()).toBe(false)
+  })
+
+  test('supports link-node-session dedup, recency order, 20-session cap, 200-node cap, and unlink cleanup', () => {
+    const filePath = join(makeTempDir(), 'personal-control-plane.json')
+    const store = createPersonalControlPlaneStore(filePath)
+    const nodeA = 'rockmount::node-a'
+
+    store.updateState({ action: 'link-node-session', nodeKey: nodeA, sessionId: 's-1' })
+    store.updateState({ action: 'link-node-session', nodeKey: nodeA, sessionId: 's-2' })
+    store.updateState({ action: 'link-node-session', nodeKey: nodeA, sessionId: 's-1' })
+    expect(store.getState().linkedNodeSessions).toEqual({
+      [nodeA]: ['s-1', 's-2'],
+    })
+
+    for (let i = 1; i <= MAX_LINKED_SESSIONS_PER_NODE + 5; i++) {
+      store.updateState({ action: 'link-node-session', nodeKey: nodeA, sessionId: `cap-${i}` })
+    }
+    const capped = store.getState().linkedNodeSessions?.[nodeA] ?? []
+    expect(capped).toHaveLength(MAX_LINKED_SESSIONS_PER_NODE)
+    expect(capped[0]).toBe(`cap-${MAX_LINKED_SESSIONS_PER_NODE + 5}`)
+    expect(capped).not.toContain('s-1')
+    expect(capped).not.toContain('cap-5')
+
+    // 重载验证持久化且移除后空键/空对象被清理
+    const reloaded = createPersonalControlPlaneStore(filePath)
+    expect(reloaded.getState().linkedNodeSessions?.[nodeA]).toEqual(capped)
+    for (const id of capped) {
+      reloaded.updateState({ action: 'unlink-node-session', nodeKey: nodeA, sessionId: id })
+    }
+    const cleared = reloaded.getState()
+    expect(cleared.linkedNodeSessions).toBeUndefined()
+    const onDisk = JSON.parse(readFileSync(filePath, 'utf-8')) as Record<string, unknown>
+    expect('linkedNodeSessions' in onDisk).toBe(false)
+
+    // 多个节点时 unlink 只删除变空的节点，保留其余节点
+    reloaded.updateState({ action: 'link-node-session', nodeKey: 'ws::n1', sessionId: 's-1' })
+    reloaded.updateState({ action: 'link-node-session', nodeKey: 'ws::n2', sessionId: 's-2' })
+    reloaded.updateState({ action: 'unlink-node-session', nodeKey: 'ws::n1', sessionId: 's-1' })
+    expect(reloaded.getState().linkedNodeSessions).toEqual({ 'ws::n2': ['s-2'] })
+
+    // 节点总数上限 200，保留最近更新的 200 个
+    const nodeCapFile = join(makeTempDir(), 'node-cap.json')
+    const nodeCapStore = createPersonalControlPlaneStore(nodeCapFile)
+    for (let i = 1; i <= MAX_LINKED_NODES + 5; i++) {
+      nodeCapStore.updateState({ action: 'link-node-session', nodeKey: `ws::node-${i}`, sessionId: `s-${i}` })
+    }
+    const linked = nodeCapStore.getState().linkedNodeSessions ?? {}
+    expect(Object.keys(linked)).toHaveLength(MAX_LINKED_NODES)
+    expect(linked['ws::node-1']).toBeUndefined()
+    expect(linked['ws::node-5']).toBeUndefined()
+    expect(linked['ws::node-6']).toEqual(['s-6'])
+    expect(linked[`ws::node-${MAX_LINKED_NODES + 5}`]).toEqual([`s-${MAX_LINKED_NODES + 5}`])
+  })
+
+  test('validates nodeKey strictly and skips empty persisted arrays', () => {
+    const filePath = join(makeTempDir(), 'personal-control-plane.json')
+    const store = createPersonalControlPlaneStore(filePath)
+
+    expect(validateNodeKey('rockmount::node-1')).toBe('rockmount::node-1')
+    const invalidNodeKeys: unknown[] = [
+      '',
+      '   ',
+      'no-separator',
+      'a::b::c',
+      '::node-1',
+      'ws::',
+      '  ::node-1',
+      'ws::  ',
+      '__proto__::node-1',
+      'ws::constructor',
+      'ws::prototype',
+      'ws::bad\nnode',
+      'ws::bad\x00node',
+      `${'a'.repeat(100)}::${'b'.repeat(100)}`,
+      123,
+      null,
+    ]
+    for (const bad of invalidNodeKeys) {
+      expect(() => validateNodeKey(bad)).toThrow()
+      expect(() => store.updateState({
+        action: 'link-node-session',
+        nodeKey: bad as string,
+        sessionId: 's-1',
+      })).toThrow()
+      expect(() => store.updateState({
+        action: 'unlink-node-session',
+        nodeKey: bad as string,
+        sessionId: 's-1',
+      })).toThrow()
+    }
+
+    // 持久化文件中包含空数组与重复项：空数组不保留，重复项去重截断
+    const normalizedPath = join(makeTempDir(), 'normalized.json')
+    writeFileSync(normalizedPath, JSON.stringify({
+      version: 1,
+      dismissedReviewKeys: {},
+      pinnedSessionIds: [],
+      linkedNodeSessions: {
+        'ws::empty': [],
+        'ws::dup': ['s-1', 's-2', 's-1', ...Array.from({ length: 25 }, (_, i) => `x-${i}`)],
+      },
+    }), 'utf-8')
+    const normalized = createPersonalControlPlaneStore(normalizedPath).getState()
+    expect(normalized.linkedNodeSessions?.['ws::empty']).toBeUndefined()
+    expect(normalized.linkedNodeSessions?.['ws::dup']).toHaveLength(MAX_LINKED_SESSIONS_PER_NODE)
+    expect(normalized.linkedNodeSessions?.['ws::dup']?.slice(0, 3)).toEqual(['s-1', 's-2', 'x-0'])
+
+    // 非法 linkedNodeSessions 视为损坏文件，拒绝覆盖
+    const corruptPath = join(makeTempDir(), 'corrupt-linked.json')
+    const raw = JSON.stringify({
+      version: 1,
+      dismissedReviewKeys: {},
+      pinnedSessionIds: [],
+      linkedNodeSessions: { 'bad-no-sep': ['s-1'] },
+    })
+    writeFileSync(corruptPath, raw, 'utf-8')
+    const warnings: string[] = []
+    const corruptStore = createPersonalControlPlaneStore(corruptPath, { log: (m) => warnings.push(m) })
+    expect(corruptStore.getState()).toEqual({ version: 1, dismissedReviewKeys: {}, pinnedSessionIds: [] })
+    expect(warnings.some((w) => w.includes('WARN'))).toBe(true)
+    expect(() => corruptStore.updateState({ action: 'link-node-session', nodeKey: 'ws::n1', sessionId: 's-1' })).toThrow(/损坏/)
+    expect(readFileSync(corruptPath, 'utf-8')).toBe(raw)
   })
 })

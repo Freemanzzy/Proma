@@ -11,7 +11,7 @@
 
 import * as React from 'react'
 import { createPortal } from 'react-dom'
-import { useAtomValue, useSetAtom } from 'jotai'
+import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { toast } from 'sonner'
 import {
   AlertTriangle,
@@ -27,12 +27,16 @@ import {
   GitPullRequest,
   Inbox,
   Layers,
+  Link2,
+  Lock,
   MessageSquare,
+  MessageSquarePlus,
   Network,
   Radio,
   RefreshCw,
   Search,
   Sparkles,
+  Unlink,
   X,
 } from 'lucide-react'
 import type { AgentSessionMeta, AgentWorkspace } from '@proma/shared'
@@ -50,6 +54,13 @@ import type {
   PersonalT3WatchItem,
 } from '@/types/personal-control-plane'
 import {
+  agentChannelIdAtom,
+  agentModelIdAtom,
+  agentSessionChannelMapAtom,
+  agentSessionDraftHtmlAtom,
+  agentSessionDraftSyncVersionsAtom,
+  agentSessionDraftsAtom,
+  agentSessionModelMapAtom,
   agentSessionsAtom,
   agentWorkspacesAtom,
   currentAgentWorkspaceIdAtom,
@@ -57,6 +68,8 @@ import {
 import { activeViewAtom } from '@/atoms/active-view'
 import { searchDialogOpenAtom } from '@/atoms/search-atoms'
 import { useOpenSession } from '@/hooks/useOpenSession'
+import { upsertAgentSession } from '@/lib/agent-session-list'
+import { markdownToHtml } from '@/lib/markdown-rich-text'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import {
@@ -265,20 +278,167 @@ function getTagPillClass(tag?: string): string {
   return 'bg-blue-500/15 text-blue-600 dark:text-blue-400'
 }
 
+export interface NodeOpenItemDraftFocus {
+  number?: number
+  kind?: 'issue' | 'pr'
+  title?: string
+  label?: string
+  url?: string
+}
+
+export function buildNodeLinkKey(workspaceSlug: string, nodeId: string): string {
+  return `${workspaceSlug}::${nodeId}`
+}
+
+export function buildNodeSessionTitle(
+  node: ProjectGraphNode,
+  focusItem?: NodeOpenItemDraftFocus,
+): string {
+  if (focusItem) {
+    if (typeof focusItem.number === 'number') {
+      const tag = `#${focusItem.number}`
+      if (node.title.includes(tag)) return node.title
+      return `${node.title} · ${tag}`
+    }
+    const labelText = (focusItem.title || focusItem.label || '').trim()
+    if (labelText) {
+      const issueMatch = labelText.match(/#(\d+)/)
+      if (issueMatch && !node.title.includes(`#${issueMatch[1]}`)) {
+        return `${node.title} · #${issueMatch[1]}`
+      }
+      const compact = labelText.length > 26 ? `${labelText.slice(0, 26)}…` : labelText
+      return `${node.title} · ${compact}`
+    }
+  }
+  const firstNumber = node.issues?.[0] ?? node.prs?.[0]
+  if (typeof firstNumber === 'number' && !node.title.includes(`#${firstNumber}`)) {
+    return `${node.title} · #${firstNumber}`
+  }
+  return node.title
+}
+
+export function buildNodeDraftMarkdown(params: {
+  workspaceName: string
+  projectName: string
+  node: ProjectGraphNode
+  liveOpen: readonly ProjectGraphGithubItem[]
+  blueprintOpen: readonly ProjectGraphLinkItem[]
+  focusItem?: NodeOpenItemDraftFocus
+}): string {
+  const { workspaceName, projectName, node, liveOpen, blueprintOpen, focusItem } = params
+  const lines: string[] = [
+    `【项目看板节点背景】`,
+    `- 项目：${projectName}（工作区：${workspaceName}）`,
+    `- 节点：${node.title}（\`${node.code || node.id}\`）`,
+    `- 状态：${STATUS_META[node.status].label} · 负责：${formatOwner(node.owner)}`,
+  ]
+  if (node.summary?.trim()) {
+    lines.push(`- 摘要：${node.summary.trim()}`)
+  }
+
+  if (focusItem) {
+    const prefix = focusItem.kind === 'pr' ? 'PR ' : focusItem.kind === 'issue' ? 'Issue ' : ''
+    const numText = typeof focusItem.number === 'number' ? `#${focusItem.number} ` : ''
+    const titleText = (focusItem.title || focusItem.label || '').trim()
+    const urlPart = focusItem.url ? ` (${focusItem.url})` : ''
+    lines.push(`- 聚焦条目：${prefix}${numText}${titleText}${urlPart}`.trim())
+  }
+
+  const openLines: string[] = []
+  for (const item of liveOpen.slice(0, 6)) {
+    const prefix = item.kind === 'pr' ? 'PR' : 'Issue'
+    openLines.push(`  - ${prefix} #${item.number} ${item.title} [${item.state}] (${item.url})`)
+  }
+  for (const item of blueprintOpen.slice(0, Math.max(0, 6 - openLines.length))) {
+    const tagPart = item.tag ? ` [${item.tag}]` : ''
+    const urlPart = item.url ? ` (${item.url})` : ''
+    openLines.push(`  - ${item.label}${tagPart}${urlPart}`)
+  }
+  if (openLines.length > 0) {
+    lines.push('- 关联 Open PR / Issue：')
+    lines.push(...openLines)
+  }
+
+  if (node.docs && node.docs.length > 0) {
+    lines.push('- 关联 SSOT 文档：')
+    for (const docPath of node.docs.slice(0, 8)) {
+      lines.push(`  - \`${docPath}\``)
+    }
+  }
+
+  lines.push('', '请先阅读上述上下文，我补充具体要求后再开始。')
+  return lines.join('\n')
+}
+
+export function buildGenerateBlueprintDraft(workspace: Pick<AgentWorkspace, 'name' | 'slug'>): string {
+  return [
+    `请使用 Skill \`project-graph-builder\` 调研当前工作区（${workspace.name} / \`${workspace.slug}\`）的 \`AGENTS.md\`、\`memory/MEMORY.md\`、\`.context/\` 及相关仓库，生成并校验 \`.context/project-graph.json\`。`,
+    '',
+    '约束：',
+    '- 只新建蓝图文件 `.context/project-graph.json`，不修改业务代码与会话历史。',
+    '- 生成后校验 JSON 结构，确保 stages / nodes / edges / goalShifts 引用一致。',
+  ].join('\n')
+}
+
+export function buildUpdateBlueprintDraft(
+  workspace: Pick<AgentWorkspace, 'name' | 'slug'>,
+  projectName: string,
+): string {
+  return [
+    `请使用 Skill \`project-graph-builder\` 增量更新当前工作区（${workspace.name} / \`${workspace.slug}\`）的 \`.context/project-graph.json\`（项目：${projectName}）。`,
+    '',
+    '要求：',
+    '- 保留历史已完成节点与有效 `id`，避免破坏已有手动关联与演进记录。',
+    '- 同步最新节点状态、PR/Issue 与 `goalShifts`。',
+    '- 只更新 `.context/project-graph.json`，不修改业务代码与会话历史。',
+  ].join('\n')
+}
+
+export function selectLinkableWorkspaceSessions(
+  sessions: readonly AgentSessionMeta[],
+  workspaceId: string,
+  excludeIds: ReadonlySet<string>,
+  query: string,
+  limit = 15,
+): AgentSessionMeta[] {
+  const normalizedQuery = query.trim().toLowerCase()
+  return sessions
+    .filter(
+      (s) =>
+        s.workspaceId === workspaceId &&
+        !s.isDraft &&
+        !s.parentSessionId &&
+        !s.sourceDelegationId &&
+        !s.explorationParentSessionId &&
+        !excludeIds.has(s.id) &&
+        (!normalizedQuery ||
+          s.title.toLowerCase().includes(normalizedQuery) ||
+          s.id.toLowerCase().includes(normalizedQuery)),
+    )
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, limit)
+}
+
 // ── 子组件：空状态 ──
 
 function ProjectHubEmptyState({
   workspace,
+  isConfined,
+  creatingSession,
   activeRoots,
   patrolRoots,
   t3WatchCount,
+  onGenerateBlueprint,
   onGoInbox,
   onOpenSearch,
 }: {
   workspace: AgentWorkspace | null
+  isConfined: boolean
+  creatingSession: boolean
   activeRoots: number
   patrolRoots: number
   t3WatchCount: number
+  onGenerateBlueprint: () => void
   onGoInbox: () => void
   onOpenSearch: () => void
 }): React.ReactElement {
@@ -312,7 +472,7 @@ function ProjectHubEmptyState({
 
       <div className="rounded-2xl border border-border bg-card p-4 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="space-y-1.5">
+          <div className="min-w-0 space-y-1.5">
             <div className="inline-flex items-center gap-1.5 rounded-full bg-indigo-500/12 px-2.5 py-0.5 text-xs font-medium text-indigo-600 dark:text-indigo-400">
               <Sparkles className="size-3.5" />
               薄声明蓝图尚未建立
@@ -327,15 +487,33 @@ function ProjectHubEmptyState({
               </code>{' '}
               放入一份薄声明蓝图（只存阶段骨架、关键节点、边关系与目标变更原因），Project Hub 会自动叠加实时 GitHub PR/Issue、Proma 活跃会话与 T3 监视状态，绝不污染会话上下文。
             </p>
+            {isConfined && (
+              <div className="mt-2 inline-flex max-w-full items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+                <Lock className="size-3.5 shrink-0" />
+                <span>外部受限工作区（客户 Bot）不支持自动生成项目看板蓝图。</span>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {!isConfined && workspace && (
+              <Button
+                type="button"
+                size="sm"
+                disabled={creatingSession}
+                onClick={onGenerateBlueprint}
+                className="h-9 sm:h-8 gap-1.5 bg-indigo-600 text-xs text-white hover:bg-indigo-700 dark:bg-indigo-600 dark:hover:bg-indigo-500"
+              >
+                <Sparkles className="size-3.5" />
+                {creatingSession ? '正在创建对话...' : '用 AI 生成看板'}
+              </Button>
+            )}
             <Button
               type="button"
               size="sm"
               variant="outline"
               onClick={onGoInbox}
-              className="h-8 gap-1.5 text-xs"
+              className="h-9 sm:h-8 gap-1.5 text-xs"
             >
               <Inbox className="size-3.5" />
               前往收件箱
@@ -345,7 +523,7 @@ function ProjectHubEmptyState({
               size="sm"
               variant="outline"
               onClick={onOpenSearch}
-              className="h-8 gap-1.5 text-xs"
+              className="h-9 sm:h-8 gap-1.5 text-xs"
             >
               <Search className="size-3.5" />
               全文搜索会话
@@ -718,6 +896,11 @@ function ProjectNodeDetailDrawer({
   node,
   effective,
   blueprint,
+  workspaceId,
+  isConfined,
+  allSessions,
+  linkedSessionIds,
+  creatingSession,
   nodeMap,
   stageMap,
   matchedSessions,
@@ -726,11 +909,19 @@ function ProjectNodeDetailDrawer({
   onClose,
   onSelectNode,
   onOpenSession,
+  onLinkSession,
+  onUnlinkSession,
+  onCreateNodeSession,
   onCopyDocPath,
 }: {
   node: ProjectGraphNode
   effective?: EffectiveNodeStatus
   blueprint: ProjectGraphBlueprint
+  workspaceId: string
+  isConfined: boolean
+  allSessions: readonly AgentSessionMeta[]
+  linkedSessionIds: readonly string[]
+  creatingSession: boolean
   nodeMap: ReadonlyMap<string, ProjectGraphNode>
   stageMap: ReadonlyMap<string, ProjectGraphStage>
   matchedSessions: readonly AgentSessionMeta[]
@@ -739,8 +930,23 @@ function ProjectNodeDetailDrawer({
   onClose: () => void
   onSelectNode: (nodeId: string) => void
   onOpenSession: (session: AgentSessionMeta) => void
+  onLinkSession: (sessionId: string) => void
+  onUnlinkSession: (sessionId: string) => void
+  onCreateNodeSession: (
+    liveOpen: readonly ProjectGraphGithubItem[],
+    blueprintOpen: readonly ProjectGraphLinkItem[],
+    focusItem?: NodeOpenItemDraftFocus,
+  ) => void
   onCopyDocPath: (docPath: string) => void
 }): React.ReactElement {
+  const [pickerOpen, setPickerOpen] = React.useState(false)
+  const [pickerQuery, setPickerQuery] = React.useState('')
+
+  React.useEffect(() => {
+    setPickerOpen(false)
+    setPickerQuery('')
+  }, [node.id])
+
   const liveOpen = (effective?.boundItems ?? []).filter((item) => item.state === 'OPEN')
   const liveOpenUrls = new Set(liveOpen.map((item) => item.url))
   const blueprintOpen = (node.openItems ?? [])
@@ -753,6 +959,29 @@ function ProjectNodeDetailDrawer({
   const blueprintShipped = (node.shippedItems ?? []).map(normalizeLinkItem)
   const shippedUrls = new Set(blueprintShipped.map((item) => item.url).filter(Boolean))
   const extraLiveDone = liveDone.filter((item) => !shippedUrls.has(item.url))
+
+  const sessionById = React.useMemo(() => {
+    const map = new Map<string, AgentSessionMeta>()
+    for (const s of allSessions) {
+      map.set(s.id, s)
+    }
+    return map
+  }, [allSessions])
+
+  const linkedIdSet = React.useMemo(() => new Set(linkedSessionIds), [linkedSessionIds])
+
+  const autoMatchedSessions = React.useMemo(
+    () => matchedSessions.filter((s) => !linkedIdSet.has(s.id)),
+    [matchedSessions, linkedIdSet],
+  )
+
+  const linkableSessions = React.useMemo(
+    () =>
+      pickerOpen
+        ? selectLinkableWorkspaceSessions(allSessions, workspaceId, linkedIdSet, pickerQuery, 15)
+        : [],
+    [pickerOpen, allSessions, workspaceId, linkedIdSet, pickerQuery],
+  )
 
   const upstream = blueprint.edges
     .filter((e) => e.to === node.id)
@@ -839,21 +1068,42 @@ function ProjectNodeDetailDrawer({
                     <button
                       type="button"
                       onClick={() => openExternalUrl(item.url)}
-                      className="inline-flex min-w-0 items-center gap-1.5 text-left font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+                      className="inline-flex min-w-0 flex-1 items-center gap-1.5 text-left font-medium text-indigo-600 hover:underline dark:text-indigo-400"
                     >
                       <span className="truncate">
                         {item.kind === 'pr' ? 'PR' : 'Issue'} #{item.number} {item.title}
                       </span>
                       <ExternalLink className="size-3 shrink-0" />
                     </button>
-                    <span
-                      className={cn(
-                        'shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold',
-                        getTagPillClass(item.state),
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <span
+                        className={cn(
+                          'rounded-full px-2 py-0.5 text-[10px] font-semibold',
+                          getTagPillClass(item.state),
+                        )}
+                      >
+                        {item.state}
+                      </span>
+                      {!isConfined && (
+                        <button
+                          type="button"
+                          disabled={creatingSession}
+                          onClick={() =>
+                            onCreateNodeSession(liveOpen, blueprintOpen, {
+                              number: item.number,
+                              kind: item.kind,
+                              title: item.title,
+                              url: item.url,
+                            })
+                          }
+                          title="基于此项新建对话"
+                          aria-label={`基于 #${item.number} 新建对话`}
+                          className="inline-flex h-7 w-7 sm:h-6 sm:w-6 items-center justify-center rounded-md border border-border bg-card text-muted-foreground transition-colors hover:border-indigo-500/45 hover:text-indigo-600 disabled:pointer-events-none disabled:opacity-50 dark:hover:text-indigo-400"
+                        >
+                          <MessageSquarePlus className="size-3.5" />
+                        </button>
                       )}
-                    >
-                      {item.state}
-                    </span>
+                    </div>
                   </div>
                 ))}
 
@@ -866,24 +1116,43 @@ function ProjectNodeDetailDrawer({
                       <button
                         type="button"
                         onClick={() => openExternalUrl(item.url)}
-                        className="inline-flex min-w-0 items-center gap-1.5 text-left font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+                        className="inline-flex min-w-0 flex-1 items-center gap-1.5 text-left font-medium text-indigo-600 hover:underline dark:text-indigo-400"
                       >
                         <span className="truncate">{item.label}</span>
                         <ExternalLink className="size-3 shrink-0" />
                       </button>
                     ) : (
-                      <span className="truncate text-foreground">{item.label}</span>
+                      <span className="min-w-0 flex-1 truncate text-foreground">{item.label}</span>
                     )}
-                    {item.tag && (
-                      <span
-                        className={cn(
-                          'shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold',
-                          getTagPillClass(item.tag),
-                        )}
-                      >
-                        {item.tag}
-                      </span>
-                    )}
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {item.tag && (
+                        <span
+                          className={cn(
+                            'rounded-full px-2 py-0.5 text-[10px] font-semibold',
+                            getTagPillClass(item.tag),
+                          )}
+                        >
+                          {item.tag}
+                        </span>
+                      )}
+                      {!isConfined && (
+                        <button
+                          type="button"
+                          disabled={creatingSession}
+                          onClick={() =>
+                            onCreateNodeSession(liveOpen, blueprintOpen, {
+                              label: item.label,
+                              url: item.url,
+                            })
+                          }
+                          title="基于此项新建对话"
+                          aria-label={`基于 ${item.label} 新建对话`}
+                          className="inline-flex h-7 w-7 sm:h-6 sm:w-6 items-center justify-center rounded-md border border-border bg-card text-muted-foreground transition-colors hover:border-indigo-500/45 hover:text-indigo-600 disabled:pointer-events-none disabled:opacity-50 dark:hover:text-indigo-400"
+                        >
+                          <MessageSquarePlus className="size-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -996,40 +1265,242 @@ function ProjectNodeDetailDrawer({
             )}
           </section>
 
-          <section className="space-y-2">
-            <h3 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
-              关联的真实 Proma 活跃会话（{matchedSessions.length}）
-            </h3>
-            {matchedSessions.length === 0 ? (
-              <div className="text-xs text-muted-foreground">
-                当前工作区活跃主会话未按关键词命中（可通过全局全文检索补充查找）。
+          {/* 已关联对话（优先展示，支持关联已有 / 新建对话 / 解除关联） */}
+          <section className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+                已关联对话（{linkedSessionIds.length}）
+              </h3>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={pickerOpen ? 'secondary' : 'outline'}
+                  onClick={() => setPickerOpen((prev) => !prev)}
+                  className="h-8 sm:h-7 gap-1 px-2.5 text-[11px]"
+                >
+                  <Link2 className="size-3" />
+                  关联已有
+                </Button>
+                {!isConfined && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={creatingSession}
+                    onClick={() => onCreateNodeSession(liveOpen, blueprintOpen)}
+                    className="h-8 sm:h-7 gap-1 border-indigo-500/40 px-2.5 text-[11px] text-indigo-600 hover:bg-indigo-500/10 hover:text-indigo-700 dark:text-indigo-400 dark:hover:text-indigo-300"
+                  >
+                    <MessageSquarePlus className="size-3" />
+                    {creatingSession ? '创建中...' : '新建对话'}
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            {pickerOpen && (
+              <div className="space-y-2 rounded-xl border border-indigo-500/35 bg-muted/35 p-2.5">
+                <div className="flex items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1.5">
+                  <Search className="size-3.5 shrink-0 text-muted-foreground" />
+                  <input
+                    type="text"
+                    value={pickerQuery}
+                    onChange={(e) => setPickerQuery(e.target.value)}
+                    placeholder="搜索当前工作区会话标题或 ID..."
+                    className="w-full min-w-0 bg-transparent text-base sm:text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
+                  />
+                  {pickerQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setPickerQuery('')}
+                      className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                      aria-label="清空搜索"
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                {linkableSessions.length === 0 ? (
+                  <div className="px-2 py-3 text-center text-xs text-muted-foreground">
+                    {pickerQuery.trim()
+                      ? `未找到匹配「${pickerQuery.trim()}」的可关联会话`
+                      : '当前工作区没有其他可关联的会话'}
+                  </div>
+                ) : (
+                  <div className="max-h-56 space-y-1 overflow-y-auto pr-0.5">
+                    {linkableSessions.map((session) => (
+                      <button
+                        key={session.id}
+                        type="button"
+                        onClick={() => {
+                          onLinkSession(session.id)
+                          setPickerOpen(false)
+                          setPickerQuery('')
+                        }}
+                        className="flex w-full items-center justify-between gap-2 rounded-lg border border-transparent bg-background/80 px-2.5 py-2 text-left transition-colors hover:border-indigo-500/45 hover:bg-card"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-xs font-medium text-foreground">
+                            {session.title}
+                          </div>
+                          <div className="mt-0.5 font-mono text-[10.5px] text-muted-foreground">
+                            {formatShortTime(session.updatedAt)} · {session.id.slice(0, 8)}
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {session.archived && (
+                            <span className="rounded bg-slate-500/15 px-1.5 py-0.5 text-[10px] text-slate-600 dark:text-slate-400">
+                              已归档
+                            </span>
+                          )}
+                          {session.sourceAutomationId && (
+                            <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                              巡检
+                            </span>
+                          )}
+                          <span className="rounded-md bg-indigo-500/12 px-1.5 py-0.5 text-[10.5px] font-medium text-indigo-600 dark:text-indigo-400">
+                            绑定
+                          </span>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {linkedSessionIds.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-border bg-background/40 px-3 py-2.5 text-xs text-muted-foreground">
+                {isConfined
+                  ? '暂无手动关联对话，可点击上方「关联已有」（受限工作区不支持新建 AI 对话）。'
+                  : '暂无手动关联对话，可点击上方「关联已有」或「新建对话」。'}
               </div>
             ) : (
               <div className="space-y-1.5">
-                {matchedSessions.slice(0, 10).map((session) => (
-                  <button
+                {linkedSessionIds.map((sessionId) => {
+                  const session = sessionById.get(sessionId)
+                  if (!session) {
+                    return (
+                      <div
+                        key={sessionId}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background/40 px-3 py-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate text-xs text-muted-foreground">
+                            会话 <span className="font-mono">{sessionId.slice(0, 8)}</span>（已归档或已移除）
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onUnlinkSession(sessionId)}
+                          className="inline-flex min-h-[32px] sm:min-h-[26px] shrink-0 items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:border-rose-500/40 hover:text-rose-600 dark:hover:text-rose-400"
+                        >
+                          <Unlink className="size-3" />
+                          解除
+                        </button>
+                      </div>
+                    )
+                  }
+
+                  return (
+                    <div
+                      key={session.id}
+                      className="flex items-center gap-1.5 rounded-lg border border-border bg-background/60 p-1.5 transition-colors hover:border-indigo-500/45"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onOpenSession(session)}
+                        className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-muted/40"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-xs font-medium text-foreground">
+                            {session.title}
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[10.5px] text-muted-foreground">
+                            <span>
+                              {formatShortTime(session.updatedAt)} · {session.id.slice(0, 8)}
+                            </span>
+                            {session.archived && (
+                              <span className="rounded bg-slate-500/15 px-1.5 py-0.5 font-sans text-[10px] text-slate-600 dark:text-slate-400">
+                                已归档
+                              </span>
+                            )}
+                            {session.sourceAutomationId && (
+                              <span className="rounded bg-muted px-1.5 py-0.5 font-sans text-[10px] text-muted-foreground">
+                                巡检
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <ArrowRight className="size-3.5 shrink-0 text-muted-foreground" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onUnlinkSession(session.id)}
+                        className="inline-flex min-h-[32px] sm:min-h-[26px] shrink-0 items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:border-rose-500/40 hover:text-rose-600 dark:hover:text-rose-400"
+                        title="解除此对话关联"
+                      >
+                        <Unlink className="size-3" />
+                        解除
+                      </button>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* 关键词自动匹配（过滤掉已关联对话，支持一键固定关联） */}
+          <section className="space-y-2">
+            <h3 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+              关键词自动匹配（{autoMatchedSessions.length}）
+            </h3>
+            {autoMatchedSessions.length === 0 ? (
+              <div className="text-xs text-muted-foreground">
+                {matchedSessions.length > 0
+                  ? '命中的活跃会话均已加入上方「已关联对话」。'
+                  : '当前工作区活跃主会话未按关键词命中（可通过全局全文检索补充查找）。'}
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                {autoMatchedSessions.slice(0, 10).map((session) => (
+                  <div
                     key={session.id}
-                    type="button"
-                    onClick={() => onOpenSession(session)}
-                    className="flex w-full items-center justify-between gap-2 rounded-lg border border-border bg-background/60 px-3 py-2 text-left transition-colors hover:border-indigo-500/45 hover:bg-muted/40"
+                    className="flex items-center gap-1.5 rounded-lg border border-border bg-background/60 p-1.5 transition-colors hover:border-indigo-500/45"
                   >
-                    <div className="min-w-0">
-                      <div className="truncate text-xs font-medium text-foreground">
-                        {session.title}
+                    <button
+                      type="button"
+                      onClick={() => onOpenSession(session)}
+                      className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-muted/40"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-xs font-medium text-foreground">
+                          {session.title}
+                        </div>
+                        <div className="mt-0.5 font-mono text-[10.5px] text-muted-foreground">
+                          {formatShortTime(session.updatedAt)} · {session.id.slice(0, 8)}
+                        </div>
                       </div>
-                      <div className="mt-0.5 font-mono text-[10.5px] text-muted-foreground">
-                        {formatShortTime(session.updatedAt)} · {session.id.slice(0, 8)}
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {session.sourceAutomationId && (
+                          <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                            巡检
+                          </span>
+                        )}
+                        <ArrowRight className="size-3.5 text-muted-foreground" />
                       </div>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      {session.sourceAutomationId && (
-                        <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                          巡检
-                        </span>
-                      )}
-                      <ArrowRight className="size-3.5 text-muted-foreground" />
-                    </div>
-                  </button>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onLinkSession(session.id)}
+                      className="inline-flex min-h-[32px] sm:min-h-[26px] shrink-0 items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[11px] text-foreground transition-colors hover:border-indigo-500/45 hover:bg-indigo-500/10 hover:text-indigo-600 dark:hover:text-indigo-400"
+                      title="固定为手动关联对话"
+                    >
+                      <Link2 className="size-3" />
+                      固定关联
+                    </button>
+                  </div>
                 ))}
               </div>
             )}
@@ -1113,8 +1584,15 @@ function ProjectNodeDetailDrawer({
 
 export function PersonalProjectHubView(): React.ReactElement {
   const workspaces = useAtomValue(agentWorkspacesAtom)
-  const currentWorkspaceId = useAtomValue(currentAgentWorkspaceIdAtom)
-  const sessions = useAtomValue(agentSessionsAtom)
+  const [currentWorkspaceId, setCurrentWorkspaceId] = useAtom(currentAgentWorkspaceIdAtom)
+  const [sessions, setAgentSessions] = useAtom(agentSessionsAtom)
+  const agentChannelId = useAtomValue(agentChannelIdAtom)
+  const agentModelId = useAtomValue(agentModelIdAtom)
+  const setSessionChannelMap = useSetAtom(agentSessionChannelMapAtom)
+  const setSessionModelMap = useSetAtom(agentSessionModelMapAtom)
+  const setAgentSessionDrafts = useSetAtom(agentSessionDraftsAtom)
+  const setAgentSessionDraftHtml = useSetAtom(agentSessionDraftHtmlAtom)
+  const setAgentSessionDraftSyncVersions = useSetAtom(agentSessionDraftSyncVersionsAtom)
   const setActiveView = useSetAtom(activeViewAtom)
   const setSearchDialogOpen = useSetAtom(searchDialogOpenAtom)
   const openSession = useOpenSession()
@@ -1133,17 +1611,290 @@ export function PersonalProjectHubView(): React.ReactElement {
   const [response, setResponse] = React.useState<PersonalProjectGraphResponse | null>(null)
   const [ipcError, setIpcError] = React.useState<string | null>(null)
   const [copiedPath, setCopiedPath] = React.useState<string | null>(null)
+  const [linkedNodeSessions, setLinkedNodeSessions] = React.useState<Record<string, string[]>>({})
+  const [creatingSession, setCreatingSession] = React.useState(false)
 
+  const linkedNodeSessionsRef = React.useRef<Record<string, string[]>>({})
+  const creatingSessionRef = React.useRef(false)
   const requestSeqRef = React.useRef(0)
   const graphInnerRef = React.useRef<HTMLDivElement | null>(null)
   const pipelineGridRef = React.useRef<HTMLDivElement | null>(null)
   const nodeCardMapRef = React.useRef<Map<string, HTMLButtonElement>>(new Map())
+
+  const updateLinkedNodeSessions = React.useCallback(
+    (
+      updater:
+        | Record<string, string[]>
+        | ((prev: Record<string, string[]>) => Record<string, string[]>),
+    ) => {
+      const next =
+        typeof updater === 'function' ? updater(linkedNodeSessionsRef.current) : updater
+      linkedNodeSessionsRef.current = next
+      setLinkedNodeSessions(next)
+    },
+    [],
+  )
 
   const [edgeCanvas, setEdgeCanvas] = React.useState<EdgeCanvasState>({
     width: 0,
     height: 0,
     edges: [],
   })
+
+  // 挂载时读取控制面持久化状态中的节点手动关联会话
+  React.useEffect(() => {
+    let cancelled = false
+    const getter = window.electronAPI?.getPersonalControlPlaneState
+    if (typeof getter !== 'function') return
+    void getter()
+      .then((state) => {
+        if (cancelled) return
+        if (
+          state &&
+          typeof state === 'object' &&
+          state.linkedNodeSessions &&
+          typeof state.linkedNodeSessions === 'object'
+        ) {
+          updateLinkedNodeSessions(state.linkedNodeSessions)
+        }
+      })
+      .catch(() => {
+        // 失败静默降级为 {}
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [updateLinkedNodeSessions])
+
+  const linkNodeSession = React.useCallback(
+    async (
+      nodeKey: string,
+      sessionId: string,
+      options?: { silentSuccessToast?: boolean },
+    ): Promise<boolean> => {
+      const current = linkedNodeSessionsRef.current[nodeKey] ?? []
+      if (current.includes(sessionId)) {
+        return true
+      }
+
+      updateLinkedNodeSessions((prev) => {
+        const list = prev[nodeKey] ?? []
+        if (list.includes(sessionId)) return prev
+        return {
+          ...prev,
+          [nodeKey]: [sessionId, ...list],
+        }
+      })
+
+      const rollback = (): void => {
+        updateLinkedNodeSessions((prev) => {
+          const list = prev[nodeKey]
+          if (!list || !list.includes(sessionId)) return prev
+          const filtered = list.filter((id) => id !== sessionId)
+          const next = { ...prev }
+          if (filtered.length > 0) next[nodeKey] = filtered
+          else delete next[nodeKey]
+          return next
+        })
+      }
+
+      const updater = window.electronAPI?.updatePersonalControlPlaneState
+      if (typeof updater !== 'function') {
+        rollback()
+        toast.error('当前环境不支持持久化关联对话')
+        return false
+      }
+
+      try {
+        const nextState = await updater({
+          action: 'link-node-session',
+          nodeKey,
+          sessionId,
+        })
+        if (
+          nextState &&
+          typeof nextState === 'object' &&
+          nextState.linkedNodeSessions &&
+          typeof nextState.linkedNodeSessions === 'object'
+        ) {
+          updateLinkedNodeSessions(nextState.linkedNodeSessions)
+        }
+        if (!options?.silentSuccessToast) {
+          toast.success('已关联对话')
+        }
+        return true
+      } catch (error) {
+        rollback()
+        const msg = error instanceof Error ? error.message : '保存关联失败'
+        toast.error('关联对话失败', { description: msg })
+        return false
+      }
+    },
+    [updateLinkedNodeSessions],
+  )
+
+  const unlinkNodeSession = React.useCallback(
+    async (nodeKey: string, sessionId: string): Promise<boolean> => {
+      const current = linkedNodeSessionsRef.current[nodeKey] ?? []
+      const previousIndex = current.indexOf(sessionId)
+      if (previousIndex === -1) {
+        return true
+      }
+
+      updateLinkedNodeSessions((prev) => {
+        const list = prev[nodeKey] ?? []
+        if (!list.includes(sessionId)) return prev
+        const filtered = list.filter((id) => id !== sessionId)
+        const next = { ...prev }
+        if (filtered.length > 0) next[nodeKey] = filtered
+        else delete next[nodeKey]
+        return next
+      })
+
+      const rollback = (): void => {
+        updateLinkedNodeSessions((prev) => {
+          const list = prev[nodeKey] ?? []
+          if (list.includes(sessionId)) return prev
+          const restored = [...list]
+          const insertAt = Math.min(Math.max(previousIndex, 0), restored.length)
+          restored.splice(insertAt, 0, sessionId)
+          return {
+            ...prev,
+            [nodeKey]: restored,
+          }
+        })
+      }
+
+      const updater = window.electronAPI?.updatePersonalControlPlaneState
+      if (typeof updater !== 'function') {
+        rollback()
+        toast.error('当前环境不支持解除持久化关联')
+        return false
+      }
+
+      try {
+        const nextState = await updater({
+          action: 'unlink-node-session',
+          nodeKey,
+          sessionId,
+        })
+        if (
+          nextState &&
+          typeof nextState === 'object' &&
+          nextState.linkedNodeSessions &&
+          typeof nextState.linkedNodeSessions === 'object'
+        ) {
+          updateLinkedNodeSessions(nextState.linkedNodeSessions)
+        }
+        toast.success('已解除对话关联')
+        return true
+      } catch (error) {
+        rollback()
+        const msg = error instanceof Error ? error.message : '解除关联失败'
+        toast.error('解除关联失败', { description: msg })
+        return false
+      }
+    },
+    [updateLinkedNodeSessions],
+  )
+
+  const createSessionWithDraft = React.useCallback(
+    async (params: {
+      workspaceId: string
+      title: string
+      draftMarkdown: string
+      linkNodeKey?: string
+    }): Promise<void> => {
+      if (creatingSessionRef.current) return
+      const creator = window.electronAPI?.createAgentSession
+      if (typeof creator !== 'function') {
+        toast.error('当前环境不支持创建对话')
+        return
+      }
+
+      creatingSessionRef.current = true
+      setCreatingSession(true)
+      try {
+        if (params.workspaceId && params.workspaceId !== currentWorkspaceId) {
+          setCurrentWorkspaceId(params.workspaceId)
+          window.electronAPI
+            ?.updateSettings?.({ agentWorkspaceId: params.workspaceId })
+            ?.catch(console.error)
+        }
+
+        const meta = await creator(
+          params.title,
+          agentChannelId || undefined,
+          params.workspaceId,
+          agentModelId || undefined,
+        )
+
+        setAgentSessions((prev) => upsertAgentSession(prev, meta))
+
+        if (agentChannelId) {
+          setSessionChannelMap((prev) => {
+            const next = new Map(prev)
+            next.set(meta.id, agentChannelId)
+            return next
+          })
+        }
+        if (agentModelId) {
+          setSessionModelMap((prev) => {
+            const next = new Map(prev)
+            next.set(meta.id, agentModelId)
+            return next
+          })
+        }
+
+        if (params.linkNodeKey) {
+          await linkNodeSession(params.linkNodeKey, meta.id, { silentSuccessToast: true })
+        }
+
+        const draftHtml = markdownToHtml(params.draftMarkdown)
+        setAgentSessionDrafts((prev) => {
+          const next = new Map(prev)
+          next.set(meta.id, params.draftMarkdown)
+          return next
+        })
+        setAgentSessionDraftHtml((prev) => {
+          const next = new Map(prev)
+          next.set(meta.id, draftHtml)
+          return next
+        })
+        setAgentSessionDraftSyncVersions((prev) => {
+          const next = new Map(prev)
+          next.set(meta.id, (next.get(meta.id) ?? 0) + 1)
+          return next
+        })
+
+        setSelectedNodeId(null)
+        openSession('agent', meta.id, meta.title)
+        setActiveView('conversations')
+        toast.success('已创建对话并预填草稿，确认后再发送')
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : '无法创建新对话'
+        toast.error('创建对话失败', { description: msg })
+      } finally {
+        creatingSessionRef.current = false
+        setCreatingSession(false)
+      }
+    },
+    [
+      agentChannelId,
+      agentModelId,
+      currentWorkspaceId,
+      linkNodeSession,
+      openSession,
+      setActiveView,
+      setAgentSessionDraftHtml,
+      setAgentSessionDraftSyncVersions,
+      setAgentSessionDrafts,
+      setAgentSessions,
+      setCurrentWorkspaceId,
+      setSessionChannelMap,
+      setSessionModelMap,
+    ],
+  )
 
   // 工作区列表延迟就绪时同步默认选中的工作区
   React.useEffect(() => {
@@ -1156,6 +1907,8 @@ export function PersonalProjectHubView(): React.ReactElement {
     if (workspaces.length === 0) return null
     return workspaces.find((ws) => ws.id === selectedWorkspaceId) ?? workspaces[0] ?? null
   }, [workspaces, selectedWorkspaceId])
+
+  const isConfinedWorkspace = selectedWorkspace?.externalAccess === 'confined'
 
   const loadProjectGraph = React.useCallback(
     async (workspaceSlug: string, refreshRemote = false): Promise<void> => {
@@ -1471,6 +2224,59 @@ export function PersonalProjectHubView(): React.ReactElement {
     () => (selectedNode ? sortedGoalShifts.filter((g) => g.node === selectedNode.id) : []),
     [selectedNode, sortedGoalShifts],
   )
+  const selectedNodeLinkKey =
+    selectedWorkspace && selectedNode
+      ? buildNodeLinkKey(selectedWorkspace.slug, selectedNode.id)
+      : null
+  const selectedNodeLinkedSessionIds = selectedNodeLinkKey
+    ? linkedNodeSessions[selectedNodeLinkKey] ?? []
+    : []
+
+  const handleGenerateBlueprint = React.useCallback(() => {
+    if (!selectedWorkspace || isConfinedWorkspace) return
+    void createSessionWithDraft({
+      workspaceId: selectedWorkspace.id,
+      title: `生成项目看板 · ${selectedWorkspace.name}`,
+      draftMarkdown: buildGenerateBlueprintDraft(selectedWorkspace),
+    })
+  }, [selectedWorkspace, isConfinedWorkspace, createSessionWithDraft])
+
+  const handleUpdateBlueprint = React.useCallback(() => {
+    if (!selectedWorkspace || !blueprint || isConfinedWorkspace) return
+    const projectName = blueprint.project.name || selectedWorkspace.name
+    void createSessionWithDraft({
+      workspaceId: selectedWorkspace.id,
+      title: `更新项目看板 · ${projectName}`,
+      draftMarkdown: buildUpdateBlueprintDraft(selectedWorkspace, projectName),
+    })
+  }, [selectedWorkspace, blueprint, isConfinedWorkspace, createSessionWithDraft])
+
+  const handleCreateNodeSession = React.useCallback(
+    (
+      liveOpen: readonly ProjectGraphGithubItem[],
+      blueprintOpen: readonly ProjectGraphLinkItem[],
+      focusItem?: NodeOpenItemDraftFocus,
+    ) => {
+      if (!selectedWorkspace || !blueprint || !selectedNode || isConfinedWorkspace) return
+      const nodeKey = buildNodeLinkKey(selectedWorkspace.slug, selectedNode.id)
+      const title = buildNodeSessionTitle(selectedNode, focusItem)
+      const draftMarkdown = buildNodeDraftMarkdown({
+        workspaceName: selectedWorkspace.name,
+        projectName: blueprint.project.name || selectedWorkspace.name,
+        node: selectedNode,
+        liveOpen,
+        blueprintOpen,
+        focusItem,
+      })
+      void createSessionWithDraft({
+        workspaceId: selectedWorkspace.id,
+        title,
+        draftMarkdown,
+        linkNodeKey: nodeKey,
+      })
+    },
+    [selectedWorkspace, blueprint, selectedNode, isConfinedWorkspace, createSessionWithDraft],
+  )
 
   const waitingMeCodes = React.useMemo(
     () => effectiveNodes.filter((n) => n.status === 'waiting-me').map((n) => n.code).filter(Boolean).slice(0, 3).join(' '),
@@ -1503,6 +2309,13 @@ export function PersonalProjectHubView(): React.ReactElement {
     const statusMeta = STATUS_META[node.status]
     const eff = effectiveMap.get(node.id)
     const matchedSessions = nodeSessionsMap.get(node.id) ?? []
+    const manualLinkedIds = selectedWorkspace
+      ? linkedNodeSessions[buildNodeLinkKey(selectedWorkspace.slug, node.id)] ?? []
+      : []
+    const totalSessionCount = new Set([
+      ...manualLinkedIds,
+      ...matchedSessions.map((s) => s.id),
+    ]).size
     const openCount = (eff?.openGithubCount ?? 0) > 0
       ? eff!.openGithubCount
       : (node.openItems?.length ?? 0)
@@ -1564,7 +2377,7 @@ export function PersonalProjectHubView(): React.ReactElement {
           <span className="truncate">负责：{formatOwner(node.owner)}</span>
           <span className="shrink-0">
             {openCount > 0 ? `待处理 ${openCount} · ` : ''}
-            {matchedSessions.length > 0 ? `会话 ${matchedSessions.length}` : '无活跃会话'}
+            {totalSessionCount > 0 ? `会话 ${totalSessionCount}` : '无活跃会话'}
           </span>
         </div>
 
@@ -1701,6 +2514,19 @@ export function PersonalProjectHubView(): React.ReactElement {
         </nav>
 
         <div className="titlebar-no-drag relative z-[1] flex w-full sm:w-auto items-center gap-2">
+          {blueprint && !isConfinedWorkspace && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={!selectedWorkspace || creatingSession}
+              onClick={handleUpdateBlueprint}
+              className="h-9 flex-1 sm:h-8 sm:flex-initial sm:w-auto gap-1.5 text-xs"
+            >
+              <Sparkles className="size-3.5 text-indigo-500" />
+              {creatingSession ? '准备中...' : '更新蓝图'}
+            </Button>
+          )}
           <Button
             type="button"
             size="sm"
@@ -1711,7 +2537,7 @@ export function PersonalProjectHubView(): React.ReactElement {
                 void loadProjectGraph(selectedWorkspace.slug, true)
               }
             }}
-            className="h-9 w-full sm:h-8 sm:w-auto gap-1.5 text-xs"
+            className="h-9 flex-1 sm:h-8 sm:flex-initial sm:w-auto gap-1.5 text-xs"
           >
             <RefreshCw className={cn('size-3.5', refreshing && 'animate-spin')} />
             {refreshing ? '刷新中...' : '刷新远端'}
@@ -1757,9 +2583,12 @@ export function PersonalProjectHubView(): React.ReactElement {
           ) : !blueprint ? (
             <ProjectHubEmptyState
               workspace={selectedWorkspace}
+              isConfined={isConfinedWorkspace}
+              creatingSession={creatingSession}
               activeRoots={workspaceSessionStats.activeRoots}
               patrolRoots={workspaceSessionStats.patrolRoots}
               t3WatchCount={t3Watches.length}
+              onGenerateBlueprint={handleGenerateBlueprint}
               onGoInbox={() => setActiveView('inbox')}
               onOpenSearch={() => setSearchDialogOpen(true)}
             />
@@ -2120,7 +2949,11 @@ export function PersonalProjectHubView(): React.ReactElement {
                 <span className="sm:hidden">
                   提示：左右拖动查看全部节点，点击节点查看详情与关联会话。
                 </span>
-                <span>只读视图 · 不修改任何仓库或会话历史</span>
+                <span>
+                  {isConfinedWorkspace
+                    ? '外部受限工作区 · 只读视图（不支持自动生成或更新蓝图）'
+                    : '只读视图 · 不修改任何仓库或会话历史'}
+                </span>
               </div>
             </div>
           ) : subView === 'timeline' ? (
@@ -2145,11 +2978,16 @@ export function PersonalProjectHubView(): React.ReactElement {
       </main>
 
       {/* 右侧滑出详情抽屉 */}
-      {selectedNode && blueprint && (
+      {selectedNode && blueprint && selectedWorkspace && selectedNodeLinkKey && (
         <ProjectNodeDetailDrawer
           node={selectedNode}
           effective={selectedNodeEffective}
           blueprint={blueprint}
+          workspaceId={selectedWorkspace.id}
+          isConfined={isConfinedWorkspace}
+          allSessions={sessions}
+          linkedSessionIds={selectedNodeLinkedSessionIds}
+          creatingSession={creatingSession}
           nodeMap={nodeMap}
           stageMap={stageMap}
           matchedSessions={nodeSessionsMap.get(selectedNode.id) ?? []}
@@ -2158,6 +2996,13 @@ export function PersonalProjectHubView(): React.ReactElement {
           onClose={() => setSelectedNodeId(null)}
           onSelectNode={(nodeId) => setSelectedNodeId(nodeId)}
           onOpenSession={(session) => openSession('agent', session.id, session.title)}
+          onLinkSession={(sessionId) => {
+            void linkNodeSession(selectedNodeLinkKey, sessionId)
+          }}
+          onUnlinkSession={(sessionId) => {
+            void unlinkNodeSession(selectedNodeLinkKey, sessionId)
+          }}
+          onCreateNodeSession={handleCreateNodeSession}
           onCopyDocPath={handleCopyDocPath}
         />
       )}
