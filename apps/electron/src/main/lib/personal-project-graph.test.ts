@@ -237,6 +237,92 @@ describe('loadPersonalProjectGraph', () => {
     expect(failingRes.remoteError).toContain('gh not found')
   })
 
+  test('treats disabled GitHub Issues as empty result without remoteError while preserving PRs', async () => {
+    const configDir = makeTempDir('proma-pg-cfg-')
+    const workspacesDir = join(configDir, 'agent-workspaces')
+    writeGraph(workspacesDir, 'proma-personal', JSON.stringify(makeBlueprint()))
+
+    let callCount = 0
+    const cache = new Map()
+    const res = await loadPersonalProjectGraph(
+      { workspaceSlug: 'proma-personal' },
+      {
+        configDir,
+        workspacesDir,
+        execGh: async (args) => {
+          callCount += 1
+          if (args.includes('issue')) {
+            const err = new Error('Command failed: gh issue list')
+            throw Object.assign(err, {
+              stderr: "the 'acme/rockmount-core' repository has disabled issues\n",
+            })
+          }
+          return {
+            stdout: JSON.stringify([
+              {
+                number: 42,
+                title: 'feat: keep PR overlay working',
+                state: 'OPEN',
+                url: 'https://github.com/acme/rockmount-core/pull/42',
+                updatedAt: '2027-01-02T07:00:00Z',
+              },
+            ]),
+            stderr: '',
+          }
+        },
+        now: () => 1_700_000_000_000,
+        cache,
+      },
+    )
+
+    expect(callCount).toBe(2)
+    expect(res.remoteError).toBeUndefined()
+    expect(res.githubItems?.['acme/rockmount-core#42']?.kind).toBe('pr')
+    expect(res.githubItems?.['acme/rockmount-core#42']?.title).toBe('feat: keep PR overlay working')
+
+    // TTL 内应命中缓存，不重复调用 gh
+    const cachedRes = await loadPersonalProjectGraph(
+      { workspaceSlug: 'proma-personal' },
+      {
+        configDir,
+        workspacesDir,
+        execGh: async () => {
+          throw new Error('should not be called when cached')
+        },
+        now: () => 1_700_000_010_000,
+        cache,
+      },
+    )
+    expect(cachedRes.remoteError).toBeUndefined()
+    expect(cachedRes.githubItems?.['acme/rockmount-core#42']?.number).toBe(42)
+  })
+
+  test('does not ignore disabled-issues text when kind is pr', async () => {
+    const configDir = makeTempDir('proma-pg-cfg-')
+    const workspacesDir = join(configDir, 'agent-workspaces')
+    writeGraph(workspacesDir, 'proma-personal', JSON.stringify(makeBlueprint()))
+
+    const res = await loadPersonalProjectGraph(
+      { workspaceSlug: 'proma-personal' },
+      {
+        configDir,
+        workspacesDir,
+        execGh: async (args) => {
+          if (args.includes('pr')) {
+            const err = new Error('unexpected pr error')
+            throw Object.assign(err, {
+              stderr: "the 'acme/rockmount-core' repository has disabled issues",
+            })
+          }
+          return { stdout: '[]', stderr: '' }
+        },
+        cache: new Map(),
+      },
+    )
+
+    expect(res.remoteError).toContain('unexpected pr error')
+  })
+
   test('reads personal-t3-watches.json snapshot safely and attaches to graph response', async () => {
     const configDir = makeTempDir('proma-pg-cfg-')
     const workspacesDir = join(configDir, 'agent-workspaces')
