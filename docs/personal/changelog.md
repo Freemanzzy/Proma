@@ -3664,3 +3664,9 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 - **审查与修复**：Codex CLI 独立审查（`20270102-180640-uncommitted.md`）发现 **0 P0、1 P2**（`confined` 受限工作区在节点详情抽屉内仍可见 `新建对话` 与 `基于此项新建对话` 按钮）。主 Agent 已将 `isConfined` 传入 `ProjectNodeDetailDrawer` 隐藏对应按钮并在 `handleCreateNodeSession` 内加拦截。
 - **验证**：定向单测 **88 pass / 0 fail**（615 expect）、六工作区 `typecheck` 通过、`build:main`/`build:renderer`/`build:web-preload` 通过；合并前重跑全量 `bun test`。未打包安装。
 
+## 2027-01-02: 安装 aa33144b
+
+- 安装个人版 `0.19.58`（`aa33144be3f91482242777421fbb3df145937121`）；签名验证通过，未配置官方自动更新源。
+- 安装前打包测试 **1876 pass / 0 fail / 0 error**；安装脚本退出码 `0`，APFS 克隆备份核心校验通过，安装前后健康快照匹配。
+- 启动日志关键标记正常，`[ERROR]`/`[FATAL]` 为 0；Web Remote `17888` 正常监听。项目看板新交互待用户在安装版桌面/手机验收。
+
