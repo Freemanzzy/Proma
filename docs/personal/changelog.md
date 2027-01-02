@@ -3644,3 +3644,9 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
   - 定向单测 **101 pass / 0 fail**，六工作区 `typecheck` 通过，`build:main`/`build:renderer`/`build:web-preload` 通过。
   - 隔离 `.proma-dev-fixture` + Tailscale `8443` + EgoBrowser `390×844` 实机截图验收：侧栏、`收件箱`（顶栏同步「收件箱」、无溢出）、`项目看板`（顶栏同步「项目看板」、2 列 KPI、单行 tab 无滚动条）、`#336` 全宽详情抽屉（`inBody=true, z=10020` 完整盖住顶栏）、`SearchDialog`（`0 ms · 已索引 683 条`、`TikTok` 高亮）全部通过。未打包安装，未做 iPhone/Android 真机验证。
 
+## 2027-01-02: 安装 6dce1c07
+
+- 安装个人版 `0.19.58`（`6dce1c0763269b6f79a53ebc6aac4fb615dd6315`）；签名验证通过，未配置官方自动更新源。
+- 安装前打包测试 **1866 pass / 0 fail / 0 error**；安装脚本退出码 `0`，APFS 克隆备份核心校验通过，安装前后健康快照匹配。
+- 启动日志关键标记正常，`[ERROR]`/`[FATAL]` 为 0；Web Remote `17888` 正常监听。iPhone/Android 真机验收待用户完成。
+
