@@ -755,6 +755,40 @@ def main():
         backups=root/'backups'
         common=['bash',str(SCRIPTS/'install-update.sh'),str(incoming),'--apps-dir',str(apps),'--data-dir',str(data),'--backup-root',str(backups),'--test-mode','--timeout','1','--health-seconds','0']
         dry_apps=root/'dry-run-apps'; dry_args=common.copy(); dry_args[dry_args.index('--apps-dir')+1]=str(dry_apps); dry_args.append('--dry-run'); assert_run(dry_args); assert not dry_apps.exists()
+        # dry-run 只读预览：同时覆盖 2026 与 2027 年份目录，确认不按年份过滤、不写磁盘、准确列出保留与待移入废纸篓/归档清单。
+        preview_backups=root/'preview-backups'
+        for name in ['20261230-103818-32430', '20261231-154745-80050', '20270102-144230-43023', '20270102-173356-80446']:
+            (preview_backups/name/'proma').mkdir(parents=True)
+        (preview_backups/'previous'/'Proma.app').mkdir(parents=True)
+        preview_base=common.copy(); preview_base[preview_base.index('--backup-root')+1]=str(preview_backups); preview_base.append('--dry-run')
+        dry_trash=subprocess.run(preview_base,text=True,capture_output=True)
+        assert dry_trash.returncode==0, dry_trash.stdout+dry_trash.stderr
+        assert 'DRY-RUN backup retention: keep-local=2 mode=trash existing=4' in dry_trash.stdout, dry_trash.stdout
+        assert 'DRY-RUN backup keep (after +1 new): <new-timestamp:' in dry_trash.stdout, dry_trash.stdout
+        assert 'DRY-RUN backup keep: 20270102-173356-80446' in dry_trash.stdout, dry_trash.stdout
+        assert 'DRY-RUN backup would-trash: 20270102-144230-43023' in dry_trash.stdout, dry_trash.stdout
+        assert 'DRY-RUN backup would-trash: 20261231-154745-80050' in dry_trash.stdout, dry_trash.stdout
+        assert 'DRY-RUN backup would-trash: 20261230-103818-32430' in dry_trash.stdout, dry_trash.stdout
+        assert 'DRY-RUN previous app: would move existing' in dry_trash.stdout, dry_trash.stdout
+        assert len([p for p in preview_backups.iterdir() if p.is_dir() and p.name.startswith('20')])==4
+        # 时钟回拨场景：存在比当前时间戳更晚的目录时，仍按降序模拟保留最新 keep-local 份。
+        future_backups=root/'preview-future-backups'
+        for name in ['20990101-000001-1', '20990101-000002-2']:
+            (future_backups/name/'proma').mkdir(parents=True)
+        future_args=common.copy(); future_args[future_args.index('--backup-root')+1]=str(future_backups); future_args.append('--dry-run')
+        dry_future=subprocess.run(future_args,text=True,capture_output=True)
+        assert dry_future.returncode==0, dry_future.stdout+dry_future.stderr
+        assert 'DRY-RUN backup keep: 20990101-000002-2' in dry_future.stdout, dry_future.stdout
+        assert 'DRY-RUN backup keep: 20990101-000001-1' in dry_future.stdout, dry_future.stdout
+        assert 'DRY-RUN backup would-trash (new): <new-timestamp:' in dry_future.stdout, dry_future.stdout
+        preview_arch=root/'preview-archive'
+        dry_arch=subprocess.run(preview_base+['--keep-local','1','--archive-dir',str(preview_arch)],text=True,capture_output=True)
+        assert dry_arch.returncode==0, dry_arch.stdout+dry_arch.stderr
+        assert f'DRY-RUN backup retention: keep-local=1 mode=archive:{preview_arch} existing=4' in dry_arch.stdout, dry_arch.stdout
+        assert 'DRY-RUN backup keep: ' not in dry_arch.stdout, dry_arch.stdout
+        assert 'DRY-RUN backup would-archive: 20270102-173356-80446' in dry_arch.stdout, dry_arch.stdout
+        assert not preview_arch.exists()
+        print('INSTALL DRY-RUN RETENTION PREVIEW PASS: lists keep/trash/archive across 2026, 2027, and future timestamps without modifying disk')
         assert_run(common)
         assert (apps/'Proma.app/Contents/Resources/personal-build.json').is_file()
         previous_dir=backups/'previous'

@@ -294,12 +294,65 @@ pause_launch_agents() {
   done
 }
 
+preview_backup_retention() {
+  local mode="trash" action="would-trash" vol="" candidate_stamp
+  candidate_stamp="$(date +%Y%m%d-%H%M%S)-$$"
+  if [[ -n "$ARCHIVE_DIR" ]]; then
+    vol="$(python3 -c 'import sys;p=sys.argv[1].split("/");print("/".join(p[:3]) if len(p)>2 and p[1]=="Volumes" else "")' "$ARCHIVE_DIR")"
+    if [[ -n "$vol" && ! -d "$vol" ]]; then
+      mode="archive-unmounted:${ARCHIVE_DIR}"
+      action="would-keep-unmounted"
+    else
+      mode="archive:${ARCHIVE_DIR}"
+      action="would-archive"
+    fi
+  fi
+  python3 - "$BACKUP_ROOT" "$KEEP_LOCAL" "$mode" "$action" "$candidate_stamp" <<'PY'
+import os, sys
+
+backup_root, keep_local_s, mode, action, candidate = sys.argv[1:6]
+keep_local = int(keep_local_s)
+existing = []
+if os.path.isdir(backup_root):
+    for entry in os.scandir(backup_root):
+        if entry.name.startswith("20") and entry.is_dir():
+            existing.append(entry.name)
+
+def fmt(name):
+    return name if ("\n" not in name and "\r" not in name) else repr(name)
+
+# Simulate archive_old_backups(): sort candidate new backup together with existing dirs (descending).
+simulated = sorted(existing + [candidate], reverse=True)
+kept = simulated[:keep_local]
+prune = simulated[keep_local:]
+
+print(f"DRY-RUN backup retention: keep-local={keep_local} mode={mode} existing={len(existing)}")
+for name in kept:
+    if name == candidate:
+        print(f"DRY-RUN backup keep (after +1 new): <new-timestamp:{candidate}>")
+    else:
+        print(f"DRY-RUN backup keep: {fmt(name)}")
+if prune:
+    for name in prune:
+        if name == candidate:
+            print(f"DRY-RUN backup {action} (new): <new-timestamp:{candidate}>")
+        else:
+            print(f"DRY-RUN backup {action}: {fmt(name)}")
+else:
+    print("DRY-RUN backup prune: (none)")
+PY
+  if [[ -e "$PREVIOUS_PATH" ]]; then
+    printf 'DRY-RUN previous app: would move existing %s to trash\n' "$PREVIOUS_PATH"
+  fi
+}
+
 detect_launch_agents
 if [[ "$DRY_RUN" == 1 ]]; then
   printf 'DRY-RUN validated personal app: %s version=%s\n' "$NEW_APP" "$NEW_VERSION"
   printf 'DRY-RUN install target: %s\n' "$APP_PATH"
   printf 'DRY-RUN atomic staging path: %s/.Proma.installing-<timestamp>.app\n' "$APPS_DIR"
   printf 'DRY-RUN data backup: %s/<timestamp>/proma (snapshots stored alongside, not inside)\n' "$BACKUP_ROOT"
+  preview_backup_retention
   exit 0
 fi
 if (( ${#AGENT_LABELS[@]} > 0 && ! PAUSE_LAUNCH_AGENTS )); then

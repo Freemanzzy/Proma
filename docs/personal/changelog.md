@@ -3670,3 +3670,13 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 - 安装前打包测试 **1876 pass / 0 fail / 0 error**；安装脚本退出码 `0`，APFS 克隆备份核心校验通过，安装前后健康快照匹配。
 - 启动日志关键标记正常，`[ERROR]`/`[FATAL]` 为 0；Web Remote `17888` 正常监听。项目看板新交互待用户在安装版桌面/手机验收。
 
+## 2027-01-02: install-update.sh --dry-run 增加只读备份淘汰预览
+
+- **背景**：清掉项目看板 `backup-check-followup`（「安装预检与 gh 兼容改进」）卡点。此前 `gh` 禁用 Issues 兼容已随 `00d41ec2` 上线；`install-update.sh --dry-run` 仍未预演并打印 `--keep-local` 策略下预计保留与淘汰的旧备份目录。
+- **改动**：
+  - `scripts/personal/install-update.sh`：在 `--dry-run` 中新增只读 `preview_backup_retention()`，复用 `python3` 的 `os.scandir` 将拟新增的 `<new-timestamp>` 与现有 `20*` 备份目录合并降序排序，按 `--keep-local` / `--archive-dir` 打印 `keep`、`would-trash` / `would-archive` / `would-keep-unmounted` 以及 `previous/Proma.app` 预计移入废纸篓的提示；绝不按年份过滤、不写磁盘、不改动 `archive_old_backups()` 实际行为。
+  - `scripts/personal/test-personal-scripts.py`：新增 `INSTALL DRY-RUN RETENTION PREVIEW PASS`，覆盖 `2026*` + `2027*` 混合目录、`2099*` 未来时间戳（时钟回拨模拟）、`--keep-local 1 --archive-dir` 模式及零落盘断言。
+- **审查与验证**：
+  - Codex CLI 独立审查 2 轮（`20270102-182801-uncommitted.md` / `20270102-183042-uncommitted.md`）：**0 P0**。首轮指出未来时间戳排序与含换行目录名两项 P2；已修复未来时间戳模拟排序及预览侧安全显示，剩余提示（实际 `archive_old_backups()` 仍按换行分隔；因备份目录由 脚本生成 `YYYYMMDD-HHMMSS-<pid>` 不含换行，本批保持 `archive_old_backups()` 不变以避免无必要改动）。
+  - `bash -n scripts/personal/install-update.sh` 与 `python3 scripts/personal/test-personal-scripts.py` 全部通过。纯脚本改动，无需重新打包安装。
+
