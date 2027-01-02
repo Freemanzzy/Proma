@@ -165,3 +165,4 @@
 34. **（低，Codex P2）`ensureViewportFitCover` 覆写非 `cover` 的已有 `viewport-fit` 值**（2026-12-22 独立审查）：当前若源 HTML 已含 `viewport-fit=contain` / `auto` 会原样返回，后续顺带改为将非 `cover` 值替换为 `viewport-fit=cover` 并补单测。
 
 35. **（低，Codex P2）T3 首次获得问题 ID 时可能补报一次**：旧登记仅有 `pending: true`，不能判定当前问题是不是之前的那一个。暂保留补报，优先避免漏掉新问题。若后续能取得旧问题的可靠标识，再优化迁移去重。
+36. **（低，Codex P2）`personal-search-index.ts` 大 JSONL 改为流式有界批次写入**（2027-01-02 独立审查）：当前逐行解析后会暂存在 `records` 数组中直到单文件读完再写 SQLite；后续遇到超大历史会话时可改为每 200–500 条分批事务写入，降低主进程峰值内存。同时可顺带优化项目看板在右侧面板展开（约 900px 宽）时顶栏 `刷新远端` 折行细节。

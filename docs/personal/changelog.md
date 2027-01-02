@@ -3596,3 +3596,17 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
   - 修复 #1/#2 后未跑第 2 轮 Codex 审查（按默认 1 轮规则）；已复跑定向单测与 typecheck。
 - **未验证项**：dev 桌面窗口实机交互验收（含真实 `~/.proma` 副本上的 FTS5 索引耗时与 RockMount `project-graph.json` 展示）、打包与安装。
 
+## 2027-01-02: 合入 personal（219f8e4e）并完成隔离 dev 桌面验收
+
+- 以 `--no-ff` 将 `feat/control-plane-20270102`（`8e7c3768`）合入 `personal`（`219f8e4e`），清理 `/tmp/wt-control-plane-20270102` 与临时分支。
+- 主仓补跑 `planning-manager.test.ts`：**1 pass / 0 fail**（1.74s）。
+- 在隔离 `.proma-dev-fixture` 实例（`mobile-preview.sh start`，端口 `17889`，`full-ui 分级覆盖率 100%（invoke=398, event=8）`）实机验收：
+  - 侧栏 Agent 模式下「收件箱」与「项目看板」入口可见且切换流畅。
+  - **收件箱**：四类计数胶囊、刷新 T3、打开搜索、空状态及静默巡检折叠区渲染正常。
+  - **项目看板（`Fixture A` 挂载 RockMount 种子蓝图）**：自动完成 `gh` 实时叠加（25 条 Open PR/Issue）；收起右侧工作区后 19 节点双轴图完整一屏无滚动条，`一次切换`/`解耦独立仓`/`5/5 未上卡` 顶层胶囊标签无遮挡；点击 `#336 [to-jimmy]` 弹出详情抽屉并高亮上下游链路；「目标演进」（8 条）与「文档与概览」（15 篇去重文档 + 4 绑定仓库）切换正常；`Fixture B` 无蓝图空状态与模板复制正常。
+  - **全文检索（`SearchDialog`）**：`TikTok` 走 FTS5 `trigram`（100 ms / 683 条索引记录），`紫鸟` 走 2 字中文 `LIKE` 兜底（3 ms / 命中两条消息），精确正文片段高亮及 `含已归档` 筛选切换正常。
+  - **隔离与日志**：`personal-search.sqlite`（约 7.97 MB，WAL）仅生成在 `~/.proma-dev-fixture/`，`~/.proma` 未改动；全程 dev 日志 `[ERROR]` / `[FATAL]` / `[WARN]` 均为 0。
+  - **观察项（非阻断）**：右侧文件/改动面板展开时（中间栏约 900px），项目看板顶栏 `刷新远端` 折行到第二排且进度图出现横向滚动条；收起后完全一屏贴合。
+- 用户确认停掉 dev（`mobile-preview.sh stop` 已核验端口 `17889`/`5173` 关闭），并批准将校验一致的 RockMount 种子蓝图（SHA-256 `b5b5cf05...`）仅作为新文件写入 `~/.proma/agent-workspaces/rockmount/workspace-files/.context/project-graph.json`。
+
+
