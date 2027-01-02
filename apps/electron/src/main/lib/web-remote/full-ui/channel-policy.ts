@@ -6,6 +6,7 @@ import { PERSONAL_COMPUTER_USE_CHANNELS } from '../../../../types/personal-compu
 import { PERSONAL_COMPACTION_CHANNELS } from '../../../../types/personal-compaction'
 import { PERSONAL_GLOBAL_AGENTS_CHANNELS } from '../../../../types/personal-global-agents'
 import { PERSONAL_RENDERER_DIAGNOSTICS_CHANNELS } from '../../../../types/personal-renderer-diagnostics'
+import { PERSONAL_CONTROL_PLANE_CHANNELS } from '../../../../types/personal-control-plane'
 import { UPDATER_IPC_CHANNELS } from '../../updater/updater-types'
 
 export type WebRemoteChannelLevel = 'read' | 'session' | 'workspace' | 'write' | 'confirm' | 'denied'
@@ -28,6 +29,7 @@ const EXPORTED_CHANNELS = new Set<string>([
   ...channelValues(PERSONAL_COMPUTER_USE_CHANNELS),
   ...channelValues(PERSONAL_GLOBAL_AGENTS_CHANNELS),
   ...channelValues(PERSONAL_RENDERER_DIAGNOSTICS_CHANNELS),
+  ...channelValues(PERSONAL_CONTROL_PLANE_CHANNELS),
 ])
 
 const RUNTIME_LITERAL_CHANNELS = new Set(['agent:open-terminal', 'file:exists-batch', 'file:office-to-html', 'file:prepare-pdf-preview', 'file:read-binary-base64', 'file:resolve-and-read', 'file:resolve-html-preview-path', 'file:resolve-markdown-media', 'file:resolve-path', 'file:write-text', 'migration:open-data-folder', 'web-remote:admin-get', 'web-remote:admin-save', 'web-remote:admin-pair', 'web-remote:admin-revoke', 'web-remote:admin-push-test', 'web-remote:admin-push-delete', 'web-remote:list-session-terminals', 'web-remote:terminal-resync', 'web-remote:get-history-media', 'web-remote:get-session-entry-bindings'])
@@ -36,6 +38,12 @@ const RUNTIME_LITERAL_CHANNELS = new Set(['agent:open-terminal', 'file:exists-ba
 export const WEB_REMOTE_CHANNEL_POLICY: Readonly<Record<string, WebRemoteChannelPolicyEntry>> = Object.freeze({
   "agent:personal-t3-stop-feedback": { level: "denied", scope: "none", rationale: "只读 Stop 结果仅发起操作的桌面窗口可见；不向手机广播其他窗口的提示。" },
   "personal-renderer-diagnostics:report-error": { level: "denied", scope: "none", rationale: "桌面渲染进程异常诊断仅允许本机桌面窗口写入 main.log，手机端禁止。" },
+  "personal-control-plane:search-sessions-fts": { level: "read", scope: "none", rationale: "只读全文检索结果；服务端在返回前按允许工作区过滤。" },
+  "personal-control-plane:rebuild-search-index": { level: "denied", scope: "none", rationale: "重建全文索引属于本机重 IO 运维操作，手机端禁止。" },
+  "personal-control-plane:get-t3-watch-snapshot": { level: "denied", scope: "none", rationale: "T3 监视状态含本机 worktree 路径，首版仅限桌面窗口只读查看。" },
+  "personal-control-plane:get-project-graph": { level: "denied", scope: "none", rationale: "项目进度图读取工作区蓝图并可选调用本机 gh CLI，首版仅限桌面窗口查看。" },
+  "personal-control-plane:get-state": { level: "denied", scope: "none", rationale: "桌面控制面 Pin/已阅状态首版仅限本机桌面窗口访问。" },
+  "personal-control-plane:update-state": { level: "denied", scope: "none", rationale: "修改控制面 Pin/已阅状态首版仅限本机桌面窗口执行。" },
   "personal-computer-use:get": { level: "denied", scope: "none", rationale: "桌面自动化状态仅供本机设置页查看，手机端禁止。" },
   "personal-computer-use:update": { level: "denied", scope: "none", rationale: "桌面自动化开关只能在本机设置，手机端禁止修改。" },
   "personal-computer-use:changed": { level: "denied", scope: "none", rationale: "桌面自动化状态变更仅发送给本机窗口，手机端禁止订阅。" },

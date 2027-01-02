@@ -3570,3 +3570,29 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 - 用户确认后安装现有包，未重新打包。APFS CoW 备份 core-only 校验 3432 个条目无缺失/多余/不匹配；快照中 channels 7、automations 55 保持一致，sessions 2819 → 2818，为安装时匹配备份的 1 条草稿清理。
 - 安装后 marker、签名与 Web Remote 17888 正常；启动日志在 Web Remote 后约 1 ms 启动 scheduler，本次启动 `[FATAL]`/`[ERROR]` 均为 0。没有可暂停 LaunchAgent，常驻作业未暂停。
 - 隔离 Electron 验证涵盖 520px 正文中的 783px 宽表格横向拖动及滚动条收起；引用、探索分支和结果带回断言 40/40。正式版未发送消息、创建真实探索分支或发起模型调用；其输入区无可用模型，仍待用户手动验收真实交互。
+
+## 2027-01-02: 控制面改造 Batch 1 + Project Hub 只读进度图（分支 feat/control-plane-20270102）
+
+- **背景与范围**：解决多项目线性切换、定时巡检混杂、历史会话难检索与缺乏开发进度全景的问题。在隔离 worktree `/tmp/wt-control-plane-20270102`（基于 `personal` `77fb33a4`）完成：
+  - **主进程后端**（`gemini-helium-high` 子会话实现）：
+    - `personal-search-index.ts`：复用 Electron 内置 `node:sqlite`（`WAL`）建 `personal-search.sqlite`（FTS5 `trigram` + 1–2 字中文 `LIKE` 兜底），按 JSONL `mtimeMs + size` 差量同步，损坏自动备份 `.corrupt.<ts>` 并重建；严格支持 `allowedWorkspaceIds` 白名单 Fail-closed。
+    - `personal-project-graph.ts`：读取 `<workspace>/workspace-files/.context/project-graph.json`（`realpath` 防越界、512 KiB 上限、严格 schema 校验），可选只读 `gh` Open PR/Issue 5 分钟缓存叠加与 `personal-t3-watches.json` 快照。
+    - `personal-control-plane-store.ts`：原子写入 `personal-control-plane.json`（0600，Pin 上限 12、已阅上限 500，损坏文件拒覆盖）。
+  - **前端收件箱与搜索升级**（`gemini-4-neon-high` 子会话实现）：
+    - `personal-inbox-model.ts` / `PersonalInboxView.tsx`：四带聚合（`等我决定` / `运行中` / `刚完成待看` / `静默巡检折叠区`）、跨项目 Pin Bar、已阅与 T3 刷新容错；复用既有 `sourceAutomationId` 与 `completedButUnconfirmed`。
+    - `SearchDialog.tsx`：新增工作区下拉、隐藏定时任务、含已归档、仅主会话过滤与重建索引按钮；Agent 路径优先防抖调用 FTS5，不可用时无损回退旧搜索。
+  - **前端 Project Hub 进度图**（`gemini-4-neon-high` 子会话实现）：
+    - `personal-project-graph-layout.ts` / `PersonalProjectHubView.tsx`：双轴确定性布局（基础设施演进带 + 业务链路泳道）、两层 SVG（底层箭头 + 顶层圆角胶囊标签）、`blocks` 底部绕行防穿卡、阻塞传递高亮、右侧详情抽屉（关联 PR/Issue、上下游跳转、关键词匹配活跃会话、文档路径复制）、目标演进时间线与文档概览。
+  - **主会话集成接线**：`personal-control-plane.ts`、`active-view.ts`、`preload/index.ts`、`channel-policy.ts`（仅 `search-sessions-fts` 放开 `read`，其余首版 `denied`）、`web-remote-ipc.ts`（补齐 `workspaceScope !== 'all'` 且 `allowedWorkspaceIds` 非数组时的 Fail-closed 拒绝）、`ipc.ts`、`LeftSidebar.tsx`（Agent 模式新增「收件箱」带 live blocked 徽标 +「项目看板」，展开与收起态均已接入）、`MainArea.tsx`。
+- **护栏**：零修改上游会话 JSONL、零向活跃会话 system prompt / 历史注入动态状态（严守提示缓存红线）、零新增运行时依赖、未触碰 `~/.proma`。
+- **验证结果**：
+  - 定向单测：后端 14/14（真实 `node:sqlite` FTS5 `trigram`）、收件箱 7/7、进度图布局 19/19、`full-ui-security.test.ts` 49/49。
+  - 六个工作区 `typecheck` 全部退出码 0；`build:main`、`build:renderer`、`build:web-preload` 全部通过。
+  - 全量 `bun test`（`env -u GIT_CONFIG_COUNT`，未设 `PROMA_DEV_DATA_DIR_NAME`）：**1,854 pass / 1 fail / 1 error**；唯一报错为 `planning-manager.test.ts` 在隔离 worktree 内缺少 `node_modules/electron/dist` 二进制（非本次改动引起）。
+- **Codex 独立审查**（CLI `0.180.0-alpha.5.1`，`20270102-142133-uncommitted.md`）：**0 P0**，3 条 P2：
+  1. `personal-search-index.ts:296` 备份失败时 `unlinkSync` 删除原损坏库 → **采纳并修复**（移除 `unlinkSync`，保留原件并记录 WARN 后抛错）。
+  2. `SearchDialog.tsx` 切换 Chat/Agent 模式未使在途请求失效 → **采纳并修复**（新增 `appMode` 变更 effect 递增 `searchTokenRef` 并清理防抖/旧结果）。
+  3. `personal-search-index.ts:182-184` 大 JSONL 解析结果暂存内存后写入 → **暂缓**（记入后续优化：改为流式有界批次写入，不阻断本批）。
+  - 修复 #1/#2 后未跑第 2 轮 Codex 审查（按默认 1 轮规则）；已复跑定向单测与 typecheck。
+- **未验证项**：dev 桌面窗口实机交互验收（含真实 `~/.proma` 副本上的 FTS5 索引耗时与 RockMount `project-graph.json` 展示）、打包与安装。
+

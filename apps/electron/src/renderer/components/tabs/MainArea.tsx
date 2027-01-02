@@ -21,6 +21,8 @@ import { AutomationFormView } from '@/components/automation/AutomationFormView'
 import { PlanningView } from '@/components/planning/PlanningView'
 import { AgentSkillsView } from '@/components/agent-skills/AgentSkillsView'
 import { VaultView } from '@/components/vault/VaultView'
+import { PersonalInboxView } from '@/components/personal/PersonalInboxView'
+import { PersonalProjectHubView } from '@/components/personal/PersonalProjectHubView'
 import { automationFormAtom } from '@/atoms/automation-atoms'
 import { activeViewAtom } from '@/atoms/active-view'
 
@@ -54,6 +56,10 @@ export function MainArea(): React.ReactElement {
             <AgentSkillsView />
           ) : activeView === 'vault' ? (
             <VaultView />
+          ) : activeView === 'inbox' ? (
+            <PersonalInboxView />
+          ) : activeView === 'project-hub' ? (
+            <PersonalProjectHubView />
           ) : (
             <>
               {showCenterTabBar && <TabBar />}
