@@ -29,6 +29,7 @@ export const GH_CACHE_TTL_MS = 5 * 60 * 1000
 export const MAX_T3_WATCH_FILE_BYTES = 4 * 1024 * 1024
 
 const GITHUB_REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
+const GH_DISABLED_ISSUES_PATTERN = /\brepository has disabled issues\b/i
 const CONTROL_CHAR_REGEX = /[\x00-\x1f\x7f]/
 const VALID_NODE_STATUSES = new Set<ProjectGraphNodeStatus>([
   'waiting-me',
@@ -311,6 +312,16 @@ export function validateProjectGraphBlueprint(raw: unknown): ProjectGraphBluepri
   }
 }
 
+function isGhDisabledIssuesError(error: unknown): boolean {
+  if (!error) return false
+  const message = error instanceof Error ? error.message : typeof error === 'string' ? error : ''
+  const stderr =
+    typeof error === 'object' && 'stderr' in error && typeof (error as { stderr?: unknown }).stderr === 'string'
+      ? (error as { stderr: string }).stderr
+      : ''
+  return GH_DISABLED_ISSUES_PATTERN.test(message) || GH_DISABLED_ISSUES_PATTERN.test(stderr)
+}
+
 function normalizeGhState(raw: unknown): ProjectGraphGithubItem['state'] {
   if (typeof raw !== 'string') return 'OPEN'
   const upper = raw.toUpperCase()
@@ -383,6 +394,10 @@ async function fetchRepoGithubItems(
         }
       }
     } catch (error) {
+      // GitHub Fork 等仓库常默认关闭 Issues；视为预期空结果而非远端故障，继续返回 PR 结果
+      if (kind === 'issue' && isGhDisabledIssuesError(error)) {
+        continue
+      }
       const msg = error instanceof Error ? error.message : String(error)
       errors.push(`${repo} (${kind}): ${msg}`)
     }

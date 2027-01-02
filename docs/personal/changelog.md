@@ -3626,3 +3626,8 @@ Codex 第二轮复审（2 轮上限已到）两项 P2 由父会话直接修复�
 - 同步更新 `README.md` 与 `README.en.md` 的个人版受管区块（`<!-- personal-fork:start -->`），补齐控制面（收件箱、FTS5 全文检索、项目看板进度图）、桌面宽表格底部横向滚动、快捷键精简、`piEntryBindings` 外置存储与渲染层防白屏诊断说明；未改动上游 README 正文。
 - 在本机工作区生成并通过 `validateProjectGraphBlueprint` 严格校验的只读蓝图 `~/.proma/agent-workspaces/proma-personal/workspace-files/.context/project-graph.json`（因 `Freemanzzy/Proma` 已禁用 Issues，首版暂不绑定 `project.repos` 以避免 `gh` 报 Issues 禁用告警；仅在工作区本机保存，不入代码仓）。
 
+## 2027-01-02: 修复项目看板对禁用 GitHub Issues 仓库误报降级
+
+- **根因**：Fork 等仓库默认禁用 Issues，`gh issue list` 返回退出码 1 与 `the '<owner>/<repo>' repository has disabled issues`；此前 `personal-project-graph.ts` 的 `catch` 未区分预期禁用与真实故障，将 `remoteError` 冒泡至前端显示降级横幅。
+- **修复**：在 `personal-project-graph.ts` 新增 `isGhDisabledIssuesError()`（匹配 `message`/`stderr` 中的 `/\brepository has disabled issues\b/i`），仅在 `kind === 'issue'` 时视为预期空结果跳过且正常缓存 PR 结果；真实故障与 `pr` 查询错误仍保持降级提示。
+- **验证**：新增 2 项单测覆盖禁用 Issues 时 PR 正常返回 + 命中缓存以及 `pr` 查询不被误忽略；未打包安装（随下次打包生效，本机 `proma-personal` 蓝图暂保持 `repos: []` 避免当前已装 `a112658c` 误报）。
